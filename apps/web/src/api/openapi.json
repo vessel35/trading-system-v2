@@ -93,8 +93,7 @@
                         "exclusiveMinimum": 0.0
                       },
                       {
-                        "type": "string",
-                        "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+                        "type": "string"
                       }
                     ],
                     "title": "Initial Capital"
@@ -142,8 +141,7 @@
                           "type": "number"
                         },
                         {
-                          "type": "string",
-                          "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+                          "type": "string"
                         }
                       ]
                     },
@@ -7107,7 +7105,6 @@
           },
           "initial_capital": {
             "type": "string",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Initial Capital"
           },
           "seed": {
@@ -7148,8 +7145,7 @@
           },
           "cost_values": {
             "additionalProperties": {
-              "type": "string",
-              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              "type": "string"
             },
             "type": "object",
             "title": "Cost Values"
@@ -8046,8 +8042,7 @@
                     "exclusiveMinimum": 0.0
                   },
                   {
-                    "type": "string",
-                    "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+                    "type": "string"
                   }
                 ],
                 "title": "Initial Capital"
@@ -8095,8 +8090,7 @@
                       "type": "number"
                     },
                     {
-                      "type": "string",
-                      "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+                      "type": "string"
                     }
                   ]
                 },
@@ -9397,8 +9391,7 @@
                     "exclusiveMinimum": 0.0
                   },
                   {
-                    "type": "string",
-                    "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+                    "type": "string"
                   }
                 ],
                 "title": "Initial Capital"
@@ -9446,8 +9439,7 @@
                       "type": "number"
                     },
                     {
-                      "type": "string",
-                      "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+                      "type": "string"
                     }
                   ]
                 },
