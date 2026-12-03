@@ -226,9 +226,11 @@ def test_pip_bootstrap_resolves_workspace_projects_together() -> None:
     """Keep pip from resolving the sibling core-lib name through an index."""
     repository_root = Path(__file__).resolve().parents[3]
     requirements = (repository_root / "services" / "requirements-dev.txt").read_text().splitlines()
-    editable = {
+    entries = {
         line for raw_line in requirements if (line := raw_line.strip()) and not line.startswith("#")
     }
+    editable = {line for line in entries if line.startswith("-e ")}
+    assert entries - editable == {"mypy==2.4.1", "pydantic==2.14.4", "fastapi==0.165.0"}
     assert editable == {
         "-e ./services/core-lib[dev]",
         "-e ./services/trading-plugins[dev]",
@@ -251,6 +253,28 @@ def test_pip_bootstrap_resolves_workspace_projects_together() -> None:
         (repository_root / "services" / "wallet-service" / "pyproject.toml").read_text()
     )["project"]
     assert "core-lib==0.2.0" in wallet_project["dependencies"]
+
+
+def test_every_service_dev_extra_declares_the_mypy_floor_the_code_needs() -> None:
+    """Keep the declared mypy floor at 2.2, the oldest release that type-checks this code."""
+    services_root = Path(__file__).resolve().parents[3] / "services"
+    floors: dict[str, list[str]] = {}
+    for path in services_root.glob("*/pyproject.toml"):
+        dev_extra = tomllib.loads(path.read_text())["project"]["optional-dependencies"]["dev"]
+        floors[path.parent.name] = [item for item in dev_extra if item.startswith("mypy")]
+    assert floors == {
+        name: ["mypy>=2.2"]
+        for name in (
+            "backtest-service",
+            "collector",
+            "core-lib",
+            "service-commons",
+            "signal-service",
+            "trading-plugins",
+            "wallet-service",
+            "web-api",
+        )
+    }
 
 
 def _core_lib_import_components(path: Path) -> set[str]:
