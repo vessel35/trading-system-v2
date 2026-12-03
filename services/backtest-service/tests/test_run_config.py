@@ -1,21 +1,27 @@
 """Verify RunConfig owns run settings but not strategy parameter semantics."""
 
+import copy
 import inspect
 import logging
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar, Literal, cast
 
 import backtest_service.config.run_config as run_config_module
 import pytest
-from backtest_service.config import RunConfig
+from backtest_service.config import (
+    ManualMoneyManagementConfig,
+    RunConfig,
+    TurtleMoneyManagementConfig,
+)
 from backtest_service.config.run_config import (
     SELECTABLE_MONEY_MANAGEMENT_MODES,
+    _accept_config_model,
     _deployed_money_management_models,
     validate_money_management_config,
 )
@@ -28,7 +34,7 @@ from core_lib.money_management import (
     RiskLimits,
 )
 from core_lib.types import DecisionIntent
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 
 def _raw_config() -> dict[str, object]:
@@ -468,6 +474,99 @@ def test_a_nested_schema_name_collision_skips_only_the_later_policy() -> None:
     models = _deployed_money_management_models({"alpha-nested": first, "beta-nested": second})
 
     assert [model.model_fields["mode"].default for model in models] == ["alpha-nested"]
+
+
+class _AdapterProbeConfig(BaseModel):
+    """An arm whose schema component names collide with nothing the built-in arms use."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["adapter-probe"] = "adapter-probe"
+
+
+_BUILT_IN_ARMS: tuple[type[BaseModel], ...] = (
+    ManualMoneyManagementConfig,
+    TurtleMoneyManagementConfig,
+)
+
+
+class _RewrittenSchema:
+    """Stand in for the complete union's adapter and serve an edited copy of its schema."""
+
+    def __init__(self, schema: dict[str, Any]) -> None:
+        self._schema = schema
+
+    def json_schema(self) -> dict[str, Any]:
+        return self._schema
+
+
+def _rewrite_schema_after_adding(
+    monkeypatch: pytest.MonkeyPatch,
+    candidate: type[BaseModel],
+    rewrite: Callable[[dict[str, Any]], None],
+) -> list[tuple[type[BaseModel], ...]]:
+    """Edit only the schema of the union that already holds ``candidate``.
+
+    Ordinary deployed policies can reach both refusals too, but only through how pydantic
+    names schema components. Editing what the adapter returns isolates each guard instead,
+    one edit per refusal, without relying on those naming rules. The union without the
+    candidate keeps its real schema as the baseline. The returned list records each union.
+    """
+    real_adapter = run_config_module._money_management_adapter
+    requested: list[tuple[type[BaseModel], ...]] = []
+
+    def adapter(models: Sequence[type[BaseModel]]) -> object:
+        requested.append(tuple(models))
+        built = real_adapter(models)
+        if candidate not in models:
+            return built
+        schema = copy.deepcopy(built.json_schema())
+        rewrite(schema)
+        return _RewrittenSchema(schema)
+
+    monkeypatch.setattr(run_config_module, "_money_management_adapter", adapter)
+    return requested
+
+
+def test_an_unedited_schema_lets_a_distinct_arm_join(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stand-in alone refuses nothing, so an edit is the only cause of each refusal."""
+    requested = _rewrite_schema_after_adding(monkeypatch, _AdapterProbeConfig, lambda schema: None)
+
+    _accept_config_model(_AdapterProbeConfig, _BUILT_IN_ARMS)
+
+    assert requested == [_BUILT_IN_ARMS, (*_BUILT_IN_ARMS, _AdapterProbeConfig)]
+
+
+def test_a_mode_mapped_to_another_arm_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every mode must still name its own component once the candidate has joined."""
+
+    def point_the_probe_at_manual(schema: dict[str, Any]) -> None:
+        mapping = schema["discriminator"]["mapping"]
+        mapping["adapter-probe"] = "#/$defs/ManualMoneyManagementConfig"
+
+    _rewrite_schema_after_adding(monkeypatch, _AdapterProbeConfig, point_the_probe_at_manual)
+
+    with pytest.raises(
+        ValueError,
+        match="money-management mode 'adapter-probe' does not point to its own schema arm",
+    ):
+        _accept_config_model(_AdapterProbeConfig, _BUILT_IN_ARMS)
+
+
+def test_an_accepted_arm_whose_schema_moves_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Adding a policy must leave every accepted arm's schema exactly as it was."""
+
+    def move_the_manual_leverage_default(schema: dict[str, Any]) -> None:
+        manual = schema["$defs"]["ManualMoneyManagementConfig"]
+        manual["properties"]["leverage"]["default"] += 1
+
+    _rewrite_schema_after_adding(monkeypatch, _AdapterProbeConfig, move_the_manual_leverage_default)
+
+    with pytest.raises(
+        ValueError,
+        match="money-management mode 'manual' changed while adding another policy",
+    ):
+        _accept_config_model(_AdapterProbeConfig, _BUILT_IN_ARMS)
 
 
 def test_an_annotation_that_ends_the_process_is_caught_like_any_other_fault() -> None:
