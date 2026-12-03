@@ -9,3 +9,7 @@
 -e ./services/signal-service[dev]
 -e ./services/wallet-service[dev]
 -e ./services/web-api[dev]
+# Exact versions that the committed openapi.json and the per-service mypy runs depend on.
+mypy==2.4.1
+pydantic==2.14.4
+fastapi==0.165.0
