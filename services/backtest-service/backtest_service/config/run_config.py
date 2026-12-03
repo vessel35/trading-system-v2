@@ -127,12 +127,14 @@ def _config_model_for(mode: str, policy_class: type[MoneyManagementBase]) -> typ
 
 def _money_management_adapter(models: Sequence[type[BaseModel]]) -> TypeAdapter[Any]:
     """Build the runtime discriminated union for exactly these models."""
-    return TypeAdapter(
-        Annotated[
-            Union[tuple(models)],  # noqa: UP007 - assembled from a runtime tuple
-            Field(discriminator="mode"),
-        ]
-    )
+    # The union is assembled from a runtime tuple, so no type checker can read it
+    # as a type expression. Typing the value as ``Any`` keeps TypeAdapter's
+    # ``TypeForm[T]`` parameter (pydantic 2.14) from refusing it.
+    union_form: Any = Annotated[
+        Union[tuple(models)],  # noqa: UP007 - assembled from a runtime tuple
+        Field(discriminator="mode"),
+    ]
+    return TypeAdapter(union_form)
 
 
 def _schema_names(model: type[BaseModel]) -> frozenset[str]:

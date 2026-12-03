@@ -17,6 +17,7 @@ from backtest_service.config import RunConfig
 from backtest_service.config.run_config import (
     SELECTABLE_MONEY_MANAGEMENT_MODES,
     _deployed_money_management_models,
+    validate_money_management_config,
 )
 from core_lib.money_management import (
     AccountRiskSnapshot,
@@ -495,3 +496,10 @@ def test_strategy_id_is_checked_by_the_shared_plugin_identifier_rule() -> None:
     for refused in ("fake_breakout", "Fake-Breakout", "-fake", "fake--breakout", "fake breakout"):
         with pytest.raises(ValidationError, match="strategy_id must be lowercase kebab-case"):
             RunConfig.model_validate({**_raw_config(), "strategy_id": refused})
+
+
+def test_the_runtime_adapter_refuses_a_mode_outside_the_union() -> None:
+    """A tag no arm carries is refused by the discriminator, not by an arm's own fields."""
+    with pytest.raises(ValidationError) as caught:
+        validate_money_management_config({"mode": "not-in-the-run-union"})
+    assert [error["type"] for error in caught.value.errors()] == ["union_tag_invalid"]
