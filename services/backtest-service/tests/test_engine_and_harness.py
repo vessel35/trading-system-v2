@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -24,6 +24,7 @@ from backtest_service.adapters.evidence_schema import (
     EVIDENCE_SCHEMA_VERSION,
     HASH_TABLES,
     canonical_json,
+    restore_decimal,
 )
 from backtest_service.adapters.evidence_sink import BacktestEvidenceSink
 from backtest_service.config import RunConfig
@@ -31,8 +32,10 @@ from backtest_service.config import declarations as declarations_module
 from backtest_service.engine import Engine, RunResult
 from backtest_service.harness import Harness
 from core_lib.capabilities import capability
+from core_lib.costs import is_liquidation_triggered
 from core_lib.eval import MetricSet
 from core_lib.eval import thresholds as evaluation_thresholds
+from core_lib.execution import PositionBook, resolve_triggers
 from core_lib.indicators import DEFAULT_REGISTRY, IndicatorRegistry, IndicatorSpec
 from core_lib.money_management import (
     AccountRiskSnapshot,
@@ -62,9 +65,12 @@ from core_lib.types import (
     Candle,
     DecisionAction,
     DecisionIntent,
+    ExitReason,
     Fill,
+    MarginType,
     MarketType,
     OrderRequest,
+    OrderSide,
     Position,
     PositionSide,
     TradingSignal,
@@ -3837,6 +3843,12 @@ _EVIDENCE_GOLDEN_HASHES: dict[str, dict[str, str]] = {
         "funding": "5466bd3e3269cfa187ab7944098c5b8788e4dc7bc0ae3b1c8a8e26a034d61440",
         "hold": "3a231324393829fa486facddb0e5a7bda8a36eb0a8b56267cab155ddc0e85635",
     },
+    "1.12.0": {
+        "legacy": "3ccb37bf43690d48dcec249e7749ea221479634256317d31b0c48dc85da87f10",
+        "managed": "e426890943ac4fa65e26ead3ff4ca006a547b023bc420048c85c962cd8b05c5e",
+        "funding": "f528b7e5cd4f0c9c616dcc1dd2a504c084dfd0a0eb6aaf23c1ac61217cacbaa7",
+        "hold": "82ee5438dd564cd5b74ce508da152b1b9713efa7ede279bad97241d5e4db6d18",
+    },
 }
 
 # The three analysis extension tables stay empty because the engine does not write
@@ -3893,6 +3905,8 @@ def test_hashed_evidence_content_is_pinned_to_its_schema_version(tmp_path: Path)
     records the settings the strategy declared for the policy mode that ran
     (``declared_by_strategy`` inside ``money_management_json``) and the interpretation
     version changing to 1.2.0, which fills an omitted setting from that declaration.
+    Version 1.12.0 adds ENTRY_LIQUIDATION_CHECK, one row per opening futures fill that
+    carries a stop.
     """
     legacy = _engine(tmp_path, _Catalog(), []).run(_config())
 
@@ -4193,3 +4207,1628 @@ def test_a_strategy_without_series_runs_under_the_turtle_policy(tmp_path: Path) 
     assert [item["timeframe"] for item in resolved] == ["1d"]
     assert json.loads(money_json)["policy_id"] == "turtle"
     assert definitions == [key for key in definitions if key.endswith("@1d")]
+
+
+# Issue 70: the engine compares an opening futures fill's stop and fill price with the
+# liquidation price recomputed from that fill, and refuses the entry when liquidation
+# would come first. The tests below follow the design's test plan (T-S, T-A).
+
+_ISSUE_70_REASON = "issue-70-example"
+_FLAT_ROW = (100.0, 100.5, 99.5, 100.0)
+_PROBE_ROWS: Mapping[PositionSide, tuple[tuple[float, float, float, float], ...]] = {
+    PositionSide.LONG: (
+        (100.0, 100.5, 99.5, 100.0),
+        (110.0, 111.0, 109.0, 110.0),
+        (110.0, 110.5, 86.0, 87.0),
+        (87.0, 88.0, 86.5, 87.5),
+    ),
+    PositionSide.SHORT: (
+        (100.0, 100.5, 99.5, 100.0),
+        (90.0, 91.0, 89.0, 90.0),
+        (90.0, 109.0, 89.5, 108.0),
+        (108.0, 108.5, 107.0, 108.0),
+    ),
+}
+_GAP_ROWS: Mapping[PositionSide, tuple[tuple[float, float, float, float], ...]] = {
+    PositionSide.LONG: (
+        (100.0, 100.5, 99.5, 100.0),
+        (80.0, 81.0, 60.0, 80.0),
+        (80.0, 86.0, 79.0, 85.5),
+        (85.5, 86.0, 85.0, 85.5),
+    ),
+    PositionSide.SHORT: (
+        (100.0, 100.5, 99.5, 100.0),
+        (120.0, 121.0, 119.0, 120.0),
+        (120.0, 121.0, 114.0, 114.5),
+        (114.5, 115.0, 114.0, 114.5),
+    ),
+}
+_REVERSAL_ROWS = (_FLAT_ROW, _FLAT_ROW, _FLAT_ROW, (90.0, 91.0, 89.0, 90.0))
+_SEQUENCE_ROWS = (
+    (100.0, 100.5, 99.5, 100.0),
+    (110.0, 111.0, 109.0, 110.0),
+    (110.0, 110.5, 108.0, 109.0),
+    (109.0, 110.0, 108.0, 109.0),
+)
+_WITH_COSTS = {
+    "futures_taker_fee_rate": Decimal("0.0005"),
+    "futures_entry_slippage_rate": Decimal("0.0005"),
+    "exit_slippage_rate": Decimal("0.0001"),
+}
+_SIX_CHECKS_PASSED = {
+    "accounting_identity": 1,
+    "timestamp_order": 1,
+    "cost_once": 1,
+    "net_of_cost": 1,
+    "deterministic": 1,
+    "evidence_complete": 1,
+}
+
+
+def _probe_candles(
+    rows: Sequence[tuple[float, float, float, float]],
+    *,
+    preload_row: tuple[float, float, float, float] = (100.0, 101.0, 99.0, 100.0),
+    preload: int = 9,
+) -> list[Candle]:
+    prices = [preload_row] * preload + list(rows)
+    return [
+        Candle(
+            symbol="BTCUSDT",
+            exchange="binance",
+            timeframe="1h",
+            open_time=_BASE - timedelta(hours=preload) + timedelta(hours=index),
+            close_time=_BASE - timedelta(hours=preload - 1) + timedelta(hours=index),
+            open=open_price,
+            high=high,
+            low=low,
+            close=close,
+            volume=100.0,
+            quote_volume=10_000.0,
+            trade_count=10,
+        )
+        for index, (open_price, high, low, close) in enumerate(prices)
+    ]
+
+
+def _liquidation_probe_candles(side: PositionSide, *, flat_before: int = 0) -> list[Candle]:
+    """Nine preload bars (100, 101, 99, 100), flat_before bars (100, 100.5, 99.5, 100), then:
+
+    long: (100, 100.5, 99.5, 100), (110, 111, 109, 110), (110, 110.5, 86, 87),
+    (87, 88, 86.5, 87.5); short: (100, 100.5, 99.5, 100), (90, 91, 89, 90),
+    (90, 109, 89.5, 108), (108, 108.5, 107, 108).
+    """
+    return _probe_candles([_FLAT_ROW] * flat_before + list(_PROBE_ROWS[side]))
+
+
+def _gap_probe_candles(side: PositionSide) -> list[Candle]:
+    """Nine preload bars, then:
+
+    long: (100, 100.5, 99.5, 100), (80, 81, 60, 80), (80, 86, 79, 85.5), (85.5, 86, 85, 85.5);
+    short: (100, 100.5, 99.5, 100), (120, 121, 119, 120), (120, 121, 114, 114.5),
+    (114.5, 115, 114, 114.5).
+    """
+    return _probe_candles(_GAP_ROWS[side])
+
+
+def _flat_candles() -> list[Candle]:
+    """Nine preload bars and four evaluation bars, all (100, 100.5, 99.5, 100)."""
+    return _probe_candles([_FLAT_ROW] * 4, preload_row=_FLAT_ROW)
+
+
+def _liquidation_probe(
+    signals: Mapping[int, tuple[float | None, float | None, int]],
+    *,
+    market_type: MarketType = MarketType.FUTURES,
+    price: float | None = None,
+) -> type:
+    """A _HoldStrategy subclass emitting one TradingSignal per hour offset from _BASE:
+    (stop, target, leverage), price = close unless price is given, reason "issue-70-example"."""
+
+    class _LiquidationProbeStrategy(_HoldStrategy):
+        def analyze(
+            self,
+            market_data: dict[str, object],
+            current_position: Position | None,
+        ) -> TradingSignal | None:
+            del current_position
+            candle = market_data["candle"]
+            assert isinstance(candle, Candle)
+            offset = int((candle.open_time - _BASE) / timedelta(hours=1))
+            if offset not in signals:
+                return None
+            stop, target, leverage = signals[offset]
+            return TradingSignal(
+                symbol=candle.symbol,
+                timestamp=candle.close_time,
+                confidence=0.8,
+                price=candle.close if price is None else price,
+                stop_loss=stop,
+                take_profit=target,
+                market_type=market_type,
+                leverage=leverage,
+                reason=_ISSUE_70_REASON,
+                metadata={"fixture": True},
+            )
+
+    return _LiquidationProbeStrategy
+
+
+class _ManagedLiquidationStrategy:
+    """DecisionIntent ENTER_LONG at _BASE with reason "issue-70-managed"; supports only the
+    manual policy (MoneyManagementSupport(supported=("manual",), default="manual", ...))."""
+
+    VERSION: ClassVar[str] = "1.0.0"
+
+    def __init__(self, config: ResolvedConfig) -> None:
+        self.config = config
+
+    @classmethod
+    def get_metadata(cls) -> StrategyMetadata:
+        metadata = _Strategy.get_metadata()
+        metadata.required_indicators = []
+        metadata.min_history = 1
+        metadata.money_management = MoneyManagementSupport(
+            supported=("manual",),
+            default="manual",
+            supports_external_stop=True,
+            supports_external_take_profit=True,
+            supports_signal_exit=True,
+        )
+        metadata.decision_contract = StrategyDecisionContract.DECISION_INTENT
+        return metadata
+
+    @classmethod
+    def get_parameter_schema(cls) -> ParameterSchema:
+        return ParameterSchema(fields={})
+
+    def analyze(
+        self,
+        market_data: dict[str, object],
+        current_position: Position | None,
+    ) -> DecisionIntent | None:
+        candle = market_data["candle"]
+        assert isinstance(candle, Candle)
+        if candle.open_time != _BASE or current_position is not None:
+            return None
+        return DecisionIntent(
+            action=DecisionAction.ENTER_LONG,
+            symbol=candle.symbol,
+            timestamp=candle.close_time,
+            reference_price=float(candle.close),
+            confidence=0.8,
+            reason="issue-70-managed",
+            metadata={"fixture": True},
+        )
+
+
+def _liquidation_probe_engine(
+    root: Path, adaptee: type, candles: list[Candle], **config_update: object
+) -> tuple[Engine, RunConfig, _Broker, BacktestEvidenceSink]:
+    base = _config(run_name="issue-seventy")
+    cost_update = cast(Mapping[str, Decimal], config_update.pop("cost_values", {}))
+    config = base.model_copy(
+        update={
+            "strategy_id": "hold-fixture",
+            **config_update,
+            "cost_values": {**base.cost_values, **cost_update},
+        }
+    )
+    costs = BacktestCostModel(config.cost_values)
+    plugins = InProcessStrategyRegistry()
+    plugins.register("hold-fixture", adaptee)
+    broker = _Broker(costs)
+    sink = BacktestEvidenceSink(root)
+    engine = Engine(
+        _Feed(candles),
+        broker,
+        BacktestClock.from_candles(candles),
+        costs,
+        sink,
+        _Catalog(),
+        AdapterManager(
+            _HoldStrategyCatalog(adaptee),
+            plugins,
+            money_management_policies=registered_money_management(),
+        ),
+        prereg=_prereg(),
+    )
+    return engine, config, broker, sink
+
+
+def _run_liquidation_probe(
+    tmp_path: Path, adaptee: type, candles: list[Candle], **config_update: object
+) -> tuple[RunResult, _Broker, BacktestEvidenceSink]:
+    """Run like _contract_engine with _config() costs updated by config_update
+    (cost_values are merged into _config().cost_values) and strategy_id "hold-fixture"."""
+    engine, config, broker, sink = _liquidation_probe_engine(
+        tmp_path, adaptee, candles, **config_update
+    )
+    return engine.run(config), broker, sink
+
+
+def _entry_fill(stop: float, *, price: str = "110") -> tuple[Fill, TradingSignal]:
+    """A LONG opening Fill (order bt-order-00000001, quantity 6.66666667, zero fee and
+    slippage, timestamp _BASE + 1h + 1ms) and its 5x TradingSignal at price 100."""
+    fill = Fill(
+        order_id="bt-order-00000001",
+        symbol="BTCUSDT",
+        side=OrderSide.BUY,
+        position_side=PositionSide.LONG,
+        reference_price=Decimal(price),
+        price=Decimal(price),
+        quantity=Decimal("6.66666667"),
+        fee=Decimal("0"),
+        slippage=Decimal("0"),
+        liquidity="taker",
+        timestamp=_BASE + timedelta(hours=1, milliseconds=1),
+        reduce_only=False,
+        exit_reason=None,
+    )
+    signal = TradingSignal(
+        symbol="BTCUSDT",
+        timestamp=_BASE + timedelta(hours=1),
+        confidence=0.8,
+        price=100.0,
+        stop_loss=stop,
+        take_profit=None,
+        market_type=MarketType.FUTURES,
+        leverage=5,
+        reason=_ISSUE_70_REASON,
+        metadata={},
+    )
+    return fill, signal
+
+
+def _direct_check_engine(tmp_path: Path) -> Engine:
+    engine = _engine(tmp_path, _Catalog(), [])
+    engine.config = _config()
+    engine._cash = Decimal("10000")  # noqa: SLF001
+    return engine
+
+
+def _ms(value: datetime) -> int:
+    return int(value.timestamp() * 1_000)
+
+
+def _decimal(value: int | None) -> Decimal | None:
+    return None if value is None else restore_decimal(value)
+
+
+def _entry_check_rows(connection: sqlite3.Connection) -> list[tuple[object, ...]]:
+    """Return check rows with scaled prices restored to Decimal (run_id left out)."""
+    rows = connection.execute(
+        """
+        SELECT entry_check_id, decision_id, candidate_id, checked_at, position_side,
+               leverage, maintenance_margin_rate, reference_price, fill_price,
+               fill_quantity, liquidation_price, stop_price, outcome
+        FROM ENTRY_LIQUIDATION_CHECK
+        ORDER BY entry_check_id
+        """
+    ).fetchall()
+    return [(*row[:7], *(_decimal(value) for value in row[7:12]), row[12]) for row in rows]
+
+
+def _candidate_rows(connection: sqlite3.Connection) -> list[tuple[object, ...]]:
+    rows = connection.execute(
+        """
+        SELECT candidate_id, ts, trigger_rule, passed_filters_json, blocked_by,
+               would_be_side, would_be_qty, realized, linked_trade_id
+        FROM CANDIDATE_EVENT
+        ORDER BY candidate_id
+        """
+    ).fetchall()
+    return [(*row[:6], _decimal(row[6]), *row[7:]) for row in rows]
+
+
+def _assert_six_checks_pass(result: RunResult) -> None:
+    assert result.integrity_status == "passed"
+    with sqlite3.connect(result.evidence_path) as connection:
+        assert (
+            dict(connection.execute("SELECT check_name, passed FROM INTEGRITY_CHECK").fetchall())
+            == _SIX_CHECKS_PASSED
+        )
+
+
+def _count(connection: sqlite3.Connection, table: str) -> int:
+    return int(connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+
+
+def _cash_balances(connection: sqlite3.Connection) -> set[Decimal | None]:
+    return {
+        _decimal(row[0])
+        for row in connection.execute("SELECT cash_balance FROM PORTFOLIO_PNL").fetchall()
+    }
+
+
+def _opening_position(side: PositionSide, entry: str, liquidation: str) -> Position:
+    book = PositionBook()
+    book.apply(
+        Fill(
+            order_id="bt-order-00000001",
+            symbol="BTCUSDT",
+            side=OrderSide.BUY if side is PositionSide.LONG else OrderSide.SELL,
+            position_side=side,
+            reference_price=Decimal(entry),
+            price=Decimal(entry),
+            quantity=Decimal("6.66666667"),
+            fee=Decimal("0"),
+            slippage=Decimal("0"),
+            liquidity="taker",
+            timestamp=_BASE + timedelta(hours=1, milliseconds=1),
+            reduce_only=False,
+            exit_reason=None,
+        ),
+        leverage=5,
+        margin_type=MarginType.ISOLATED,
+        liquidation_price=Decimal(liquidation),
+    )
+    position = book.get("BTCUSDT", side)
+    assert position is not None
+    return position
+
+
+_TICK = Decimal("0.00000001")
+_LIQUIDATION_AT = {PositionSide.LONG: ("110", "88.44"), PositionSide.SHORT: ("90", "107.64")}
+
+
+@pytest.mark.parametrize(
+    ("side", "stop_offset", "expected_reason"),
+    [
+        (PositionSide.LONG, -_TICK, ExitReason.LIQUIDATION),
+        (PositionSide.LONG, Decimal("0"), ExitReason.STOP_LOSS),
+        (PositionSide.LONG, _TICK, ExitReason.STOP_LOSS),
+        (PositionSide.SHORT, _TICK, ExitReason.LIQUIDATION),
+        (PositionSide.SHORT, Decimal("0"), ExitReason.STOP_LOSS),
+        (PositionSide.SHORT, -_TICK, ExitReason.STOP_LOSS),
+    ],
+    ids=["long-beyond", "long-equal", "long-inside", "short-beyond", "short-equal", "short-inside"],
+)
+def test_entry_check_stop_rule_mirrors_the_trigger_resolver(
+    side: PositionSide, stop_offset: Decimal, expected_reason: ExitReason
+) -> None:
+    entry, liquidation = _LIQUIDATION_AT[side]
+    position = _opening_position(side, entry, liquidation)
+    stop = Decimal(liquidation) + stop_offset
+    both_touched = Candle(
+        symbol="BTCUSDT",
+        exchange="binance",
+        timeframe="1h",
+        open_time=_BASE + timedelta(hours=2),
+        close_time=_BASE + timedelta(hours=3),
+        open=100.0,
+        high=100.5 if side is PositionSide.LONG else 120.0,
+        low=80.0 if side is PositionSide.LONG else 99.5,
+        close=100.0,
+        volume=100.0,
+        quote_volume=10_000.0,
+        trade_count=10,
+    )
+    exit_fill = resolve_triggers(
+        position,
+        [both_touched],
+        BacktestCostModel(_config().cost_values),
+        stop_price=stop,
+        entry_time=None,
+    )
+
+    assert exit_fill is not None
+    assert exit_fill.exit_reason is expected_reason
+    kept = engine_module._stop_survives_liquidation(side, Decimal(liquidation), stop)  # noqa: SLF001
+    assert kept is (expected_reason is ExitReason.STOP_LOSS)
+
+
+@pytest.mark.parametrize(
+    ("side", "price_offset"),
+    [
+        (PositionSide.LONG, -_TICK),
+        (PositionSide.LONG, Decimal("0")),
+        (PositionSide.LONG, _TICK),
+        (PositionSide.SHORT, -_TICK),
+        (PositionSide.SHORT, Decimal("0")),
+        (PositionSide.SHORT, _TICK),
+    ],
+    ids=["long-below", "long-equal", "long-above", "short-below", "short-equal", "short-above"],
+)
+def test_entry_check_fill_rule_mirrors_the_liquidation_trigger(
+    side: PositionSide, price_offset: Decimal
+) -> None:
+    entry, liquidation = _LIQUIDATION_AT[side]
+    position = _opening_position(side, entry, liquidation)
+    market_price = Decimal(liquidation) + price_offset
+
+    clears = engine_module._fill_clears_liquidation(  # noqa: SLF001
+        side, market_price, Decimal(liquidation)
+    )
+
+    assert clears is not is_liquidation_triggered(position, market_price)
+    if price_offset == 0:
+        assert clears is False
+
+
+def test_entry_check_rules_reject_an_ambiguous_side() -> None:
+    with pytest.raises(ValueError, match="entry direction is ambiguous for PositionSide.BOTH"):
+        engine_module._stop_survives_liquidation(  # noqa: SLF001
+            PositionSide.BOTH, Decimal("88.44"), Decimal("85")
+        )
+    with pytest.raises(ValueError, match="entry direction is ambiguous for PositionSide.BOTH"):
+        engine_module._fill_clears_liquidation(  # noqa: SLF001
+            PositionSide.BOTH, Decimal("110"), Decimal("88.44")
+        )
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["reduce_only", "active_trade", "spot", "no_signal", "no_stop"],
+)
+def test_entry_check_is_skipped_when_it_does_not_apply(tmp_path: Path, case: str) -> None:
+    engine = _direct_check_engine(tmp_path)
+    fill, signal = _entry_fill(85.0)
+    checked_fill: Fill = fill
+    checked_signal: TradingSignal | None = signal
+    if case == "reduce_only":
+        checked_fill = replace(fill, reduce_only=True)
+    elif case == "active_trade":
+        engine._active_trade = engine_module._ActiveTrade(  # noqa: SLF001
+            trade_id=1,
+            entry_execution_id=1,
+            entry_fill=fill,
+            signal=signal,
+            r0=None,
+            candidate_id=None,
+            total_fee=Decimal("0"),
+            slippage=Decimal("0"),
+        )
+    elif case == "spot":
+        engine.config = _config().model_copy(update={"market_type": "spot"})
+    elif case == "no_signal":
+        checked_signal = None
+    else:
+        checked_signal = replace(signal, stop_loss=None)
+
+    assert engine._entry_liquidation_check(checked_fill, checked_signal) is None  # noqa: SLF001
+
+
+def test_entry_check_is_absent_for_a_take_profit_only_entry_that_still_liquidates(
+    tmp_path: Path,
+) -> None:
+    result, _, _ = _run_liquidation_probe(
+        tmp_path,
+        _liquidation_probe({0: (None, 200.0, 5)}),
+        _liquidation_probe_candles(PositionSide.LONG),
+        sizing_method="pct",
+        position_size_pct=0.2,
+        risk_per_trade=None,
+    )
+
+    with sqlite3.connect(result.evidence_path) as connection:
+        assert _count(connection, "ENTRY_LIQUIDATION_CHECK") == 0
+        trades = connection.execute("SELECT exit_reason, exit_price, r0 FROM TRADE").fetchall()
+    assert [(reason, _decimal(price), r0) for reason, price, r0 in trades] == [
+        ("LIQUIDATION", Decimal("88.44"), None)
+    ]
+    _assert_six_checks_pass(result)
+
+
+def test_entry_check_is_absent_for_a_spot_entry(tmp_path: Path) -> None:
+    result, _, _ = _run_liquidation_probe(
+        tmp_path,
+        _liquidation_probe({0: (85.0, None, 1)}, market_type=MarketType.SPOT),
+        _liquidation_probe_candles(PositionSide.LONG),
+        market_type="spot",
+    )
+
+    with sqlite3.connect(result.evidence_path) as connection:
+        assert _count(connection, "ENTRY_LIQUIDATION_CHECK") == 0
+        assert connection.execute("SELECT exit_reason, liquidated FROM TRADE").fetchall() == [
+            ("END_OF_DATA", 0)
+        ]
+    _assert_six_checks_pass(result)
+
+
+@pytest.mark.parametrize(
+    ("side", "stop", "boundary", "r0"),
+    [
+        (PositionSide.LONG, 88.44, "88.44", "186.50519029"),
+        (PositionSide.SHORT, 107.64, "107.64", "230.89005243"),
+        (PositionSide.LONG, 88.439999995, "88.44", "186.50519029"),
+        (PositionSide.SHORT, 107.640000005, "107.64", "230.89005226"),
+    ],
+    ids=["long-equal", "short-equal", "long-half-even", "short-half-even"],
+)
+def test_entry_check_records_one_safe_row_for_a_kept_stop(
+    tmp_path: Path, side: PositionSide, stop: float, boundary: str, r0: str
+) -> None:
+    # The entry bar is 02:00 to 03:00, so no funding boundary moves the liquidation
+    # price before the first POSITION row.
+    result, _, _ = _run_liquidation_probe(
+        tmp_path,
+        _liquidation_probe({0: (stop, None, 5)}),
+        _liquidation_probe_candles(side),
+    )
+
+    with sqlite3.connect(result.evidence_path) as connection:
+        rows = _entry_check_rows(connection)
+        first_position_liquidation = connection.execute(
+            """
+            SELECT liquidation_price
+            FROM POSITION
+            WHERE trade_id IS NOT NULL
+            ORDER BY position_seq
+            LIMIT 1
+            """
+        ).fetchone()[0]
+        trades = connection.execute("SELECT exit_reason, exit_price, r0 FROM TRADE").fetchall()
+    assert len(rows) == 1
+    (row,) = rows
+    assert row[2] is None
+    assert row[4] == side.name
+    assert row[10] == Decimal(boundary)
+    assert row[11] == Decimal(boundary)
+    assert row[12] == "safe"
+    assert _decimal(first_position_liquidation) == row[10]
+    assert [(reason, _decimal(price), _decimal(risk)) for reason, price, risk in trades] == [
+        ("STOP_LOSS", Decimal(boundary), Decimal(r0))
+    ]
+    _assert_six_checks_pass(result)
+
+
+@pytest.mark.parametrize("stop", [88.44, 85.0], ids=["kept-stop", "stop-beyond"])
+def test_entry_check_without_a_decision_is_an_invariant_error(tmp_path: Path, stop: float) -> None:
+    engine = _direct_check_engine(tmp_path)
+    fill, signal = _entry_fill(stop)
+
+    with pytest.raises(ValueError, match="an entry liquidation check requires its decision"):
+        engine._apply_fill(fill, decision_id=None, signal=signal, candidate_id=1)  # noqa: SLF001
+
+    assert engine._sequence["entry_check"] == 0  # noqa: SLF001
+    assert engine._sequence["execution"] == 0  # noqa: SLF001
+    assert engine._cash == Decimal("10000")  # noqa: SLF001
+    assert engine._current_position() is None  # noqa: SLF001
+
+
+def _assert_refused_issue_example(
+    result: RunResult,
+    broker: _Broker,
+    sink: BacktestEvidenceSink,
+    *,
+    side: PositionSide,
+    fill_price: str,
+    liquidation: str,
+    stop: str,
+) -> None:
+    assert len(broker.fills) == 1
+    discarded = broker.fills[0]
+    assert discarded.reduce_only is False
+    assert discarded.price == Decimal(fill_price)
+    assert discarded.quantity == Decimal("6.66666667")
+    with sqlite3.connect(result.evidence_path) as connection:
+        assert _count(connection, "EXECUTION") == 0
+        assert _count(connection, "TRADE") == 0
+        assert _entry_check_rows(connection) == [
+            (
+                1,
+                1,
+                1,
+                _ms(_BASE + timedelta(hours=1, milliseconds=1)),
+                side.name,
+                5,
+                "0.004",
+                Decimal(fill_price),
+                Decimal(fill_price),
+                Decimal("6.66666667"),
+                Decimal(liquidation),
+                Decimal(stop),
+                "entry_rejected",
+            )
+        ]
+        assert _candidate_rows(connection) == [
+            (
+                1,
+                _ms(_BASE + timedelta(hours=1)),
+                _ISSUE_70_REASON,
+                '["exposure_limit"]',
+                "liquidation_before_stop",
+                side.name,
+                Decimal("6.66666667"),
+                0,
+                None,
+            )
+        ]
+        assert _cash_balances(connection) == {Decimal("10000")}
+    _assert_six_checks_pass(result)
+    complete = sink.integrity_details["evidence_complete"]
+    assert complete["missing_executions"] == []
+    assert complete["entry_check_failures"] == []
+
+
+def test_entry_check_refuses_the_issue_70_long_example(tmp_path: Path) -> None:
+    # Issue 70: 5x long planned at 100 with stop 85 passes the plan-time check (liquidation
+    # 80.4), but the next bar fills at 110, whose liquidation price 88.44 lies above 85.
+    result, broker, sink = _run_liquidation_probe(
+        tmp_path,
+        _liquidation_probe({0: (85.0, None, 5)}),
+        _liquidation_probe_candles(PositionSide.LONG),
+    )
+
+    _assert_refused_issue_example(
+        result,
+        broker,
+        sink,
+        side=PositionSide.LONG,
+        fill_price="110",
+        liquidation="88.44",
+        stop="85",
+    )
+
+
+def test_entry_check_refuses_the_mirrored_short(tmp_path: Path) -> None:
+    result, broker, sink = _run_liquidation_probe(
+        tmp_path,
+        _liquidation_probe({0: (115.0, None, 5)}),
+        _liquidation_probe_candles(PositionSide.SHORT),
+    )
+
+    _assert_refused_issue_example(
+        result,
+        broker,
+        sink,
+        side=PositionSide.SHORT,
+        fill_price="90",
+        liquidation="107.64",
+        stop="115",
+    )
+
+
+@pytest.mark.parametrize(
+    ("side", "stop", "recorded_stop", "would_be_qty"),
+    [
+        (PositionSide.LONG, 88.43, "88.43", "8.64304235"),
+        (PositionSide.SHORT, 107.65, "107.65", "13.07189542"),
+        (PositionSide.LONG, 88.43999999, "88.43999999", "8.65051902"),
+        (PositionSide.SHORT, 107.64000001, "107.64000001", "13.08900522"),
+        (PositionSide.LONG, 88.439999985, "88.43999998", "8.65051902"),
+        (PositionSide.SHORT, 107.640000015, "107.64000002", "13.08900520"),
+    ],
+    ids=[
+        "long-cent",
+        "short-cent",
+        "long-tick",
+        "short-tick",
+        "long-half-even",
+        "short-half-even",
+    ],
+)
+def test_entry_check_refuses_a_stop_just_beyond_liquidation(
+    tmp_path: Path, side: PositionSide, stop: float, recorded_stop: str, would_be_qty: str
+) -> None:
+    result, _, _ = _run_liquidation_probe(
+        tmp_path,
+        _liquidation_probe({0: (stop, None, 5)}),
+        _liquidation_probe_candles(side),
+    )
+
+    with sqlite3.connect(result.evidence_path) as connection:
+        rows = _entry_check_rows(connection)
+        candidates = _candidate_rows(connection)
+        assert _count(connection, "TRADE") == 0
+    assert [(row[11], row[12]) for row in rows] == [(Decimal(recorded_stop), "entry_rejected")]
+    assert [(row[4], row[6]) for row in candidates] == [
+        ("liquidation_before_stop", Decimal(would_be_qty))
+    ]
+
+
+def _reversal_probe(
+    tmp_path: Path, **config_update: object
+) -> tuple[RunResult, _Broker, BacktestEvidenceSink]:
+    return _run_liquidation_probe(
+        tmp_path,
+        _liquidation_probe({0: (50.0, None, 1), 2: (115.0, None, 5)}),
+        _probe_candles(_REVERSAL_ROWS),
+        **config_update,
+    )
+
+
+def test_entry_check_refuses_a_reversal_entry_and_leaves_the_position_flat(
+    tmp_path: Path,
+) -> None:
+    result, _, _ = _reversal_probe(tmp_path)
+
+    with sqlite3.connect(result.evidence_path) as connection:
+        executions = connection.execute(
+            "SELECT reduce_only, position_side, exit_reason FROM EXECUTION ORDER BY execution_id"
+        ).fetchall()
+        trades = connection.execute("SELECT exit_reason FROM TRADE").fetchall()
+        rows = _entry_check_rows(connection)
+        candidates = _candidate_rows(connection)
+        open_positions = connection.execute(
+            "SELECT open_positions FROM PORTFOLIO_PNL ORDER BY equity_seq DESC LIMIT 1"
+        ).fetchone()
+    assert executions == [(0, "LONG", None), (1, "LONG", "REVERSAL")]
+    assert trades == [("REVERSAL",)]
+    assert [(row[4], row[5], row[10], row[11], row[2], row[12]) for row in rows] == [
+        ("LONG", 1, Decimal("0.4"), Decimal("50"), None, "safe"),
+        ("SHORT", 5, Decimal("107.64"), Decimal("115"), 2, "entry_rejected"),
+    ]
+    assert candidates[1][0] == 2
+    assert candidates[1][4] == "liquidation_before_stop"
+    assert candidates[1][6] == Decimal("6.65333333")
+    assert open_positions == (0,)
+    _assert_six_checks_pass(result)
+
+
+def _insert_decision(
+    connection: sqlite3.Connection,
+    run_id: str,
+    decision_id: int,
+    action: str,
+    *,
+    side: str = "LONG",
+    ts: int,
+) -> None:
+    connection.execute(
+        """
+        INSERT INTO DECISION (
+            decision_id, run_id, signal_id, decision_ts, action, intended_side,
+            framework_compliant
+        ) VALUES (?, ?, 1, ?, ?, ?, 1)
+        """,
+        (decision_id, run_id, ts, action, side),
+    )
+
+
+def _insert_skip(connection: sqlite3.Connection, run_id: str, decision_id: int, ts: int) -> None:
+    connection.execute(
+        """
+        INSERT INTO DECISION (
+            decision_id, run_id, decision_ts, action, skip_reason, framework_compliant
+        ) VALUES (?, ?, ?, 'skip', 'no_position', 1)
+        """,
+        (decision_id, run_id, ts),
+    )
+
+
+def _insert_candidate(
+    connection: sqlite3.Connection,
+    run_id: str,
+    candidate_id: int,
+    *,
+    ts: int,
+    symbol: str = "BTCUSDT",
+    trigger: str = _ISSUE_70_REASON,
+    qty: int | None = 666_666_667,
+) -> None:
+    connection.execute(
+        """
+        INSERT INTO CANDIDATE_EVENT (
+            candidate_id, run_id, ts, symbol, trigger_rule, blocked_by,
+            would_be_side, would_be_qty, realized
+        ) VALUES (?, ?, ?, ?, ?, 'liquidation_before_stop', 'LONG', ?, 0)
+        """,
+        (candidate_id, run_id, ts, symbol, trigger, qty),
+    )
+
+
+def _insert_check(
+    connection: sqlite3.Connection,
+    run_id: str,
+    entry_check_id: int,
+    decision_id: int,
+    *,
+    outcome: str,
+    checked_at: int,
+    candidate_id: int | None = None,
+    stop: int = 9_000_000_000,
+) -> None:
+    connection.execute(
+        """
+        INSERT INTO ENTRY_LIQUIDATION_CHECK VALUES (
+            ?, ?, ?, ?, ?, 'LONG', 5, '0.004', 11000000000, 11000000000,
+            666666667, 8844000000, ?, ?
+        )
+        """,
+        (entry_check_id, run_id, decision_id, candidate_id, checked_at, stop, outcome),
+    )
+
+
+def _insert_execution(
+    connection: sqlite3.Connection,
+    run_id: str,
+    execution_id: int,
+    decision_id: int,
+    *,
+    reduce_only: int,
+    side: str,
+    reason: str | None,
+    ts: int,
+) -> None:
+    connection.execute(
+        """
+        INSERT INTO EXECUTION (
+            execution_id, run_id, decision_id, order_id, execution_ts, symbol, side,
+            position_side, reference_price, price, quantity, notional, reduce_only,
+            exit_reason
+        ) VALUES (?, ?, ?, 'x', ?, 'BTCUSDT', 'SELL', ?, 9000000000, 9000000000,
+                  200000000, 18000000000, ?, ?)
+        """,
+        (execution_id, run_id, decision_id, ts, side, reduce_only, reason),
+    )
+
+
+def _decision_ts(connection: sqlite3.Connection, decision_id: int) -> int:
+    return int(
+        connection.execute(
+            "SELECT decision_ts FROM DECISION WHERE decision_id = ?", (decision_id,)
+        ).fetchone()[0]
+    )
+
+
+_REFUSAL_DECISION_TS = _ms(_BASE + timedelta(hours=1))
+
+
+def _tamper_drop_check_one(connection: sqlite3.Connection, run_id: str) -> None:
+    del run_id
+    connection.execute("DELETE FROM ENTRY_LIQUIDATION_CHECK WHERE entry_check_id = 1")
+
+
+def _tamper_safe_row_without_fill(connection: sqlite3.Connection, run_id: str) -> None:
+    _insert_decision(connection, run_id, 99, "enter", ts=_REFUSAL_DECISION_TS)
+    _insert_check(connection, run_id, 2, 99, outcome="safe", checked_at=_REFUSAL_DECISION_TS + 1)
+
+
+def _tamper_refusal_on_exit(connection: sqlite3.Connection, run_id: str) -> None:
+    _insert_decision(connection, run_id, 98, "exit", ts=_REFUSAL_DECISION_TS)
+    _insert_candidate(connection, run_id, 98, ts=_REFUSAL_DECISION_TS)
+    _insert_check(
+        connection,
+        run_id,
+        2,
+        98,
+        outcome="entry_rejected",
+        checked_at=_REFUSAL_DECISION_TS + 1,
+        candidate_id=98,
+        stop=8_500_000_000,
+    )
+
+
+def _tamper_reverse_without_exit_leg(connection: sqlite3.Connection, run_id: str) -> None:
+    _insert_decision(connection, run_id, 97, "reverse", ts=_REFUSAL_DECISION_TS)
+    _insert_candidate(connection, run_id, 97, ts=_REFUSAL_DECISION_TS)
+    _insert_check(
+        connection,
+        run_id,
+        2,
+        97,
+        outcome="entry_rejected",
+        checked_at=_REFUSAL_DECISION_TS + 1,
+        candidate_id=97,
+        stop=8_500_000_000,
+    )
+
+
+def _tamper_reverse_with_only_exit_leg(connection: sqlite3.Connection, run_id: str) -> None:
+    _insert_decision(connection, run_id, 96, "reverse", side="SHORT", ts=_REFUSAL_DECISION_TS)
+    _insert_execution(
+        connection,
+        run_id,
+        90,
+        96,
+        reduce_only=1,
+        side="LONG",
+        reason="REVERSAL",
+        ts=_REFUSAL_DECISION_TS + 1,
+    )
+
+
+def _tamper_candidate_blocked_by_other(connection: sqlite3.Connection, run_id: str) -> None:
+    del run_id
+    connection.execute(
+        "UPDATE CANDIDATE_EVENT SET blocked_by = 'exposure_limit' WHERE candidate_id = 1"
+    )
+
+
+def _tamper_candidate_repointed(connection: sqlite3.Connection, run_id: str) -> None:
+    _insert_candidate(
+        connection,
+        run_id,
+        42,
+        ts=_REFUSAL_DECISION_TS + 2 * 60 * 60 * 1_000,
+        symbol="ETHUSDT",
+        trigger="unrelated",
+        qty=None,
+    )
+    connection.execute(
+        "UPDATE ENTRY_LIQUIDATION_CHECK SET candidate_id = 42 WHERE entry_check_id = 1"
+    )
+    connection.execute("DELETE FROM CANDIDATE_EVENT WHERE candidate_id = 1")
+
+
+def _tamper_checked_at_decision(connection: sqlite3.Connection, run_id: str) -> None:
+    del run_id
+    connection.execute(
+        "UPDATE ENTRY_LIQUIDATION_CHECK SET checked_at = ? WHERE entry_check_id = 1",
+        (_REFUSAL_DECISION_TS,),
+    )
+
+
+def _tamper_checked_at_too_late(connection: sqlite3.Connection, run_id: str) -> None:
+    del run_id
+    connection.execute(
+        "UPDATE ENTRY_LIQUIDATION_CHECK SET checked_at = checked_at + ? WHERE entry_check_id = 1",
+        (2 * 60 * 60 * 1_000,),
+    )
+
+
+def _tamper_refusal_beside_opening_fill(connection: sqlite3.Connection, run_id: str) -> None:
+    _insert_execution(
+        connection,
+        run_id,
+        90,
+        1,
+        reduce_only=0,
+        side="LONG",
+        reason=None,
+        ts=_decision_ts(connection, 1) + 1,
+    )
+
+
+def _tamper_reversal_exit_side(side: str) -> Callable[[sqlite3.Connection, str], None]:
+    def tamper(connection: sqlite3.Connection, run_id: str) -> None:
+        del run_id
+        connection.execute("UPDATE EXECUTION SET position_side = ? WHERE execution_id = 2", (side,))
+
+    return tamper
+
+
+def _tamper_duplicate_reversal_exit(connection: sqlite3.Connection, run_id: str) -> None:
+    _insert_execution(
+        connection,
+        run_id,
+        90,
+        2,
+        reduce_only=1,
+        side="LONG",
+        reason="REVERSAL",
+        ts=_decision_ts(connection, 2) + 1,
+    )
+
+
+def _tamper_candidate_column(
+    column: str, value_sql: str
+) -> Callable[[sqlite3.Connection, str], None]:
+    """Break exactly one candidate predicate of the refused row's candidate."""
+
+    def tamper(connection: sqlite3.Connection, run_id: str) -> None:
+        del run_id
+        connection.execute(
+            f"UPDATE CANDIDATE_EVENT SET {column} = {value_sql} WHERE candidate_id = 1"
+        )
+
+    return tamper
+
+
+def _tamper_decision_stop_null(connection: sqlite3.Connection, run_id: str) -> None:
+    del run_id
+    connection.execute("UPDATE DECISION SET stop_price = NULL WHERE decision_id = 1")
+
+
+def _tamper_safe_stop_null(connection: sqlite3.Connection, run_id: str) -> None:
+    del run_id
+    connection.execute(
+        "UPDATE ENTRY_LIQUIDATION_CHECK SET stop_price = NULL WHERE entry_check_id = 1"
+    )
+
+
+def _tamper_opening_fill_on_skip(connection: sqlite3.Connection, run_id: str) -> None:
+    _insert_skip(connection, run_id, 94, _REFUSAL_DECISION_TS)
+    _insert_execution(
+        connection,
+        run_id,
+        90,
+        94,
+        reduce_only=0,
+        side="LONG",
+        reason=None,
+        ts=_REFUSAL_DECISION_TS + 1,
+    )
+
+
+def _tamper_end_of_data_close_on_skip(connection: sqlite3.Connection, run_id: str) -> None:
+    end_of_data_ts = int(
+        connection.execute(
+            "SELECT execution_ts FROM EXECUTION WHERE exit_reason = 'END_OF_DATA'"
+        ).fetchone()[0]
+    )
+    _insert_skip(connection, run_id, 93, end_of_data_ts - 1)
+    connection.execute("UPDATE EXECUTION SET decision_id = 93 WHERE exit_reason = 'END_OF_DATA'")
+
+
+def _sequence_probe(root: Path) -> tuple[Engine, RunResult, _Broker, BacktestEvidenceSink]:
+    engine, config, broker, sink = _liquidation_probe_engine(
+        root,
+        _liquidation_probe({0: (85.0, None, 5), 1: (50.0, None, 1)}),
+        _probe_candles(_SEQUENCE_ROWS),
+    )
+    return engine, engine.run(config), broker, sink
+
+
+_AUDIT_TAMPER_CASES = {
+    "a_drop_refusal_row": ("refusal", _tamper_drop_check_one, (False, True, [1], [], [])),
+    "b_safe_row_on_unexecuted_enter": (
+        "refusal",
+        _tamper_safe_row_without_fill,
+        (False, True, [99], [2], []),
+    ),
+    "c_refusal_on_exit": ("refusal", _tamper_refusal_on_exit, (False, True, [98], [2], [])),
+    "d_reverse_without_exit_leg": (
+        "refusal",
+        _tamper_reverse_without_exit_leg,
+        (False, True, [97], [], []),
+    ),
+    "e_reverse_with_only_exit_leg": (
+        "refusal",
+        _tamper_reverse_with_only_exit_leg,
+        (False, True, [96], [], []),
+    ),
+    "f_candidate_blocked_by_other": (
+        "refusal",
+        _tamper_candidate_blocked_by_other,
+        (False, True, [], [1], []),
+    ),
+    "f2_candidate_repointed": (
+        "refusal",
+        _tamper_candidate_repointed,
+        (False, True, [], [1], []),
+    ),
+    "g_checked_at_decision": ("refusal", _tamper_checked_at_decision, (True, False, [], [], [])),
+    "g2_checked_at_too_late": ("refusal", _tamper_checked_at_too_late, (True, False, [], [], [])),
+    "d2_refusal_beside_opening_fill": (
+        "refusal",
+        _tamper_refusal_beside_opening_fill,
+        (False, True, [1], [1], []),
+    ),
+    "a2_drop_safe_row": ("reversal", _tamper_drop_check_one, (False, True, [], [], [1])),
+    "r1_reversal_exit_short": (
+        "reversal",
+        _tamper_reversal_exit_side("SHORT"),
+        (False, True, [2], [], []),
+    ),
+    "r2_duplicate_reversal_exit": (
+        "reversal",
+        _tamper_duplicate_reversal_exit,
+        (False, True, [2], [], []),
+    ),
+    "r3_reversal_exit_both": (
+        "reversal",
+        _tamper_reversal_exit_side("BOTH"),
+        (False, True, [2], [], []),
+    ),
+    "n1_safe_stop_null": ("reversal", _tamper_safe_stop_null, (False, True, [], [1], [])),
+    "n2_refused_null_stop_without_decision_stop": (
+        "big_stop_refusal",
+        _tamper_decision_stop_null,
+        (False, True, [], [1], []),
+    ),
+    "n3_safe_null_stop_without_decision_stop": (
+        "big_stop_safe",
+        _tamper_decision_stop_null,
+        (False, True, [], [1], []),
+    ),
+    "f3_candidate_quantity_only": (
+        "refusal",
+        _tamper_candidate_column("would_be_qty", "would_be_qty + 1"),
+        (False, True, [], [1], []),
+    ),
+    "f4_candidate_symbol_only": (
+        "refusal",
+        _tamper_candidate_column("symbol", "'ETHUSDT'"),
+        (False, True, [], [1], []),
+    ),
+    "f5_candidate_reason_only": (
+        "refusal",
+        _tamper_candidate_column("trigger_rule", "'unrelated'"),
+        (False, True, [], [1], []),
+    ),
+    "f6_candidate_after_decision_only": (
+        "refusal",
+        _tamper_candidate_column("ts", str(_REFUSAL_DECISION_TS + 1)),
+        (False, True, [], [1], []),
+    ),
+    "s2_opening_fill_on_skip": (
+        "refusal",
+        _tamper_opening_fill_on_skip,
+        (False, True, [94], [], []),
+    ),
+    "s1_end_of_data_close_on_skip": (
+        "sequence",
+        _tamper_end_of_data_close_on_skip,
+        (False, True, [93], [], []),
+    ),
+}
+_TIMESTAMP_FAILURE = {
+    "g_checked_at_decision": ["entry_liquidation_check", 1],
+    "g2_checked_at_too_late": ["entry_check_lag", 1, 1, 7_200_001],
+}
+
+
+def _audit_facts(sink: BacktestEvidenceSink) -> tuple[object, ...]:
+    results = sink.audit(require_eval_decision=True)
+    complete = sink.integrity_details["evidence_complete"]
+    return (
+        results["evidence_complete"],
+        results["timestamp_order"],
+        complete["missing_executions"],
+        complete["entry_check_failures"],
+        complete["unchecked_entry_executions"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("base", "tamper", "expected"),
+    list(_AUDIT_TAMPER_CASES.values()),
+    ids=list(_AUDIT_TAMPER_CASES),
+)
+def test_entry_check_audit_flags_tampered_refusal_evidence(
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    base: str,
+    tamper: object,
+    expected: tuple[object, ...],
+) -> None:
+    if base == "refusal":
+        result, _, sink = _run_liquidation_probe(
+            tmp_path,
+            _liquidation_probe({0: (85.0, None, 5)}),
+            _liquidation_probe_candles(PositionSide.LONG),
+        )
+    elif base == "reversal":
+        result, _, sink = _reversal_probe(tmp_path)
+    elif base == "big_stop_refusal":
+        # T-A16: the refused short's stop exceeds the integer range, so its row stop is NULL.
+        result, _, sink = _run_liquidation_probe(
+            tmp_path,
+            _liquidation_probe({0: (100000000000.0, None, 1)}),
+            _flat_candles(),
+            sizing_method="pct",
+            position_size_pct=0.001,
+            risk_per_trade=None,
+        )
+    elif base == "big_stop_safe":
+        # T-A17: the safe long's stop exceeds the integer range, so its row stop is NULL.
+        result, _, sink = _run_liquidation_probe(
+            tmp_path,
+            _liquidation_probe({0: (150000000000.0, None, 5)}, price=200000000000.0),
+            _liquidation_probe_candles(PositionSide.LONG),
+            sizing_method="pct",
+            position_size_pct=0.2,
+            risk_per_trade=None,
+        )
+    else:
+        _, result, _, sink = _sequence_probe(tmp_path)
+    assert _audit_facts(sink) == (True, True, [], [], [])
+
+    assert callable(tamper)
+    tamper(sink.connection, result.run_id)
+    sink.connection.commit()
+
+    # Exact lists, not only the verdict: an audit that misses one case can still
+    # fail evidence_complete through another list.
+    assert _audit_facts(sink) == expected
+    case = request.node.callspec.id
+    if case in _TIMESTAMP_FAILURE:
+        failures = cast(
+            Sequence[Sequence[object]], sink.integrity_details["timestamp_order"]["failures"]
+        )
+        assert _TIMESTAMP_FAILURE[case] in [list(failure) for failure in failures]
+
+
+def test_entry_check_refusal_with_costs_charges_nothing(tmp_path: Path) -> None:
+    result, broker, _ = _run_liquidation_probe(
+        tmp_path,
+        _liquidation_probe({0: (85.0, None, 5)}),
+        _liquidation_probe_candles(PositionSide.LONG),
+        cost_values=_WITH_COSTS,
+    )
+
+    (discarded,) = broker.fills
+    assert (discarded.price, discarded.fee, discarded.slippage) == (
+        Decimal("110.055"),
+        Decimal("0.36685"),
+        Decimal("0.36666667"),
+    )
+    with sqlite3.connect(result.evidence_path) as connection:
+        rows = _entry_check_rows(connection)
+        assert _count(connection, "EXECUTION") == 0
+        assert _cash_balances(connection) == {Decimal("10000")}
+    assert [
+        (row[4], row[5], row[6], row[7], row[8], row[10], row[11], row[12]) for row in rows
+    ] == [
+        (
+            "LONG",
+            5,
+            "0.004",
+            Decimal("110"),
+            Decimal("110.055"),
+            Decimal("88.48422"),
+            Decimal("85"),
+            "entry_rejected",
+        )
+    ]
+    assert rows[0][9] == discarded.quantity
+    _assert_six_checks_pass(result)
+
+
+def test_entry_check_refused_reversal_with_costs_charges_only_the_close(tmp_path: Path) -> None:
+    result, broker, _ = _reversal_probe(tmp_path, cost_values=_WITH_COSTS)
+
+    discarded = broker.fills[2]
+    assert discarded.reduce_only is False
+    assert (discarded.fee, discarded.slippage) == (Decimal("0.29924106"), Decimal("0.29939076"))
+    with sqlite3.connect(result.evidence_path) as connection:
+        executions = [
+            (*(_decimal(value) for value in row[:4]), row[4])
+            for row in connection.execute(
+                """
+                SELECT reference_price, price, fee, slippage, exit_reason
+                FROM EXECUTION
+                ORDER BY execution_id
+                """
+            ).fetchall()
+        ]
+        trade = connection.execute(
+            "SELECT total_fee, slippage, gross_pnl, net_pnl FROM TRADE"
+        ).fetchone()
+        rows = _entry_check_rows(connection)
+        candidates = _candidate_rows(connection)
+        last_cash = connection.execute(
+            "SELECT cash_balance FROM PORTFOLIO_PNL ORDER BY equity_seq DESC LIMIT 1"
+        ).fetchone()[0]
+    assert executions == [
+        (Decimal("100"), Decimal("100.05"), Decimal("0.10005"), Decimal("0.1"), None),
+        (Decimal("90"), Decimal("89.991"), Decimal("0.089991"), Decimal("0.018"), "REVERSAL"),
+    ]
+    assert tuple(_decimal(value) for value in trade) == (
+        Decimal("0.190041"),
+        Decimal("0.118"),
+        Decimal("-20"),
+        Decimal("-20.308041"),
+    )
+    assert [
+        (row[4], row[5], row[6], row[7], row[8], row[10], row[11], row[12], row[2])
+        for row in rows[1:]
+    ] == [
+        (
+            "SHORT",
+            5,
+            "0.004",
+            Decimal("90"),
+            Decimal("89.955"),
+            Decimal("107.58618"),
+            Decimal("115"),
+            "entry_rejected",
+            2,
+        )
+    ]
+    assert candidates[1][6] == Decimal("6.65312797")
+    assert _decimal(last_cash) == Decimal("9979.691959")
+    _assert_six_checks_pass(result)
+
+
+def test_entry_check_refuses_a_managed_plan_at_the_fill_price_not_the_reference(
+    tmp_path: Path,
+) -> None:
+    # The manual policy plans from the decision price 100, whose liquidation price 80.40
+    # lies below the stop 80.42, so a plan-time check would pass this entry. The fill
+    # at 100.05 after slippage moves the liquidation price to 80.4402, above the stop.
+    true_range_bar = (100.0, 100.0 + 9.79 / 2, 100.0 - 9.79 / 2, 100.0)
+    candles = _probe_candles(
+        [
+            true_range_bar,
+            (100.0, 100.5, 99.5, 100.0),
+            (100.0, 100.2, 80.43, 80.5),
+            (80.5, 81.0, 80.0, 80.5),
+        ],
+        preload_row=true_range_bar,
+        preload=20,
+    )
+    money_management = RunConfig.model_validate(
+        {**_config().model_dump(), "money_management": {"mode": "manual", "leverage": 5}}
+    ).money_management
+
+    result, _, _ = _run_liquidation_probe(
+        tmp_path,
+        _ManagedLiquidationStrategy,
+        candles,
+        money_management=money_management,
+        cost_values={"futures_entry_slippage_rate": Decimal("0.0005")},
+    )
+
+    with sqlite3.connect(result.evidence_path) as connection:
+        assert connection.execute("SELECT stop_price FROM DECISION").fetchall() == [
+            (80.42000000000002,)
+        ]
+        rows = _entry_check_rows(connection)
+        candidates = _candidate_rows(connection)
+        assert _count(connection, "EXECUTION") == 0
+        assert _count(connection, "TRADE") == 0
+    assert [
+        (row[4], row[5], row[6], row[7], row[8], row[10], row[11], row[12], row[2]) for row in rows
+    ] == [
+        (
+            "LONG",
+            5,
+            "0.004",
+            Decimal("100"),
+            Decimal("100.05"),
+            Decimal("80.4402"),
+            Decimal("80.42"),
+            "entry_rejected",
+            1,
+        )
+    ]
+    assert [(row[2], row[6]) for row in candidates] == [("issue-70-managed", Decimal("5.10725230"))]
+    _assert_six_checks_pass(result)
+
+
+def test_entry_check_refusal_then_valid_entry_is_deterministic(tmp_path: Path) -> None:
+    hashes = []
+    for name in ("first", "second"):
+        engine, result, _, _ = _sequence_probe(tmp_path / name)
+        hashes.append(result.evidence_hash)
+        with sqlite3.connect(result.evidence_path) as connection:
+            rows = _entry_check_rows(connection)
+            executions = connection.execute(
+                """
+                SELECT execution_id, decision_id, order_id, reduce_only, exit_reason
+                FROM EXECUTION
+                ORDER BY execution_id
+                """
+            ).fetchall()
+            candidates = connection.execute(
+                """
+                SELECT candidate_id, blocked_by, realized, linked_trade_id
+                FROM CANDIDATE_EVENT
+                ORDER BY candidate_id
+                """
+            ).fetchall()
+            early_cash = {
+                _decimal(row[0])
+                for row in connection.execute(
+                    "SELECT cash_balance FROM PORTFOLIO_PNL WHERE ts <= ?",
+                    (_ms(_BASE + timedelta(hours=2)),),
+                ).fetchall()
+            }
+        assert [(row[0], row[1], row[2], row[12], row[11], row[10]) for row in rows] == [
+            (1, 1, 1, "entry_rejected", Decimal("85"), Decimal("88.44")),
+            (2, 2, None, "safe", Decimal("50"), Decimal("0.44")),
+        ]
+        assert executions == [
+            (1, 2, "bt-order-00000002", 0, None),
+            (2, None, "bt-order-00000003", 1, "END_OF_DATA"),
+        ]
+        assert candidates == [
+            (1, "liquidation_before_stop", 0, None),
+            (2, None, 1, 1),
+        ]
+        assert engine._sequence["candidate"] == 2  # noqa: SLF001
+        assert early_cash == {Decimal("10000")}
+        _assert_six_checks_pass(result)
+    assert hashes[0] == hashes[1]
+
+
+@pytest.mark.parametrize(
+    ("side", "leverage", "liquidation", "outcome"),
+    [
+        (PositionSide.LONG, 300, "80.05333333", "entry_rejected"),
+        (PositionSide.LONG, 250, "80", "entry_rejected"),
+        (PositionSide.LONG, 249, "79.99871486", "safe"),
+        (PositionSide.SHORT, 300, "119.92", "entry_rejected"),
+        (PositionSide.SHORT, 250, "120", "entry_rejected"),
+        (PositionSide.SHORT, 249, "120.00192771", "safe"),
+    ],
+    ids=["long-300", "long-250", "long-249", "short-300", "short-250", "short-249"],
+)
+def test_entry_check_refuses_a_fill_at_or_beyond_its_liquidation_price(
+    tmp_path: Path, side: PositionSide, leverage: int, liquidation: str, outcome: str
+) -> None:
+    stop = 85.0 if side is PositionSide.LONG else 115.0
+    result, _, _ = _run_liquidation_probe(
+        tmp_path,
+        _liquidation_probe({0: (stop, None, leverage)}),
+        _gap_probe_candles(side),
+    )
+
+    with sqlite3.connect(result.evidence_path) as connection:
+        rows = _entry_check_rows(connection)
+        trades = connection.execute("SELECT exit_reason, exit_price, net_pnl FROM TRADE").fetchall()
+    assert [(row[10], row[12]) for row in rows] == [(Decimal(liquidation), outcome)]
+    (row,) = rows
+    stop_price, liquidation_price = row[11], row[10]
+    assert isinstance(stop_price, Decimal)
+    assert isinstance(liquidation_price, Decimal)
+    # The stop rule alone holds in every case; only the fill rule refuses.
+    assert engine_module._stop_survives_liquidation(  # noqa: SLF001
+        side, liquidation_price, stop_price
+    )
+    if outcome == "safe":
+        fill_open = "80" if side is PositionSide.LONG else "120"
+        assert [(reason, _decimal(price), _decimal(net)) for reason, price, net in trades] == [
+            ("STOP_LOSS", Decimal(fill_open), Decimal("0"))
+        ]
+    else:
+        assert trades == []
+
+
+def test_entry_check_refuses_and_records_a_stop_that_quantizes_to_zero(tmp_path: Path) -> None:
+    result, _, _ = _run_liquidation_probe(
+        tmp_path,
+        _liquidation_probe({0: (0.000000004, None, 5)}),
+        _liquidation_probe_candles(PositionSide.LONG),
+    )
+
+    with sqlite3.connect(result.evidence_path) as connection:
+        rows = _entry_check_rows(connection)
+        candidates = _candidate_rows(connection)
+    assert [(row[8], row[10], row[11], row[12]) for row in rows] == [
+        (Decimal("110"), Decimal("88.44"), Decimal("0"), "entry_rejected")
+    ]
+    assert [row[6] for row in candidates] == [Decimal("1.00000000")]
+    _assert_six_checks_pass(result)
+
+
+def test_entry_check_records_an_exact_maintenance_margin_rate(tmp_path: Path) -> None:
+    rate = Decimal("0.99999999999999999")
+    result, _, _ = _run_liquidation_probe(
+        tmp_path,
+        _liquidation_probe({0: (85.0, None, 5)}),
+        _liquidation_probe_candles(PositionSide.LONG),
+        cost_values={"maintenance_margin_rate": rate},
+    )
+
+    with sqlite3.connect(result.evidence_path) as connection:
+        rows = _entry_check_rows(connection)
+    assert [(row[6], row[8], row[10], row[12]) for row in rows] == [
+        ("0.99999999999999999", Decimal("110"), Decimal("198"), "entry_rejected")
+    ]
+    assert Decimal(cast(str, rows[0][6])) == rate
+    _assert_six_checks_pass(result)
+
+
+def test_entry_check_refusal_without_its_candidate_is_an_invariant_error(
+    tmp_path: Path,
+) -> None:
+    engine = _direct_check_engine(tmp_path)
+    fill, signal = _entry_fill(85.0)
+
+    with pytest.raises(
+        RuntimeError, match="a refused entry requires the candidate its decision opened"
+    ):
+        engine._apply_fill(fill, decision_id=1, signal=signal, candidate_id=None)  # noqa: SLF001
+
+    assert engine._sequence["entry_check"] == 0  # noqa: SLF001
+    assert engine._sequence["execution"] == 0  # noqa: SLF001
+    assert engine._cash == Decimal("10000")  # noqa: SLF001
+    assert engine._current_position() is None  # noqa: SLF001
+
+
+def test_entry_check_refusal_at_a_funding_boundary_charges_no_funding(tmp_path: Path) -> None:
+    result, broker, _ = _run_liquidation_probe(
+        tmp_path,
+        _liquidation_probe({5: (85.0, None, 5)}),
+        _liquidation_probe_candles(PositionSide.LONG, flat_before=5),
+        cost_values={"funding_fallback_rate": Decimal("0.001")},
+        end=_BASE + timedelta(hours=9),
+    )
+
+    assert [fill.timestamp for fill in broker.fills] == [_BASE + timedelta(hours=6, milliseconds=1)]
+    with sqlite3.connect(result.evidence_path) as connection:
+        assert [row[12] for row in _entry_check_rows(connection)] == ["entry_rejected"]
+        assert _count(connection, "FUNDING_SETTLEMENT") == 0
+        assert _count(connection, "TRADE") == 0
+        assert _cash_balances(connection) == {Decimal("10000")}
+    _assert_six_checks_pass(result)
+
+
+def test_entry_check_keeps_a_one_x_long_whose_stop_and_liquidation_round_to_zero(
+    tmp_path: Path,
+) -> None:
+    result, _, _ = _run_liquidation_probe(
+        tmp_path,
+        _liquidation_probe({0: (0.000000004, None, 1)}),
+        _liquidation_probe_candles(PositionSide.LONG),
+        cost_values={"maintenance_margin_rate": Decimal("0")},
+    )
+
+    with sqlite3.connect(result.evidence_path) as connection:
+        rows = _entry_check_rows(connection)
+        trades = connection.execute("SELECT exit_reason, exit_price, r0 FROM TRADE").fetchall()
+        position_liquidations = connection.execute(
+            "SELECT DISTINCT liquidation_price FROM POSITION"
+        ).fetchall()
+    assert [row[4:] for row in rows] == [
+        (
+            "LONG",
+            1,
+            "0",
+            Decimal("110"),
+            Decimal("110"),
+            Decimal("1"),
+            Decimal("0"),
+            Decimal("0"),
+            "safe",
+        )
+    ]
+    assert [(reason, _decimal(price), _decimal(r0)) for reason, price, r0 in trades] == [
+        ("END_OF_DATA", Decimal("87.5"), Decimal("110"))
+    ]
+    # A zero liquidation price is stored as NULL in POSITION.
+    assert position_liquidations == [(None,)]
+    _assert_six_checks_pass(result)
+
+
+def test_entry_check_refuses_and_records_a_stop_beyond_the_evidence_integer_range(
+    tmp_path: Path,
+) -> None:
+    result, _, _ = _run_liquidation_probe(
+        tmp_path,
+        _liquidation_probe({0: (100000000000.0, None, 1)}),
+        _flat_candles(),
+        sizing_method="pct",
+        position_size_pct=0.001,
+        risk_per_trade=None,
+    )
+
+    with sqlite3.connect(result.evidence_path) as connection:
+        rows = _entry_check_rows(connection)
+        candidates = _candidate_rows(connection)
+        assert connection.execute("SELECT stop_price FROM DECISION").fetchall() == [(1e11,)]
+    assert [row[4:] for row in rows] == [
+        (
+            "SHORT",
+            1,
+            "0.004",
+            Decimal("100"),
+            Decimal("100"),
+            Decimal("0.1"),
+            Decimal("199.6"),
+            None,
+            "entry_rejected",
+        )
+    ]
+    assert rows[0][2] == 1
+    assert [row[6] for row in candidates] == [Decimal("0.1")]
+    _assert_six_checks_pass(result)
+
+
+def test_entry_check_records_a_safe_stop_beyond_the_evidence_integer_range(
+    tmp_path: Path,
+) -> None:
+    result, _, _ = _run_liquidation_probe(
+        tmp_path,
+        _liquidation_probe({0: (150000000000.0, None, 5)}, price=200000000000.0),
+        _liquidation_probe_candles(PositionSide.LONG),
+        sizing_method="pct",
+        position_size_pct=0.2,
+        risk_per_trade=None,
+    )
+
+    with sqlite3.connect(result.evidence_path) as connection:
+        rows = _entry_check_rows(connection)
+        trades = connection.execute("SELECT exit_reason, r0 FROM TRADE").fetchall()
+    assert [row[4:] for row in rows] == [
+        (
+            "LONG",
+            5,
+            "0.004",
+            Decimal("110"),
+            Decimal("110"),
+            Decimal("0.00000001"),
+            Decimal("88.44"),
+            None,
+            "safe",
+        )
+    ]
+    assert [(reason, _decimal(r0)) for reason, r0 in trades] == [
+        ("STOP_LOSS", Decimal("1499.9999989"))
+    ]
+    _assert_six_checks_pass(result)

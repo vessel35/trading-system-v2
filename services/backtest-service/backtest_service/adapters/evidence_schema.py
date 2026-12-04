@@ -10,11 +10,12 @@ from decimal import Decimal
 from types import MappingProxyType
 from typing import Final
 
-EVIDENCE_SCHEMA_VERSION: Final = "1.11.0"
+EVIDENCE_SCHEMA_VERSION: Final = "1.12.0"
 MINIMUM_SQLITE_VERSION: Final = (3, 37, 0)
 DECIMAL_PLACES: Final = 8
 DECIMAL_SCALE: Final = Decimal(10) ** DECIMAL_PLACES
 MAX_SQLITE_INTEGER: Final = (1 << 63) - 1
+MAX_SCALED_DECIMAL: Final = Decimal(MAX_SQLITE_INTEGER) / DECIMAL_SCALE
 
 BASIC_TABLES: Final = (
     "BACKTEST_RUN_LOCAL",
@@ -31,6 +32,7 @@ BASIC_TABLES: Final = (
     "OUTCOME_BUCKET",
     "INTEGRITY_CHECK",
     "CHART_SUMMARY",
+    "ENTRY_LIQUIDATION_CHECK",
 )
 EXTENSION_TABLES: Final = (
     "CANDIDATE_EVENT",
@@ -111,6 +113,7 @@ ENTITY_SORT_KEYS: Final = MappingProxyType(
         "OUTCOME_BUCKET": ("subject_kind", "subject_id", "bucket_name", "bucket_id"),
         "INTEGRITY_CHECK": ("check_name", "check_id"),
         "CHART_SUMMARY": ("series_name", "bucket_ts", "summary_seq"),
+        "ENTRY_LIQUIDATION_CHECK": ("checked_at", "entry_check_id"),
         "CANDIDATE_EVENT": ("ts", "candidate_id"),
         "TRADE_FEATURE_SNAPSHOT": ("trade_id", "phase", "tfs_id"),
         "CONDITION_SIGNATURE": ("signature_key",),
@@ -775,6 +778,47 @@ CREATE TABLE IF NOT EXISTS FINDING_CLAIM (
     next_prereg_ref TEXT,
     created_at INTEGER NOT NULL DEFAULT ({_CURRENT_EPOCH_MS_SQL})
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS ENTRY_LIQUIDATION_CHECK (
+    entry_check_id INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES BACKTEST_RUN_LOCAL(run_id),
+    decision_id INTEGER NOT NULL UNIQUE REFERENCES DECISION(decision_id),
+    candidate_id INTEGER UNIQUE REFERENCES CANDIDATE_EVENT(candidate_id),
+    checked_at INTEGER NOT NULL,
+    position_side TEXT NOT NULL CHECK (position_side IN ('LONG', 'SHORT')),
+    leverage INTEGER NOT NULL CHECK (leverage >= 1),
+    maintenance_margin_rate TEXT NOT NULL CHECK (
+        length(CAST(maintenance_margin_rate AS BLOB)) = length(maintenance_margin_rate)
+        AND (
+            maintenance_margin_rate = '0'
+            OR (
+                maintenance_margin_rate GLOB '0.[0-9]*'
+                AND maintenance_margin_rate NOT GLOB '0.*[^0-9]*'
+                AND maintenance_margin_rate NOT GLOB '*0'
+            )
+        )
+    ),
+    reference_price INTEGER NOT NULL CHECK (reference_price > 0),
+    fill_price INTEGER NOT NULL CHECK (fill_price > 0),
+    fill_quantity INTEGER NOT NULL CHECK (fill_quantity > 0),
+    liquidation_price INTEGER CHECK (liquidation_price >= 0),
+    stop_price INTEGER CHECK (stop_price >= 0),
+    outcome TEXT NOT NULL CHECK (outcome IN ('safe', 'entry_rejected')),
+    CHECK ((outcome = 'entry_rejected') = (candidate_id IS NOT NULL)),
+    CHECK (
+        (position_side = 'SHORT' AND stop_price IS NULL AND liquidation_price IS NULL)
+        OR (outcome = 'safe') = (
+            CASE position_side
+                WHEN 'LONG' THEN
+                    coalesce(fill_price > liquidation_price, 0)
+                    AND coalesce(stop_price >= liquidation_price, stop_price IS NULL)
+                ELSE
+                    coalesce(fill_price < liquidation_price, 1)
+                    AND coalesce(stop_price <= liquidation_price, liquidation_price IS NULL)
+            END
+        )
+    )
+) STRICT;
 """
 
 TIMESTAMP_ORDER_AUDIT_SQL: Final = """
@@ -790,6 +834,11 @@ SELECT 'execution', e.execution_id
 FROM EXECUTION AS e
 JOIN DECISION AS d ON d.decision_id = e.decision_id
 WHERE d.decision_ts >= e.execution_ts
+UNION ALL
+SELECT 'entry_liquidation_check', c.entry_check_id
+FROM ENTRY_LIQUIDATION_CHECK AS c
+JOIN DECISION AS d ON d.decision_id = c.decision_id
+WHERE d.decision_ts >= c.checked_at
 ORDER BY source, entity_id
 """
 
@@ -813,6 +862,13 @@ def _plain_decimal(value: Decimal) -> str:
     if rendered in ("", "-0"):
         return "0"
     return rendered
+
+
+def canonical_decimal_text(value: Decimal) -> str:
+    """Return the exact canonical JSON number text of a finite Decimal."""
+    if not isinstance(value, Decimal):
+        raise TypeError("canonical decimal text requires a Decimal")
+    return _plain_decimal(value)
 
 
 def _canonical_json_value(value: object) -> str:
@@ -932,7 +988,7 @@ def restore_decimal(value: int) -> Decimal:
 
 
 def initialize_evidence_schema(connection: sqlite3.Connection) -> None:
-    """Enable foreign keys and create all 21 STRICT Evidence entities."""
+    """Enable foreign keys and create all 22 STRICT Evidence entities."""
     if sqlite3.sqlite_version_info < MINIMUM_SQLITE_VERSION:
         version = ".".join(str(part) for part in MINIMUM_SQLITE_VERSION)
         raise RuntimeError(f"Evidence requires SQLite {version} or newer")

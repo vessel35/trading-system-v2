@@ -481,7 +481,9 @@ class _FundingProbe:
             timestamp=candle.close_time,
             confidence=1.0,
             price=candle.close,
-            stop_loss=candle.close * 0.01,
+            # No stop: the probe must stay open until funding exhausts its margin, and a
+            # stop beyond the fill's liquidation price would refuse the entry (issue 70).
+            stop_loss=None,
             take_profit=candle.close * 10.0,
             market_type=MarketType.FUTURES,
             leverage=39,
@@ -511,7 +513,10 @@ def funding_run(
         start=_FUNDING_ENTRY,
         end=datetime(2025, 11, 4, 10, tzinfo=UTC),
         initial_capital=Decimal("10000"),
-        risk_per_trade=0.01,
+        # Target-only entries cannot be sized from a stop distance.
+        sizing_method="pct",
+        position_size_pct=0.2,
+        risk_per_trade=None,
         seed=1401,
         cost_values={
             "futures_taker_fee_rate": Decimal("0.0004"),
@@ -579,21 +584,13 @@ class _ReversalProbe:
         if not isinstance(candle, Candle):
             raise TypeError("market_data.candle must be Candle")
         if candle.open_time == _REVERSAL_START and current_position is None:
-            stop_loss, take_profit, reason = (
-                candle.close * 0.01,
-                candle.close * 10.0,
-                "acceptance-reversal-long",
-            )
+            take_profit, reason = candle.close * 10.0, "acceptance-reversal-long"
         elif (
             candle.open_time == _REVERSAL_START + timedelta(days=1)
             and current_position is not None
             and current_position.side is PositionSide.LONG
         ):
-            stop_loss, take_profit, reason = (
-                candle.close * 10.0,
-                candle.close * 0.01,
-                "acceptance-reversal-short",
-            )
+            take_profit, reason = candle.close * 0.01, "acceptance-reversal-short"
         else:
             return None
         return TradingSignal(
@@ -601,7 +598,9 @@ class _ReversalProbe:
             timestamp=candle.close_time,
             confidence=1.0,
             price=candle.close,
-            stop_loss=stop_loss,
+            # No stop, as in the funding probe: the direction comes from the target, and a
+            # stop beyond the fill's liquidation price would refuse the entry (issue 70).
+            stop_loss=None,
             take_profit=take_profit,
             market_type=MarketType.FUTURES,
             leverage=3,
@@ -631,7 +630,10 @@ def reversal_run(
         start=_REVERSAL_START,
         end=_REVERSAL_START + timedelta(days=3),
         initial_capital=Decimal("10000"),
-        risk_per_trade=0.01,
+        # Target-only entries cannot be sized from a stop distance.
+        sizing_method="pct",
+        position_size_pct=0.2,
+        risk_per_trade=None,
         seed=1501,
         cost_values={
             "futures_taker_fee_rate": Decimal("0.0004"),

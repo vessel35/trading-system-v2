@@ -97,6 +97,8 @@ from backtest_service.adapters.catalog_store import (
 )
 from backtest_service.adapters.evidence_schema import (
     EVIDENCE_SCHEMA_VERSION,
+    MAX_SCALED_DECIMAL,
+    canonical_decimal_text,
     canonical_json,
     encode_eval_decision,
 )
@@ -272,6 +274,59 @@ class _ActiveTrade:
     mfe_pnl: Decimal | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _EntryLiquidationCheck:
+    """The planned stop and the fill price compared with the fill's liquidation price."""
+
+    side: PositionSide
+    leverage: int
+    maintenance_margin_rate: Decimal
+    reference_price: Decimal
+    fill_price: Decimal
+    fill_quantity: Decimal
+    liquidation_price: Decimal
+    stop_price: Decimal
+
+    @property
+    def stop_is_kept(self) -> bool:
+        return _stop_survives_liquidation(self.side, self.liquidation_price, self.stop_price)
+
+    @property
+    def fill_clears_liquidation(self) -> bool:
+        return _fill_clears_liquidation(self.side, self.fill_price, self.liquidation_price)
+
+    @property
+    def entry_is_protected(self) -> bool:
+        return self.fill_clears_liquidation and self.stop_is_kept
+
+    @property
+    def outcome(self) -> str:
+        return "safe" if self.entry_is_protected else "entry_rejected"
+
+
+def _stop_survives_liquidation(side: PositionSide, liquidation: Decimal, stop: Decimal) -> bool:
+    """Mirror resolve_triggers: liquidation wins only when the stop lies beyond it."""
+    if side is PositionSide.LONG:
+        return stop >= liquidation
+    if side is PositionSide.SHORT:
+        return stop <= liquidation
+    raise ValueError("entry direction is ambiguous for PositionSide.BOTH")
+
+
+def _fill_clears_liquidation(side: PositionSide, fill_price: Decimal, liquidation: Decimal) -> bool:
+    """Mirror liquidation.is_triggered: a price at the liquidation price is already liquidated."""
+    if side is PositionSide.LONG:
+        return fill_price > liquidation
+    if side is PositionSide.SHORT:
+        return fill_price < liquidation
+    raise ValueError("entry direction is ambiguous for PositionSide.BOTH")
+
+
+def _within_evidence_range(value: Decimal) -> Decimal | None:
+    """Return a non-negative price that fits the 1e8-scaled Evidence integer, or None above it."""
+    return value if value <= MAX_SCALED_DECIMAL else None
+
+
 class Engine:
     """Own the no-look-ahead order of port and core-lib calls for one run."""
 
@@ -364,6 +419,7 @@ class Engine:
             "settlement": 0,
             "indicator_snapshot": 0,
             "source_snapshot": 0,
+            "entry_check": 0,
         }
 
     def run(self, config: RunConfig) -> RunResult:
@@ -1257,6 +1313,33 @@ class Engine:
         position_before = self._current_position()
         projected_entry_cash: Decimal | None = None
         if not fill.reduce_only:
+            check = self._entry_liquidation_check(fill, signal)
+            if check is not None:
+                if decision_id is None:
+                    raise ValueError("an entry liquidation check requires its decision")
+                if not check.entry_is_protected:
+                    if candidate_id is None:
+                        raise RuntimeError(
+                            "a refused entry requires the candidate its decision opened"
+                        )
+                    assert signal is not None  # a check exists only with a signal
+                    # The candidate row is the foreign-key target of the check row.
+                    self._record_refused_candidate(fill, signal, candidate_id)
+                    self._record_entry_liquidation_check(
+                        check,
+                        decision_id=decision_id,
+                        checked_at=fill.timestamp,
+                        candidate_id=candidate_id,
+                    )
+                    # The simulated fill is discarded before any cash, fee, margin,
+                    # EXECUTION, or position change.
+                    return
+                self._record_entry_liquidation_check(
+                    check,
+                    decision_id=decision_id,
+                    checked_at=fill.timestamp,
+                    candidate_id=None,
+                )
             leverage = self._leverage(signal)
             notional = quantize_amount(fill.price * fill.quantity)
             added_margin = (
@@ -1394,6 +1477,81 @@ class Engine:
             self._active_trade = None
             self._stop_price = None
             self._take_profit_price = None
+
+    def _entry_liquidation_check(
+        self, fill: Fill, signal: TradingSignal | None
+    ) -> _EntryLiquidationCheck | None:
+        """Compare an opening futures fill's stop and price with its liquidation price."""
+        if fill.reduce_only or self._active_trade is not None:
+            return None
+        if self._market_type() is not MarketType.FUTURES:
+            return None
+        if signal is None or signal.stop_loss is None:
+            return None
+        leverage = self._leverage(signal)
+        mmr = self._maintenance_margin_rate()
+        return _EntryLiquidationCheck(
+            side=fill.position_side,
+            leverage=leverage,
+            maintenance_margin_rate=mmr,
+            reference_price=fill.reference_price,
+            fill_price=fill.price,
+            fill_quantity=fill.quantity,
+            liquidation_price=liquidation_price(fill.price, leverage, mmr, side=fill.position_side),
+            stop_price=to_decimal(signal.stop_loss, quantizer=quantize_price),
+        )
+
+    def _record_entry_liquidation_check(
+        self,
+        check: _EntryLiquidationCheck,
+        *,
+        decision_id: int,
+        checked_at: datetime,
+        candidate_id: int | None,
+    ) -> None:
+        self.evidence.record(
+            EvidenceRecord(
+                "ENTRY_LIQUIDATION_CHECK",
+                {
+                    "entry_check_id": self._next("entry_check"),
+                    "decision_id": decision_id,
+                    "candidate_id": candidate_id,
+                    "checked_at": checked_at,
+                    "position_side": check.side.name,
+                    "leverage": check.leverage,
+                    "maintenance_margin_rate": canonical_decimal_text(
+                        check.maintenance_margin_rate
+                    ),
+                    "reference_price": check.reference_price,
+                    "fill_price": check.fill_price,
+                    "fill_quantity": check.fill_quantity,
+                    "liquidation_price": _within_evidence_range(check.liquidation_price),
+                    "stop_price": _within_evidence_range(check.stop_price),
+                    "outcome": check.outcome,
+                },
+            )
+        )
+
+    def _record_refused_candidate(
+        self, fill: Fill, signal: TradingSignal, candidate_id: int
+    ) -> None:
+        """Close the candidate the decision opened, as _complete_trade does for a trade."""
+        self.evidence.record(
+            EvidenceRecord(
+                "CANDIDATE_EVENT",
+                {
+                    "candidate_id": candidate_id,
+                    "ts": signal.timestamp,
+                    "symbol": signal.symbol,
+                    "trigger_rule": signal.reason,
+                    "passed_filters_json": ["exposure_limit"],
+                    "blocked_by": "liquidation_before_stop",
+                    "would_be_side": fill.position_side.name,
+                    "would_be_qty": fill.quantity,
+                    "realized": False,
+                },
+            )
+        )
 
     def _complete_trade(
         self,
