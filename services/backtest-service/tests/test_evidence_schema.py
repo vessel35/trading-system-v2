@@ -1,4 +1,4 @@
-"""Verify the 21-entity Evidence SQLite schema and storage contracts."""
+"""Verify the 22-entity Evidence SQLite schema and storage contracts."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from backtest_service.adapters.evidence_schema import (
     OPTIONAL_INTEGRITY_CHECK_NAMES,
     TIMESTAMP_ORDER_AUDIT_SQL,
     WRITER_CONTRACT_COLUMNS,
+    canonical_decimal_text,
     canonical_json,
     encode_eval_decision,
     initialize_evidence_schema,
@@ -105,6 +106,11 @@ EXPECTED_COLUMNS = {
     """.split(),
     "CHART_SUMMARY": """
         summary_seq run_id series_name bucket_ts value payload_json
+    """.split(),
+    "ENTRY_LIQUIDATION_CHECK": """
+        entry_check_id run_id decision_id candidate_id checked_at position_side leverage
+        maintenance_margin_rate reference_price fill_price fill_quantity liquidation_price
+        stop_price outcome
     """.split(),
     "CANDIDATE_EVENT": """
         candidate_id run_id ts symbol trigger_rule passed_filters_json blocked_by would_be_side
@@ -204,7 +210,7 @@ def _table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
     }
 
 
-def test_schema_creates_14_basic_and_7_extension_strict_tables(
+def test_schema_creates_15_basic_and_7_extension_strict_tables(
     evidence_db: sqlite3.Connection,
 ) -> None:
     """Create all declared entities as STRICT tables and remain idempotent."""
@@ -216,14 +222,14 @@ def test_schema_creates_14_basic_and_7_extension_strict_tables(
         WHERE schema = 'main' AND type = 'table' AND name NOT LIKE 'sqlite_%'
         """
     ).fetchall()
-    assert len(BASIC_TABLES) == 14
+    assert len(BASIC_TABLES) == 15
     assert len(EXTENSION_TABLES) == 7
     assert {row[0] for row in rows} == set(EVIDENCE_TABLES)
     assert all(row[1] == 1 for row in rows)
     assert evidence_db.execute("PRAGMA foreign_keys").fetchone() == (1,)
     assert evidence_db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
     assert evidence_db.execute("PRAGMA foreign_key_check").fetchall() == []
-    assert EVIDENCE_SCHEMA_VERSION == "1.11.0"
+    assert EVIDENCE_SCHEMA_VERSION == "1.12.0"
     for table in EVIDENCE_TABLES:
         assert "run_id" in _table_columns(evidence_db, table)
 
@@ -610,3 +616,179 @@ def test_finding_claim_requires_explicit_nonempty_evidence_references(
             """,
             (RUN_ID,),
         )
+
+
+def _insert_entry_check_parents(connection: sqlite3.Connection) -> None:
+    """Add three entry decisions and two blocked candidates a check row can point at."""
+    _insert_run(connection)
+    connection.executemany(
+        """
+        INSERT INTO DECISION (decision_id, run_id, decision_ts, action, intended_side)
+        VALUES (?, ?, 1000, 'enter', ?)
+        """,
+        [(1, RUN_ID, "LONG"), (2, RUN_ID, "SHORT"), (3, RUN_ID, "LONG")],
+    )
+    connection.executemany(
+        """
+        INSERT INTO CANDIDATE_EVENT (
+            candidate_id, run_id, ts, symbol, trigger_rule, blocked_by,
+            would_be_side, would_be_qty, realized
+        ) VALUES (?, ?, 1000, 'BTCUSDT', 'issue-70-example', 'liquidation_before_stop',
+                  ?, 666666667, 0)
+        """,
+        [(1, RUN_ID, "LONG"), (2, RUN_ID, "SHORT")],
+    )
+
+
+_SAFE_LONG_CHECK: dict[str, object] = {
+    "decision_id": 1,
+    "candidate_id": None,
+    "position_side": "LONG",
+    "leverage": 5,
+    "maintenance_margin_rate": "0.004",
+    "reference_price": 11_000_000_000,
+    "fill_price": 11_000_000_000,
+    "fill_quantity": 666_666_667,
+    "liquidation_price": 8_844_000_000,
+    "stop_price": 8_844_000_000,
+    "outcome": "safe",
+}
+_SAFE_SHORT_CHECK: dict[str, object] = {
+    **_SAFE_LONG_CHECK,
+    "decision_id": 2,
+    "position_side": "SHORT",
+    "reference_price": 9_000_000_000,
+    "fill_price": 9_000_000_000,
+    "liquidation_price": 10_764_000_000,
+    "stop_price": 10_764_000_000,
+}
+_REJECTED_LONG_CHECK: dict[str, object] = {
+    **_SAFE_LONG_CHECK,
+    "candidate_id": 1,
+    "stop_price": 8_500_000_000,
+    "outcome": "entry_rejected",
+}
+
+
+def _insert_entry_check(
+    connection: sqlite3.Connection, entry_check_id: int, values: dict[str, object]
+) -> None:
+    row = {"entry_check_id": entry_check_id, "run_id": RUN_ID, "checked_at": 1001, **values}
+    columns = ", ".join(row)
+    placeholders = ", ".join("?" for _ in row)
+    connection.execute(
+        f"INSERT INTO ENTRY_LIQUIDATION_CHECK ({columns}) VALUES ({placeholders})",
+        tuple(row.values()),
+    )
+
+
+# Each case inserts its earlier rows, then one final row that either goes in (None)
+# or fails with the named constraint. A NULL stop or liquidation price means the
+# value exceeded the scaled-integer range, so the CHECK reads it as larger than any
+# stored price; only a short row with both NULL cannot be decided in SQL.
+_ENTRY_CHECK_CONSTRAINT_CASES: dict[
+    str, tuple[list[dict[str, object]], dict[str, object], str | None]
+] = {
+    "h_second_row_for_one_decision": ([_SAFE_LONG_CHECK], _SAFE_LONG_CHECK, "UNIQUE"),
+    "i_refusal_without_candidate": (
+        [],
+        {**_REJECTED_LONG_CHECK, "candidate_id": None},
+        "CHECK",
+    ),
+    "j_refusal_pointing_at_a_missing_candidate": (
+        [],
+        {**_REJECTED_LONG_CHECK, "candidate_id": 555},
+        "FOREIGN KEY",
+    ),
+    "k_trailing_zero_rate": (
+        [],
+        {**_SAFE_LONG_CHECK, "maintenance_margin_rate": "0.0040"},
+        "CHECK",
+    ),
+    "l_rate_of_one": ([], {**_SAFE_LONG_CHECK, "maintenance_margin_rate": "1"}, "CHECK"),
+    "m_zero_stop_refused": ([], {**_REJECTED_LONG_CHECK, "stop_price": 0}, None),
+    "n_exact_long_rate": (
+        [],
+        {**_SAFE_LONG_CHECK, "maintenance_margin_rate": "0.99999999999999999"},
+        None,
+    ),
+    "o_safe_long_with_stop_below_liquidation": (
+        [],
+        {**_SAFE_LONG_CHECK, "stop_price": 8_500_000_000},
+        "CHECK",
+    ),
+    "p_safe_long_filled_at_liquidation": (
+        [],
+        {**_SAFE_LONG_CHECK, "fill_price": 8_844_000_000},
+        "CHECK",
+    ),
+    "q_two_refusals_share_a_candidate": (
+        [_REJECTED_LONG_CHECK],
+        {**_REJECTED_LONG_CHECK, "decision_id": 3},
+        "UNIQUE",
+    ),
+    "s_rate_with_nul": (
+        [],
+        {**_SAFE_LONG_CHECK, "maintenance_margin_rate": "0.004\x00junk"},
+        "CHECK",
+    ),
+    "t_safe_long_stop_above_range": ([], {**_SAFE_LONG_CHECK, "stop_price": None}, None),
+    "u_safe_short_stop_above_range": ([], {**_SAFE_SHORT_CHECK, "stop_price": None}, "CHECK"),
+    "v_safe_short_both_above_range": (
+        [],
+        {**_SAFE_SHORT_CHECK, "stop_price": None, "liquidation_price": None},
+        None,
+    ),
+    "w_safe_long_liquidation_above_range": (
+        [],
+        {**_SAFE_LONG_CHECK, "liquidation_price": None},
+        "CHECK",
+    ),
+    "x_safe_short_liquidation_above_range": (
+        [],
+        {**_SAFE_SHORT_CHECK, "liquidation_price": None, "stop_price": 11_500_000_000},
+        None,
+    ),
+    "y_safe_long_both_above_range": (
+        [],
+        {**_SAFE_LONG_CHECK, "stop_price": None, "liquidation_price": None},
+        "CHECK",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("earlier", "final", "violated"),
+    list(_ENTRY_CHECK_CONSTRAINT_CASES.values()),
+    ids=list(_ENTRY_CHECK_CONSTRAINT_CASES),
+)
+def test_entry_liquidation_check_constraints(
+    evidence_db: sqlite3.Connection,
+    earlier: list[dict[str, object]],
+    final: dict[str, object],
+    violated: str | None,
+) -> None:
+    """Refuse a check row whose outcome, candidate link, or rate contradicts itself."""
+    _insert_entry_check_parents(evidence_db)
+    for entry_check_id, values in enumerate(earlier, start=1):
+        _insert_entry_check(evidence_db, entry_check_id, values)
+    final_id = len(earlier) + 1
+    if violated is None:
+        _insert_entry_check(evidence_db, final_id, final)
+        assert evidence_db.execute(
+            "SELECT COUNT(*) FROM ENTRY_LIQUIDATION_CHECK WHERE entry_check_id = ?",
+            (final_id,),
+        ).fetchone() == (1,)
+    else:
+        with pytest.raises(sqlite3.IntegrityError, match=violated):
+            _insert_entry_check(evidence_db, final_id, final)
+
+
+def test_canonical_decimal_text_is_exact() -> None:
+    """Store a rate as its exact canonical decimal text, one spelling per value."""
+    assert canonical_decimal_text(Decimal("0.004")) == "0.004"
+    assert canonical_decimal_text(Decimal("0.0040")) == "0.004"
+    assert canonical_decimal_text(Decimal("0.99999999999999999")) == "0.99999999999999999"
+    assert canonical_decimal_text(Decimal("0")) == "0"
+    with pytest.raises(TypeError, match="requires a Decimal"):
+        canonical_decimal_text(0.004)  # type: ignore[arg-type]

@@ -855,14 +855,16 @@ class _FundingExhaustionProbe:
         direction = self.config.params["direction"]
         if not isinstance(direction, str) or direction not in {"LONG", "SHORT"}:
             raise ValueError("resolved direction must be LONG or SHORT")
-        stop_loss = candle.close * (0.01 if direction == "LONG" else 10.0)
+        # No stop: the probe must stay open until funding exhausts its margin, and a
+        # stop beyond the fill's liquidation price would refuse the entry (issue 70).
+        # The direction comes from the target.
         take_profit = candle.close * (10.0 if direction == "LONG" else 0.01)
         return TradingSignal(
             symbol=candle.symbol,
             timestamp=candle.close_time,
             confidence=1.0,
             price=candle.close,
-            stop_loss=stop_loss,
+            stop_loss=None,
             take_profit=take_profit,
             market_type=MarketType.FUTURES,
             leverage=leverage,
@@ -956,7 +958,7 @@ class _RealDataReversalProbe:
                 timestamp=candle.close_time,
                 confidence=1.0,
                 price=candle.close,
-                stop_loss=candle.close * 0.01,
+                stop_loss=None,
                 take_profit=candle.close * 10.0,
                 market_type=MarketType.FUTURES,
                 leverage=leverage,
@@ -973,7 +975,7 @@ class _RealDataReversalProbe:
                 timestamp=candle.close_time,
                 confidence=1.0,
                 price=candle.close,
-                stop_loss=candle.close * 10.0,
+                stop_loss=None,
                 take_profit=candle.close * 0.01,
                 market_type=MarketType.FUTURES,
                 leverage=leverage,
@@ -1444,7 +1446,11 @@ def test_real_data_matrix_reversal_closes_before_opposite_entry(
         start=case.start,
         end=case.end,
         initial_capital=Decimal("10000"),
-        risk_per_trade=0.01,
+        # Target-only entries cannot be sized from a stop distance, so they size
+        # by a fixed share of capital.
+        sizing_method="pct",
+        position_size_pct=0.2,
+        risk_per_trade=None,
         seed=17,
         cost_values={
             "futures_taker_fee_rate": Decimal("0.0004"),
@@ -1556,7 +1562,11 @@ def test_measured_funding_exhaustion_liquidates_a_natural_real_data_position(
         start=start,
         end=end,
         initial_capital=Decimal("10000"),
-        risk_per_trade=0.01,
+        # Target-only entries cannot be sized from a stop distance, so they size
+        # by a fixed share of capital.
+        sizing_method="pct",
+        position_size_pct=0.2,
+        risk_per_trade=None,
         seed=17,
         cost_values={
             "futures_taker_fee_rate": Decimal("0.0004"),
@@ -1728,7 +1738,11 @@ def test_negative_measured_funding_debits_a_high_leverage_short(
         start=case.start,
         end=case.end,
         initial_capital=Decimal("10000"),
-        risk_per_trade=0.01,
+        # Target-only entries cannot be sized from a stop distance, so they size
+        # by a fixed share of capital.
+        sizing_method="pct",
+        position_size_pct=0.2,
+        risk_per_trade=None,
         seed=17,
         cost_values={
             "futures_taker_fee_rate": Decimal("0.0004"),

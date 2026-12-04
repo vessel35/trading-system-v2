@@ -49,6 +49,145 @@ _GS: Final = b"\x1d"
 _NUL: Final = b"\x00"
 _DECIMAL_SCALE_INT: Final = 10**8
 
+# Each decision has its legs exactly once and on the side it implies: an exit or
+# reverse closes one position through exactly one reduce-only fill (a reverse by
+# REVERSAL on the side opposite its intent), and an enter or reverse opens one
+# position, either through exactly one opening fill on the intended side or through
+# exactly one refused-entry check row. A skip has no leg at all.
+MISSING_EXECUTIONS_SQL: Final = """
+SELECT d.decision_id
+FROM DECISION AS d
+WHERE (
+      (
+          SELECT COUNT(*)
+          FROM EXECUTION AS x
+          WHERE x.decision_id = d.decision_id
+            AND x.reduce_only = 1
+      ) <> (d.action IN ('exit', 'reverse'))
+      OR (
+          d.action IN ('exit', 'reverse')
+          AND NOT EXISTS (
+              SELECT 1
+              FROM EXECUTION AS x
+              WHERE x.decision_id = d.decision_id
+                AND x.reduce_only = 1
+                AND (
+                    (
+                        d.action = 'exit'
+                        AND x.position_side = d.intended_side
+                        AND x.exit_reason IS NOT 'REVERSAL'
+                    )
+                    OR (
+                        d.action = 'reverse'
+                        AND x.position_side = CASE d.intended_side
+                            WHEN 'LONG' THEN 'SHORT'
+                            WHEN 'SHORT' THEN 'LONG'
+                        END
+                        AND x.exit_reason = 'REVERSAL'
+                    )
+                )
+          )
+      )
+      OR (
+          SELECT COUNT(*)
+          FROM EXECUTION AS n
+          WHERE n.decision_id = d.decision_id
+            AND n.reduce_only = 0
+      ) + (
+          SELECT COUNT(*)
+          FROM ENTRY_LIQUIDATION_CHECK AS c
+          WHERE c.decision_id = d.decision_id
+            AND c.outcome = 'entry_rejected'
+      ) <> (d.action IN ('enter', 'reverse'))
+      OR EXISTS (
+          SELECT 1
+          FROM EXECUTION AS n
+          WHERE n.decision_id = d.decision_id
+            AND n.reduce_only = 0
+            AND n.position_side IS NOT d.intended_side
+      )
+  )
+ORDER BY d.decision_id
+"""
+
+# Each entry liquidation check row belongs to an opening decision on its side. A
+# safe row matches the opening fill it checked; a refused row has no opening fill
+# and points at a blocked, unrealized candidate the same decision could have
+# produced. A NULL stop means the stop exceeded the scaled-integer range, so the
+# decision's own stop must be present and at least that limit; a NULL decision stop
+# never justifies one.
+ENTRY_CHECK_FAILURES_SQL: Final = """
+SELECT c.entry_check_id
+FROM ENTRY_LIQUIDATION_CHECK AS c
+JOIN DECISION AS d ON d.decision_id = c.decision_id
+LEFT JOIN SIGNAL AS s ON s.signal_id = d.signal_id
+LEFT JOIN CANDIDATE_EVENT AS k ON k.candidate_id = c.candidate_id
+WHERE d.action NOT IN ('enter', 'reverse')
+   OR d.intended_side IS NOT c.position_side
+   OR (
+       c.outcome = 'safe'
+       AND NOT EXISTS (
+           SELECT 1
+           FROM EXECUTION AS n
+           WHERE n.decision_id = c.decision_id
+             AND n.reduce_only = 0
+             AND n.position_side = c.position_side
+             AND n.execution_ts = c.checked_at
+             AND n.reference_price = c.reference_price
+             AND n.price = c.fill_price
+             AND n.quantity = c.fill_quantity
+       )
+   )
+   OR (
+       c.outcome = 'entry_rejected'
+       AND (
+           EXISTS (
+               SELECT 1
+               FROM EXECUTION AS n
+               WHERE n.decision_id = c.decision_id
+                 AND n.reduce_only = 0
+           )
+           OR k.blocked_by IS NOT 'liquidation_before_stop'
+           OR k.realized IS NOT 0
+           OR k.would_be_side IS NOT c.position_side
+           OR k.would_be_qty IS NOT c.fill_quantity
+           OR k.symbol IS NOT s.symbol
+           OR k.trigger_rule IS NOT s.reason
+           OR k.ts > d.decision_ts
+       )
+   )
+   OR (
+       c.stop_price IS NULL
+       AND (d.stop_price IS NULL OR d.stop_price < 92233720368.54775807)
+   )
+ORDER BY c.entry_check_id
+"""
+
+# Every futures trade's opening fill whose decision carried a stop was checked.
+UNCHECKED_ENTRY_EXECUTIONS_SQL: Final = """
+SELECT n.execution_id
+FROM EXECUTION AS n
+JOIN DECISION AS d ON d.decision_id = n.decision_id
+JOIN TRADE AS t ON t.entry_execution_id = n.execution_id
+WHERE n.reduce_only = 0
+  AND t.market_type = 'FUTURES'
+  AND d.stop_price IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1
+      FROM ENTRY_LIQUIDATION_CHECK AS c
+      WHERE c.decision_id = n.decision_id
+  )
+ORDER BY n.execution_id
+"""
+
+ENTRY_CHECK_LAG_SQL: Final = """
+SELECT c.entry_check_id, d.decision_id, c.checked_at - d.decision_ts AS lag_ms
+FROM ENTRY_LIQUIDATION_CHECK AS c
+JOIN DECISION AS d ON d.decision_id = c.decision_id
+WHERE c.checked_at - d.decision_ts > ?
+ORDER BY c.entry_check_id
+"""
+
 
 @dataclass(frozen=True, slots=True)
 class EvidenceRecord:
@@ -337,6 +476,11 @@ class BacktestEvidenceSink(EvidenceSink):
                 (max_execution_lag,),
             ).fetchall()
             timestamp_failures.extend(("execution_lag", *row) for row in lag_failures)
+            check_lag_failures = connection.execute(
+                ENTRY_CHECK_LAG_SQL,
+                (max_execution_lag,),
+            ).fetchall()
+            timestamp_failures.extend(("entry_check_lag", *row) for row in check_lag_failures)
         decisionless_executions = connection.execute(
             """
             SELECT execution_id, exit_reason
@@ -396,15 +540,9 @@ class BacktestEvidenceSink(EvidenceSink):
             ORDER BY s.signal_id
             """
         ).fetchall()
-        missing_executions = connection.execute(
-            """
-            SELECT d.decision_id
-            FROM DECISION AS d
-            LEFT JOIN EXECUTION AS e ON e.decision_id = d.decision_id
-            WHERE d.action <> 'skip' AND e.execution_id IS NULL
-            ORDER BY d.decision_id
-            """
-        ).fetchall()
+        missing_executions = connection.execute(MISSING_EXECUTIONS_SQL).fetchall()
+        entry_check_failures = connection.execute(ENTRY_CHECK_FAILURES_SQL).fetchall()
+        unchecked_entry_executions = connection.execute(UNCHECKED_ENTRY_EXECUTIONS_SQL).fetchall()
         grid_failures = self._grid_failures()
         indicator_failures = self._indicator_failures()
         source_failures = self._source_snapshot_failures()
@@ -416,6 +554,8 @@ class BacktestEvidenceSink(EvidenceSink):
             and (not require_eval_decision or local[1] == 1)
             and not missing_signal_decisions
             and not missing_executions
+            and not entry_check_failures
+            and not unchecked_entry_executions
             and not grid_failures
             and not indicator_failures
             and not source_failures
@@ -463,6 +603,8 @@ class BacktestEvidenceSink(EvidenceSink):
                 "eval_decision_present": bool(local is not None and local[1] == 1),
                 "missing_signal_decisions": [row[0] for row in missing_signal_decisions],
                 "missing_executions": [row[0] for row in missing_executions],
+                "entry_check_failures": [row[0] for row in entry_check_failures],
+                "unchecked_entry_executions": [row[0] for row in unchecked_entry_executions],
                 "grid_failures": grid_failures,
                 "indicator_failures": indicator_failures,
                 "source_failures": source_failures,
