@@ -5207,6 +5207,17 @@ def _tamper_candidate_column(
     return tamper
 
 
+def _tamper_sql(*statements: str) -> Callable[[sqlite3.Connection, str], None]:
+    """Apply fixed UPDATE statements that each change one recorded value."""
+
+    def tamper(connection: sqlite3.Connection, run_id: str) -> None:
+        del run_id
+        for statement in statements:
+            connection.execute(statement)
+
+    return tamper
+
+
 def _tamper_decision_stop_null(connection: sqlite3.Connection, run_id: str) -> None:
     del run_id
     connection.execute("UPDATE DECISION SET stop_price = NULL WHERE decision_id = 1")
@@ -5334,6 +5345,65 @@ _AUDIT_TAMPER_CASES = {
         _tamper_candidate_column("ts", str(_REFUSAL_DECISION_TS + 1)),
         (False, True, [], [1], []),
     ),
+    # Only the refused candidate's side differs from the check row.
+    "f7_candidate_side_only": (
+        "refusal",
+        _tamper_candidate_column("would_be_side", "'SHORT'"),
+        (False, True, [], [1], []),
+    ),
+    # The refused row and its candidate both flipped to SHORT: the table CHECK still
+    # accepts it (a 110 fill above an 88.44 liquidation price is refused for a short), so
+    # only the comparison with the decision's intended side catches it.
+    "f8_refusal_and_candidate_side_flipped": (
+        "refusal",
+        _tamper_sql(
+            "UPDATE ENTRY_LIQUIDATION_CHECK SET position_side = 'SHORT' WHERE entry_check_id = 1",
+            "UPDATE CANDIDATE_EVENT SET would_be_side = 'SHORT' WHERE candidate_id = 1",
+        ),
+        (False, True, [], [1], []),
+    ),
+    # A safe row must match the opening fill it checked, one column at a time. The safe
+    # long row checked a fill at 100 against a 0.4 liquidation price, so a one-unit change
+    # keeps the table CHECK and the one-timeframe lag satisfied.
+    "m1_safe_row_fill_price_only": (
+        "reversal",
+        _tamper_sql(
+            "UPDATE ENTRY_LIQUIDATION_CHECK SET fill_price = fill_price + 1"
+            " WHERE entry_check_id = 1"
+        ),
+        (False, True, [], [1], []),
+    ),
+    "m2_safe_row_checked_at_only": (
+        "reversal",
+        _tamper_sql(
+            "UPDATE ENTRY_LIQUIDATION_CHECK SET checked_at = checked_at + 1"
+            " WHERE entry_check_id = 1"
+        ),
+        (False, True, [], [1], []),
+    ),
+    "m3_safe_row_reference_price_only": (
+        "reversal",
+        _tamper_sql(
+            "UPDATE ENTRY_LIQUIDATION_CHECK SET reference_price = reference_price + 1"
+            " WHERE entry_check_id = 1"
+        ),
+        (False, True, [], [1], []),
+    ),
+    "m4_safe_row_quantity_only": (
+        "reversal",
+        _tamper_sql(
+            "UPDATE ENTRY_LIQUIDATION_CHECK SET fill_quantity = fill_quantity + 1"
+            " WHERE entry_check_id = 1"
+        ),
+        (False, True, [], [1], []),
+    ),
+    # An unchecked (target-only) entry fill on the side opposite its decision: no check
+    # row binds the side, so only the entry-leg side rule catches it.
+    "o1_opening_fill_opposite_side": (
+        "take_profit_only",
+        _tamper_sql("UPDATE EXECUTION SET position_side = 'SHORT' WHERE execution_id = 1"),
+        (False, True, [1], [], []),
+    ),
     "s2_opening_fill_on_skip": (
         "refusal",
         _tamper_opening_fill_on_skip,
@@ -5391,6 +5461,16 @@ def test_entry_check_audit_flags_tampered_refusal_evidence(
             _flat_candles(),
             sizing_method="pct",
             position_size_pct=0.001,
+            risk_per_trade=None,
+        )
+    elif base == "take_profit_only":
+        # T-S3: an entry without a stop has no check row.
+        result, _, sink = _run_liquidation_probe(
+            tmp_path,
+            _liquidation_probe({0: (None, 200.0, 5)}),
+            _liquidation_probe_candles(PositionSide.LONG),
+            sizing_method="pct",
+            position_size_pct=0.2,
             risk_per_trade=None,
         )
     elif base == "big_stop_safe":
@@ -5798,6 +5878,15 @@ def test_entry_check_refuses_and_records_a_stop_beyond_the_evidence_integer_rang
     assert rows[0][2] == 1
     assert [row[6] for row in candidates] == [Decimal("0.1")]
     _assert_six_checks_pass(result)
+
+
+def test_entry_check_records_a_price_exactly_at_the_evidence_integer_limit() -> None:
+    # The limit itself still fits the scaled integer; one tick above it is recorded as NULL.
+    limit = Decimal("92233720368.54775807")
+    within = engine_module._within_evidence_range  # noqa: SLF001
+
+    assert within(limit) == limit
+    assert within(limit + _TICK) is None
 
 
 def test_entry_check_records_a_safe_stop_beyond_the_evidence_integer_range(
