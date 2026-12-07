@@ -1,0 +1,134 @@
+"""Trade metrics, daily R sums, Sharpe score, date-block bootstrap (plan 6.9 to 6.11, 6.15)."""
+
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass
+from math import ceil, floor, inf, isnan, sqrt
+
+from .config import (
+    BOOT_B,
+    BOOT_BLOCK_DAYS,
+    DAY_MS,
+    DAYS_PER_YEAR,
+    MIN_TRADES_TEST,
+    Window,
+)
+from .simulator import Trade
+
+NAN = float("nan")
+
+
+def day_of(tr: Trade, win: Window) -> int:
+    return (tr.exit_bar_open_ms - win.start_ms) // DAY_MS
+
+
+def daily_sums(trades: list[Trade], win: Window) -> tuple[list[float], list[int]]:
+    sums = [0.0] * win.days
+    counts = [0] * win.days
+    for tr in trades:
+        d = day_of(tr, win)
+        sums[d] += tr.r_net
+        counts[d] += 1
+    return sums, counts
+
+
+def block_indices(rng: random.Random, d: int, length: int) -> list[int]:
+    idx: list[int] = []
+    for _ in range(ceil(d / length)):
+        u = rng.randrange(0, d - length + 1)
+        idx.extend(range(u, u + length))
+    return idx[:d]
+
+
+def bootstrap_ci(
+    sums: list[float], counts: list[int], key: str, b: int = BOOT_B, length: int = BOOT_BLOCK_DAYS
+) -> tuple[float, float]:
+    d = len(sums)
+    rng = random.Random(key)
+    draws: list[float] = []
+    attempts = 0
+    while len(draws) < b:
+        attempts += 1
+        if attempts > 10 * b:
+            return NAN, NAN
+        idx = block_indices(rng, d, length)
+        n = sum(counts[i] for i in idx)
+        if n == 0:
+            continue
+        draws.append(sum(sums[i] for i in idx) / n)
+    draws.sort()
+    return draws[floor(0.025 * b)], draws[ceil(0.975 * b) - 1]
+
+
+def block_pvalue(
+    r: list[float], n_trades: int, key: str, b: int = 10_000, length: int = BOOT_BLOCK_DAYS
+) -> tuple[float, str]:
+    if n_trades < MIN_TRADES_TEST:
+        return NAN, "sparse"
+    if all(x == r[0] for x in r):
+        return NAN, "zero_variance"
+    d = len(r)
+    m = sum(r) / d
+    z = [x - m for x in r]
+    rng = random.Random(key)
+    hits = 0
+    for _ in range(b):
+        if abs(sum(z[i] for i in block_indices(rng, d, length)) / d) >= abs(m):
+            hits += 1
+    return (1 + hits) / (b + 1), "tested"
+
+
+@dataclass(frozen=True)
+class TradeStats:
+    n: int
+    win_rate: float
+    mean_r_gross: float
+    mean_r_net: float
+    mean_cost_r: float
+    profit_factor: float
+    cum_r: float
+    annual_r: float
+    max_dd_r: float
+    mean_hold_h: float
+
+
+def trade_stats(trades: list[Trade], win: Window) -> TradeStats:
+    n = len(trades)
+    if n == 0:
+        return TradeStats(0, NAN, NAN, NAN, NAN, NAN, 0.0, 0.0, 0.0, NAN)
+    rn = [t.r_net for t in trades]
+    gp = sum(x for x in rn if x > 0)
+    gl = abs(sum(x for x in rn if x < 0))
+    pf = gp / gl if gl > 0 else (inf if gp > 0 else NAN)
+    cum = peak = 0.0
+    mdd = 0.0
+    side_key = lambda t: (t.exit_ms, t.entry_ms, t.symbol, t.side)  # noqa: E731
+    for t in sorted(trades, key=side_key):
+        cum += t.r_net
+        peak = max(peak, cum)
+        mdd = max(mdd, peak - cum)
+    return TradeStats(
+        n,
+        sum(1 for x in rn if x > 0) / n,
+        sum(t.r_gross for t in trades) / n,
+        sum(rn) / n,
+        sum(t.cost_r for t in trades) / n,
+        pf,
+        sum(rn),
+        sum(rn) * DAYS_PER_YEAR / win.days,
+        mdd,
+        sum(t.holding_hours for t in trades) / n,
+    )
+
+
+def sharpe(trades: list[Trade], win: Window) -> float:
+    sums, _ = daily_sums(trades, win)
+    d = win.days
+    mean = sum(sums) / d
+    sd = sqrt(sum((x - mean) ** 2 for x in sums) / (d - 1))
+    return 0.0 if sd == 0 else mean / sd * sqrt(DAYS_PER_YEAR)
+
+
+def is_nan(x: float) -> bool:
+    return isnan(x)

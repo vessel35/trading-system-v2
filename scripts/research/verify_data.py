@@ -30,9 +30,7 @@ def main() -> None:
         print("symbol\tmonth\texpected\trows\tmissing\tfunding_rows")
         for sym in SYMBOLS:
             for m in month_starts():
-                nxt = min(
-                    datetime(m.year + m.month // 12, m.month % 12 + 1, 1, tzinfo=UTC), END
-                )
+                nxt = min(datetime(m.year + m.month // 12, m.month % 12 + 1, 1, tzinfo=UTC), END)
                 expected = int((nxt - m) / timedelta(minutes=1))
                 rows = conn.execute(
                     "SELECT count(*) FROM ohlcv_futures WHERE symbol=%s AND exchange='binance'"
