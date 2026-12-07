@@ -120,9 +120,7 @@ def test_d2_requires_close_above_band_and_touch_high() -> None:
     b = [Bar(i * TF, 100, 101, 99, 100.0, 1.0) for i in range(8)]
     b[1] = Bar(TF, 100, 112, 100, 111.0, 1.0)  # breakout
     b[2] = Bar(2 * TF, 111, 112, 109, 109.5, 1.0)  # touch (low <= U1), high 112
-    b[3] = Bar(
-        3 * TF, 109.5, 113, 109, 112.5, 1.0
-    )  # bullish, above U1 and above touch high
+    b[3] = Bar(3 * TF, 109.5, 113, 109, 112.5, 1.0)  # bullish, above U1 and above touch high
     assert d2_signals(b, f, SignalParams())[3] == 1
     b[3] = Bar(3 * TF, 109.5, 113, 109, 111.5, 1.0)  # > U1 but below touch high
     assert d2_signals(b, f, SignalParams())[3] == 0
