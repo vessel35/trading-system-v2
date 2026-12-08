@@ -57,8 +57,10 @@ Line numbers refer to the files at commit `51a5229`.
 | 22 | The simulator reads the next bar's signal (`signals[j + 1]`), so entry fills at the open of the signal bar | `orange/simulator.py` lines 370 to 374 | none (62 passed) | not caught | valid; **missing test** | yes |
 
 All four mandatory mutations (signal one bar early, zero cost, same-bar target priority, sample
-boundary shift) were caught, each in every variant tried. 16 of the 25 mutations were caught. Of
-the 9 that passed, 7 are valid mutations with a missing test and 2 are invalid.
+boundary shift) were caught, each in every variant tried. The table has 29 rows: 18 were caught
+by a test and 11 passed. Of the 11 that passed, 9 are valid mutations with a missing test (six
+kinds of missing test: gap through the stop, funding, tie margin, aggregate grid check, short
+breakout equality, entry on the signal bar) and 2 are invalid.
 
 ## Notes on the mutations that passed
 
@@ -150,3 +152,5 @@ Final pytest line:
 | 숏 돌파의 같음 | `test_short_breakout_needs_a_close_strictly_below_the_band` |
 
 보강 뒤 세 가지(funding 부호 반전, 동률 경계 0.06, 숏 돌파 등호)를 다시 파괴해 새 시험이 각각 실패함을 확인하고 되돌렸다(`git status`에 `orange/*.py` 변경 없음).
+
+보강 뒤 Codex가 기록된 파괴 9개를 다시 적용해 새 시험이 모두 실패함을 확인했다(Codex 확인 출력 `codex_code4.txt`, 스크래치 디렉터리).
