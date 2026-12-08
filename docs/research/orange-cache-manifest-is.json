@@ -1,0 +1,1194 @@
+{
+  "end_ms": 1735689600000,
+  "funding_files": [
+    {
+      "first_raw_ms": 1625097600000,
+      "last_raw_ms": 1735660800000,
+      "path": "is/funding/BTC.csv",
+      "rows": 3840,
+      "sha256": "7439c21f40f6fe784746f572ad6102c312c2d6b4ed646de04604013ddab26297",
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "first_raw_ms": 1625097600000,
+      "last_raw_ms": 1735660800000,
+      "path": "is/funding/ETH.csv",
+      "rows": 3840,
+      "sha256": "b2aaa107ea61ad1badd87924e96142f49b1ddc0edb37b07fccf0a67a69ef2f30",
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "first_raw_ms": 1625097600000,
+      "last_raw_ms": 1735660800000,
+      "path": "is/funding/SOL.csv",
+      "rows": 3915,
+      "sha256": "b4ded70f65b77811801a4e332923fbf08be98914b3d245f2bbb09d0ba90010c9",
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "first_raw_ms": 1625097600000,
+      "last_raw_ms": 1735660800000,
+      "path": "is/funding/XRP.csv",
+      "rows": 3840,
+      "sha256": "e1198edac6f5af2855714b8cb54d5a2d78cbca28219f26282cd967ea912a5699",
+      "symbol": "XRP/USDT:USDT"
+    }
+  ],
+  "funding_off_boundary_events": {
+    "BTC/USDT:USDT": 0,
+    "ETH/USDT:USDT": 0,
+    "SOL/USDT:USDT": 75,
+    "XRP/USDT:USDT": 0
+  },
+  "minute_files": [
+    {
+      "first_ms": 1625097600000,
+      "last_ms": 1640995140000,
+      "path": "is/1m/BTC_2021.csv.gz",
+      "rows": 264960,
+      "sha256": "bd42a3eae3f1f00d4798eea5c1338c94eeb9ef549d67ef35bc324955c96be3fd",
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "first_ms": 1640995200000,
+      "last_ms": 1672531140000,
+      "path": "is/1m/BTC_2022.csv.gz",
+      "rows": 525600,
+      "sha256": "73f83fd46a04b9560c4735bbf1e721f9f5e54bbbc3ece8dbc465c1bdd35dcae8",
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "first_ms": 1672531200000,
+      "last_ms": 1704067140000,
+      "path": "is/1m/BTC_2023.csv.gz",
+      "rows": 525600,
+      "sha256": "650cdb55cd16240fc55561bf512b1b066f8421e54fd7ae5a3a9255ed6d8d1e22",
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "first_ms": 1704067200000,
+      "last_ms": 1735689540000,
+      "path": "is/1m/BTC_2024.csv.gz",
+      "rows": 527040,
+      "sha256": "2bf1606d3dbbb4f0def2ecd6c18667f6040712a4c80ef9f0119c67999c52b197",
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "first_ms": 1625097600000,
+      "last_ms": 1640995140000,
+      "path": "is/1m/ETH_2021.csv.gz",
+      "rows": 264960,
+      "sha256": "1a014ee50976702849b212ff9005235649f11b7108944d5498ea8bffa67e457b",
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "first_ms": 1640995200000,
+      "last_ms": 1672531140000,
+      "path": "is/1m/ETH_2022.csv.gz",
+      "rows": 525600,
+      "sha256": "4db13d6219c9ebfaa551713c926054087a7cb1055a94712b969234b072089ce4",
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "first_ms": 1672531200000,
+      "last_ms": 1704067140000,
+      "path": "is/1m/ETH_2023.csv.gz",
+      "rows": 525600,
+      "sha256": "8a14e0ea05f7aa82d9a974cf6e3c9ddf900c87f9cbfe374c68c7285e50e8c944",
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "first_ms": 1704067200000,
+      "last_ms": 1735689540000,
+      "path": "is/1m/ETH_2024.csv.gz",
+      "rows": 527040,
+      "sha256": "0673b25084429ee81d9663b7add226c9209c0f04fcb8e5bfba1309a541b9e325",
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "first_ms": 1625097600000,
+      "last_ms": 1640995140000,
+      "path": "is/1m/SOL_2021.csv.gz",
+      "rows": 264960,
+      "sha256": "f3bcf06d80d5856ed69772d8e89a53deea1db71b93794fac70e08e0b49d472c0",
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "first_ms": 1640995200000,
+      "last_ms": 1672531140000,
+      "path": "is/1m/SOL_2022.csv.gz",
+      "rows": 525600,
+      "sha256": "3b1674214a0123bef4bf4e255b4d5e43d0a6577b6a8bad3728d40ffb86f7d6e3",
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "first_ms": 1672531200000,
+      "last_ms": 1704067140000,
+      "path": "is/1m/SOL_2023.csv.gz",
+      "rows": 525600,
+      "sha256": "5aaf35fad738c804d246985768218049da5b7c185d4c1257589942862458d4c0",
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "first_ms": 1704067200000,
+      "last_ms": 1735689540000,
+      "path": "is/1m/SOL_2024.csv.gz",
+      "rows": 527040,
+      "sha256": "705e4a899be78dd546a62c21aa3fffb4c39541fd6334d6492235ed68766b87a0",
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "first_ms": 1625097600000,
+      "last_ms": 1640995140000,
+      "path": "is/1m/XRP_2021.csv.gz",
+      "rows": 264960,
+      "sha256": "cb74ebee6737a8a1ca9398b4ff54d7b2f0f49270193d63a5ed8d6d0c9ddaa508",
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "first_ms": 1640995200000,
+      "last_ms": 1672531140000,
+      "path": "is/1m/XRP_2022.csv.gz",
+      "rows": 525600,
+      "sha256": "b01562cd338de818f34cef327d75b4c3ee0ad9a71584648f65f83eb40e0edd72",
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "first_ms": 1672531200000,
+      "last_ms": 1704067140000,
+      "path": "is/1m/XRP_2023.csv.gz",
+      "rows": 525600,
+      "sha256": "2f8eec2a696e89763e9e75f49f834eba7520801730a341da0d9cc53731874269",
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "first_ms": 1704067200000,
+      "last_ms": 1735689540000,
+      "path": "is/1m/XRP_2024.csv.gz",
+      "rows": 527040,
+      "sha256": "0d327b0626bd308e600ad623892f50981ab8b5403d277ec3a8e8edfa9a2f0ac4",
+      "symbol": "XRP/USDT:USDT"
+    }
+  ],
+  "monthly": [
+    {
+      "funding_rows": 93,
+      "month": "2021-07",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2021-08",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2021-09",
+      "rows": 43200,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2021-10",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2021-11",
+      "rows": 43200,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2021-12",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-01",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 84,
+      "month": "2022-02",
+      "rows": 40320,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-03",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2022-04",
+      "rows": 43200,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-05",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2022-06",
+      "rows": 43200,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-07",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-08",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2022-09",
+      "rows": 43200,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-10",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2022-11",
+      "rows": 43200,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-12",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-01",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 84,
+      "month": "2023-02",
+      "rows": 40320,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-03",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-04",
+      "rows": 43200,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-05",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-06",
+      "rows": 43200,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-07",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-08",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-09",
+      "rows": 43200,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-10",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-11",
+      "rows": 43200,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-12",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-01",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 87,
+      "month": "2024-02",
+      "rows": 41760,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-03",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-04",
+      "rows": 43200,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-05",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-06",
+      "rows": 43200,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-07",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-08",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-09",
+      "rows": 43200,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-10",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-11",
+      "rows": 43200,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-12",
+      "rows": 44640,
+      "symbol": "BTC/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2021-07",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2021-08",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2021-09",
+      "rows": 43200,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2021-10",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2021-11",
+      "rows": 43200,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2021-12",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-01",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 84,
+      "month": "2022-02",
+      "rows": 40320,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-03",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2022-04",
+      "rows": 43200,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-05",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2022-06",
+      "rows": 43200,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-07",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-08",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2022-09",
+      "rows": 43200,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-10",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2022-11",
+      "rows": 43200,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-12",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-01",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 84,
+      "month": "2023-02",
+      "rows": 40320,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-03",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-04",
+      "rows": 43200,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-05",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-06",
+      "rows": 43200,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-07",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-08",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-09",
+      "rows": 43200,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-10",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-11",
+      "rows": 43200,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-12",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-01",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 87,
+      "month": "2024-02",
+      "rows": 41760,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-03",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-04",
+      "rows": 43200,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-05",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-06",
+      "rows": 43200,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-07",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-08",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-09",
+      "rows": 43200,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-10",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-11",
+      "rows": 43200,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-12",
+      "rows": 44640,
+      "symbol": "ETH/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2021-07",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2021-08",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2021-09",
+      "rows": 43200,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2021-10",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2021-11",
+      "rows": 43200,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2021-12",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-01",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 84,
+      "month": "2022-02",
+      "rows": 40320,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-03",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2022-04",
+      "rows": 43200,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-05",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2022-06",
+      "rows": 43200,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-07",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-08",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2022-09",
+      "rows": 43200,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-10",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 165,
+      "month": "2022-11",
+      "rows": 43200,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-12",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-01",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 84,
+      "month": "2023-02",
+      "rows": 40320,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-03",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-04",
+      "rows": 43200,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-05",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-06",
+      "rows": 43200,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-07",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-08",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-09",
+      "rows": 43200,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-10",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-11",
+      "rows": 43200,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-12",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-01",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 87,
+      "month": "2024-02",
+      "rows": 41760,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-03",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-04",
+      "rows": 43200,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-05",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-06",
+      "rows": 43200,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-07",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-08",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-09",
+      "rows": 43200,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-10",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-11",
+      "rows": 43200,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-12",
+      "rows": 44640,
+      "symbol": "SOL/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2021-07",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2021-08",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2021-09",
+      "rows": 43200,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2021-10",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2021-11",
+      "rows": 43200,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2021-12",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-01",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 84,
+      "month": "2022-02",
+      "rows": 40320,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-03",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2022-04",
+      "rows": 43200,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-05",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2022-06",
+      "rows": 43200,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-07",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-08",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2022-09",
+      "rows": 43200,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-10",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2022-11",
+      "rows": 43200,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2022-12",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-01",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 84,
+      "month": "2023-02",
+      "rows": 40320,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-03",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-04",
+      "rows": 43200,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-05",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-06",
+      "rows": 43200,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-07",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-08",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-09",
+      "rows": 43200,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-10",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2023-11",
+      "rows": 43200,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2023-12",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-01",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 87,
+      "month": "2024-02",
+      "rows": 41760,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-03",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-04",
+      "rows": 43200,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-05",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-06",
+      "rows": 43200,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-07",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-08",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-09",
+      "rows": 43200,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-10",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 90,
+      "month": "2024-11",
+      "rows": 43200,
+      "symbol": "XRP/USDT:USDT"
+    },
+    {
+      "funding_rows": 93,
+      "month": "2024-12",
+      "rows": 44640,
+      "symbol": "XRP/USDT:USDT"
+    }
+  ],
+  "read_only_probe": "on",
+  "schema": "orange-cache/1",
+  "stage0_check_sha256": "42db1fe273a6089ac5a68ac3e0a62c1b1855aa8e0137b7d31d66567d0bd010c5",
+  "start_ms": 1625097600000,
+  "symbols": [
+    "BTC/USDT:USDT",
+    "ETH/USDT:USDT",
+    "SOL/USDT:USDT",
+    "XRP/USDT:USDT"
+  ],
+  "window": "IS"
+}
