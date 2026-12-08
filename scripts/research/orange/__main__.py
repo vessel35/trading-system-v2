@@ -333,13 +333,20 @@ def cmd_verify() -> int:
     return rc
 
 
+def cmd_report() -> int:
+    from . import report
+
+    report.write(DOCS)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="orange")
-    ap.add_argument("command", choices=["cache", "is", "oos", "explore", "verify"])
+    ap.add_argument("command", choices=["cache", "is", "oos", "explore", "verify", "report"])
     args = ap.parse_args(argv)
     try:
         return {"cache": cmd_cache, "is": cmd_is, "oos": cmd_oos, "explore": cmd_explore,
-                "verify": cmd_verify}[args.command]()  # fmt: skip
+                "verify": cmd_verify, "report": cmd_report}[args.command]()  # fmt: skip
     except (GateBusyError, SelectionFrozenError, OosAlreadyOpenedError) as e:
         print(type(e).__name__, e, file=sys.stderr)
         return 2
