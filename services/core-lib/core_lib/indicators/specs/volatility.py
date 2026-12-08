@@ -222,4 +222,23 @@ SPECS: tuple[IndicatorSpec, ...] = (
         _vectorized=partial(volatility.acceleration_bands, period=20),
         _state_factory=partial(volatility.AccelerationBandsState, period=20),
     ),
+    IndicatorSpec(
+        name="Bollinger Breakout",
+        params={"period": 50, "multiplier": 1.0},
+        version="1.0.0",
+        pinned_impl=(
+            "technical_indicators_calc_spec.md §3.13 + §3.10 + §0.2 + §0.7 "
+            "(the §3.10 bands at period 50 and multiplier 1.0, with two decisions on the "
+            "same bar: trend is +1.0 when the middle rose, -1.0 when it fell, and keeps its "
+            "previous value on an equal middle or a NaN operand, starting at 0.0; breakout "
+            "is +1.0 when the previous close was at or below the previous upper band and "
+            "this close is above this upper band, -1.0 for the mirror on the lower band, "
+            "and 0.0 otherwise, including any comparison with a NaN)"
+        ),
+        min_history=51,
+        category="volatility",
+        required_inputs=(),
+        _vectorized=partial(volatility.bollinger_breakout, period=50, multiplier=1.0),
+        _state_factory=partial(volatility.BollingerBreakoutState, period=50, multiplier=1.0),
+    ),
 )

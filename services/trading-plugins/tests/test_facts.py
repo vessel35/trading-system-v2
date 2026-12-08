@@ -929,3 +929,29 @@ def test_catalog_precheck_reports_a_row_identifier_the_registry_would_refuse() -
     assert "identifier format" in cast(
         "list[str]", facts.catalog_precheck("strategy", "vessel-reference")["checks_performed"]
     )
+
+
+def test_series_lookup_is_exact_and_an_unknown_name_is_one_json_error() -> None:
+    def series(name: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "trading_plugins.facts", "series", name],
+            cwd=Path(__file__).parents[1],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    found = series("Bollinger Breakout")
+    assert found.returncode == 0, found.stdout
+    assert found.stderr == ""
+    entries = json.loads(found.stdout)
+    assert isinstance(entries, list)
+    assert len(entries) == 1
+    assert entries[0]["name"] == "Bollinger Breakout"
+    assert entries[0]["kind"] == "indicator"
+    assert entries[0]["min_history"] == 51
+
+    missing = series("Bollinger breakout")
+    assert missing.returncode == 1
+    assert missing.stderr == ""
+    assert json.loads(missing.stdout) == {"error": "unknown series: Bollinger breakout"}

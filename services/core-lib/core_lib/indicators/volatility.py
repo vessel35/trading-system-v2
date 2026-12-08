@@ -1058,3 +1058,183 @@ class AccelerationBandsState:
 
     def current(self) -> AccelerationBandsValue:
         return dict(self._value)
+
+
+BollingerBreakoutValue = dict[str, float]
+
+# §3.13 encodes both decisions as signs on a float output, the same way §3.4's
+# SuperTrend direction is encoded: +1 for upward, -1 for downward, and 0 for a
+# trend that has not been set yet or a candle that broke out of neither band.
+BOLLINGER_BREAKOUT_UPWARD = 1.0
+BOLLINGER_BREAKOUT_DOWNWARD = -1.0
+BOLLINGER_BREAKOUT_NEITHER = 0.0
+
+
+def _bollinger_trend(previous_trend: float, previous_middle: float, middle: float) -> float:
+    """Return §3.13's trend for one candle from the middle line's last step.
+
+    A rise gives +1 and a fall gives -1. An equal middle, or a step with an
+    undefined middle on either side, keeps the previous trend, so a trend that
+    was never set stays 0.
+    """
+    if isnan(previous_middle) or isnan(middle):
+        return previous_trend
+    if middle > previous_middle:
+        return BOLLINGER_BREAKOUT_UPWARD
+    if middle < previous_middle:
+        return BOLLINGER_BREAKOUT_DOWNWARD
+    return previous_trend
+
+
+def _bollinger_breakout_direction(
+    previous_close: float,
+    previous_upper: float,
+    previous_lower: float,
+    close: float,
+    upper: float,
+    lower: float,
+) -> float:
+    """Return §3.13's breakout for one candle from two consecutive candles.
+
+    The previous candle's condition includes equality and this candle's is
+    strict. Any comparison with NaN is false, so an undefined band on either
+    candle gives 0.
+    """
+    if previous_close <= previous_upper and close > upper:
+        return BOLLINGER_BREAKOUT_UPWARD
+    if previous_close >= previous_lower and close < lower:
+        return BOLLINGER_BREAKOUT_DOWNWARD
+    return BOLLINGER_BREAKOUT_NEITHER
+
+
+def bollinger_breakout(
+    candles: Sequence[Candle],
+    period: int = 50,
+    multiplier: float = 1.0,
+) -> list[BollingerBreakoutValue]:
+    """Compute the §3.10 bands with §3.13's trend and breakout decisions.
+
+    The bands come from `bollinger_bands` itself, so they are the same numbers
+    the §3.10 entry computes at these parameters. Index 0 has no previous
+    candle and takes 0 for both decisions without reading any other index.
+    """
+    bands = bollinger_bands(candles, period, multiplier)
+    result: list[BollingerBreakoutValue] = []
+    trend = BOLLINGER_BREAKOUT_NEITHER
+    for index, (candle, band) in enumerate(zip(candles, bands, strict=True)):
+        if index == 0:
+            breakout = BOLLINGER_BREAKOUT_NEITHER
+        else:
+            previous = bands[index - 1]
+            trend = _bollinger_trend(trend, previous["middle"], band["middle"])
+            breakout = _bollinger_breakout_direction(
+                candles[index - 1].close,
+                previous["upper"],
+                previous["lower"],
+                candle.close,
+                band["upper"],
+                band["lower"],
+            )
+        result.append(
+            {
+                "middle": band["middle"],
+                "upper": band["upper"],
+                "lower": band["lower"],
+                "trend": trend,
+                "breakout": breakout,
+            }
+        )
+    return result
+
+
+@dataclass(slots=True)
+class BollingerBreakoutState:
+    """O(1)-per-candle §3.13 state.
+
+    The bands are built from the two shared primitives in the same order as
+    `bollinger_bands`, not by wrapping `BollingerBandsState`, which keeps its
+    previous value when a NaN close is in the window and would therefore differ
+    from the batch path. `warmed_up` looks for NaN only; an infinite close
+    counts as warm and the consumer's finiteness check refuses it.
+    """
+
+    period: int = 50
+    multiplier: float = 1.0
+    min_history: int = field(init=False)
+    _middle: SmaState = field(init=False)
+    _deviation: StdevState = field(init=False)
+    _last_close: float = field(init=False, default=NAN)
+    _prior_middle: float = field(init=False, default=NAN)
+    _value: BollingerBreakoutValue = field(
+        init=False,
+        default_factory=lambda: {
+            "middle": NAN,
+            "upper": NAN,
+            "lower": NAN,
+            "trend": BOLLINGER_BREAKOUT_NEITHER,
+            "breakout": BOLLINGER_BREAKOUT_NEITHER,
+        },
+    )
+
+    def __post_init__(self) -> None:
+        if self.period <= 0:
+            raise ValueError("period must be positive")
+        if self.multiplier <= 0.0:
+            raise ValueError("multiplier must be positive")
+        # The first decision needs a defined band on the previous candle as well
+        # as on this one, so it comes one candle after the band itself.
+        self.min_history = self.period + 1
+        self._middle = SmaState(self.period)
+        self._deviation = StdevState(self.period)
+
+    @property
+    def warmed_up(self) -> bool:
+        return not isnan(self._prior_middle) and not isnan(self._value["middle"])
+
+    def seed(self, candles: Sequence[Candle]) -> None:
+        self._middle.reset()
+        self._deviation.reset()
+        self._last_close = NAN
+        self._prior_middle = NAN
+        self._value = {
+            "middle": NAN,
+            "upper": NAN,
+            "lower": NAN,
+            "trend": BOLLINGER_BREAKOUT_NEITHER,
+            "breakout": BOLLINGER_BREAKOUT_NEITHER,
+        }
+        for candle in candles:
+            self.update(candle)
+
+    def update(self, candle: Candle) -> BollingerBreakoutValue:
+        close = candle.close
+        middle = self._middle.update(close)
+        deviation = self._deviation.update(close)
+        if isnan(middle) or isnan(deviation):
+            middle = upper = lower = NAN
+        else:
+            upper = middle + self.multiplier * deviation
+            lower = middle - self.multiplier * deviation
+        previous = self._value
+        trend = _bollinger_trend(previous["trend"], previous["middle"], middle)
+        breakout = _bollinger_breakout_direction(
+            self._last_close,
+            previous["upper"],
+            previous["lower"],
+            close,
+            upper,
+            lower,
+        )
+        self._prior_middle = previous["middle"]
+        self._last_close = close
+        self._value = {
+            "middle": middle,
+            "upper": upper,
+            "lower": lower,
+            "trend": trend,
+            "breakout": breakout,
+        }
+        return self.current()
+
+    def current(self) -> BollingerBreakoutValue:
+        return dict(self._value)

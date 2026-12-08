@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
@@ -5921,3 +5922,411 @@ def test_entry_check_records_a_safe_stop_beyond_the_evidence_integer_range(
         ("STOP_LOSS", Decimal("1499.9999989"))
     ]
     _assert_six_checks_pass(result)
+
+
+# Issue #65 registers Bollinger Breakout(multiplier=1.0,period=50). The two tests below
+# hold what that registration may and may not change in a backtest: an `all` run gains
+# exactly the series records of one more indicator, a run that never resolves it is
+# byte-for-byte what it was, and an explicit selection runs it through the engine's
+# preload, update and refusal paths like any other series.
+_BREAKOUT_DESCRIPTOR = {"name": "Bollinger Breakout", "params": {"period": 50, "multiplier": 1.0}}
+_BREAKOUT_KEY = "bollinger_breakout:multiplier=1,period=50@1h"
+_BREAKOUT_RESOLVED = {
+    "name": "Bollinger Breakout",
+    "params": {"period": 50, "multiplier": 1.0},
+    "timeframe": "1h",
+    "version": "1.0.0",
+}
+_SERIES_RECORD_TABLES = frozenset(
+    {
+        "BACKTEST_RUN_LOCAL",
+        "INDICATOR_DEFINITION",
+        "INDICATOR_SNAPSHOT",
+        "TRADE_FEATURE_SNAPSHOT",
+        "INTEGRITY_CHECK",
+    }
+)
+
+
+def _breakout_registry(*specs: IndicatorSpec) -> IndicatorRegistry:
+    registry = IndicatorRegistry()
+    for spec in specs:
+        registry.register(spec)
+    return registry
+
+
+def _breakout_history(preload: int, hours: int) -> list[Candle]:
+    """Build `preload` hourly candles before `_BASE` and `hours` from it, all finite."""
+    template = _candles()[0]
+    history: list[Candle] = []
+    for index in range(-preload, hours):
+        close = 100.0 + ((index * 3) % 11) * 0.5 + (3.0 if 0 <= index < 3 else 0.0)
+        history.append(
+            replace(
+                template,
+                open_time=_BASE + timedelta(hours=index),
+                close_time=_BASE + timedelta(hours=index + 1),
+                open=close,
+                high=close + 4.0,
+                low=close - 4.0,
+                close=close,
+            )
+        )
+    return history
+
+
+def _run_with_registry(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    registry: IndicatorRegistry,
+    *,
+    mode: str,
+    history: list[Candle],
+    hours: int,
+) -> tuple[RunResult, BacktestEvidenceSink, Mapping[str, object], dict[str, object]]:
+    monkeypatch.setattr(engine_module, "DEFAULT_REGISTRY", registry)
+    monkeypatch.setattr(evidence_sink_module, "DEFAULT_REGISTRY", registry)
+    catalog = _Catalog()
+    sinks: list[BacktestEvidenceSink] = []
+    config = RunConfig.model_validate(
+        {
+            **_config().model_dump(),
+            "indicator_mode": mode,
+            "end": _BASE + timedelta(hours=hours),
+        }
+    )
+    result = _engine(root, catalog, [], sinks=sinks, candles=history).run(config)
+    (run_meta,) = catalog.runs.values()
+    (summary,) = catalog.summaries
+    assert isinstance(summary, Mapping)
+    summary_without_id = {key: value for key, value in summary.items() if key != "run_id"}
+    return result, sinks[0], run_meta, summary_without_id
+
+
+def _table_rows(
+    path: str,
+    table: str,
+    *,
+    excluded: frozenset[str] = frozenset({"run_id", "backtest_run_id"}),
+) -> list[dict[str, object]]:
+    with sqlite3.connect(path) as connection:
+        columns = [row[1] for row in connection.execute(f"PRAGMA table_info({table})")]
+        kept = [column for column in columns if column not in excluded]
+        rows = connection.execute(f"SELECT {', '.join(kept)} FROM {table}").fetchall()
+    return sorted((dict(zip(kept, row, strict=True)) for row in rows), key=repr)
+
+
+def _differing_keys(left: Mapping[str, object], right: Mapping[str, object]) -> set[str]:
+    return {key for key in set(left) | set(right) if repr(left.get(key)) != repr(right.get(key))}
+
+
+def _as_json_list(value: object) -> list[object]:
+    loaded = json.loads(value) if isinstance(value, str) else value
+    assert isinstance(loaded, list)
+    return loaded
+
+
+def test_registering_an_indicator_changes_only_all_mode_series_records(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hours = 72
+    history = _breakout_history(60, hours)
+    breakout = DEFAULT_REGISTRY.get("Bollinger Breakout", {"period": 50, "multiplier": 1.0})
+    ema_9 = DEFAULT_REGISTRY.get("EMA", {"period": 9})
+    ema_55 = DEFAULT_REGISTRY.get("EMA", {"period": 55})
+
+    # First part: an `all` run over a small registry, without and with the entry.
+    before, _, before_meta, before_summary = _run_with_registry(
+        tmp_path / "all-without",
+        monkeypatch,
+        _breakout_registry(ema_9, ema_55),
+        mode="all",
+        history=history,
+        hours=hours,
+    )
+    after, _, after_meta, after_summary = _run_with_registry(
+        tmp_path / "all-with",
+        monkeypatch,
+        _breakout_registry(ema_9, ema_55, breakout),
+        mode="all",
+        history=history,
+        hours=hours,
+    )
+
+    # (1) and (2): the catalog run meta.
+    assert _differing_keys(before_meta, after_meta) == {"config_hash", "resolved_indicators_json"}
+    assert before_meta["warmup_candles"] == after_meta["warmup_candles"] == 55
+    assert _as_json_list(after_meta["resolved_indicators_json"]) == [
+        _BREAKOUT_RESOLVED,
+        *_as_json_list(before_meta["resolved_indicators_json"]),
+    ]
+
+    # (3): the summary payload differs only by the Evidence hash, which every place
+    # that carries it agrees on.
+    assert _differing_keys(before_summary, after_summary) == {"evidence_hash"}
+    assert before.evidence_hash != after.evidence_hash
+    for result, summary in ((before, before_summary), (after, after_summary)):
+        with sqlite3.connect(result.evidence_path) as connection:
+            (detail,) = connection.execute(
+                "SELECT detail_json FROM INTEGRITY_CHECK WHERE check_name = 'deterministic'"
+            ).fetchone()
+        assert summary["evidence_hash"] == result.evidence_hash
+        assert json.loads(detail)["current_evidence_hash"] == result.evidence_hash
+
+    # (4): every hashed table outside the series records is unchanged.
+    for table in HASH_TABLES:
+        if table in _SERIES_RECORD_TABLES:
+            continue
+        assert _table_rows(before.evidence_path, table) == _table_rows(
+            after.evidence_path, table
+        ), table
+
+    # (5): BACKTEST_RUN_LOCAL.
+    (before_local,) = _table_rows(before.evidence_path, "BACKTEST_RUN_LOCAL")
+    (after_local,) = _table_rows(after.evidence_path, "BACKTEST_RUN_LOCAL")
+    assert _differing_keys(before_local, after_local) == {
+        "config_hash",
+        "resolved_indicators_json",
+        "created_at",
+    }
+
+    # (6): INDICATOR_DEFINITION gains exactly one row.
+    before_definitions = _table_rows(before.evidence_path, "INDICATOR_DEFINITION")
+    after_definitions = _table_rows(after.evidence_path, "INDICATOR_DEFINITION")
+    added = [row for row in after_definitions if row not in before_definitions]
+    assert len(after_definitions) == len(before_definitions) + 1
+    assert [row for row in after_definitions if row in before_definitions] == before_definitions
+    assert [(row["indicator_key"], row["enabled_reason"]) for row in added] == [
+        (_BREAKOUT_KEY, "all")
+    ]
+
+    # (7): INDICATOR_SNAPSHOT numbering and values.
+    def snapshots(path: str) -> list[dict[str, object]]:
+        rows = _table_rows(path, "INDICATOR_SNAPSHOT")
+        return sorted(rows, key=lambda row: cast(int, row["snapshot_seq"]))
+
+    before_snapshots = snapshots(before.evidence_path)
+    after_snapshots = snapshots(after.evidence_path)
+    assert len(before_snapshots) == 144
+    assert len(after_snapshots) == 216
+    for rows in (before_snapshots, after_snapshots):
+        assert [row["snapshot_seq"] for row in rows] == list(range(1, len(rows) + 1))
+    feature_times = sorted({cast(int, row["feature_ts"]) for row in before_snapshots})
+    assert len(feature_times) == hours
+    for bar, feature_ts in enumerate(feature_times):
+        assert {
+            row["indicator_key"]: row["snapshot_seq"]
+            for row in before_snapshots
+            if row["feature_ts"] == feature_ts
+        } == {"ema:period=55@1h": 2 * bar + 1, "ema:period=9@1h": 2 * bar + 2}
+        assert {
+            row["indicator_key"]: row["snapshot_seq"]
+            for row in after_snapshots
+            if row["feature_ts"] == feature_ts
+        } == {
+            _BREAKOUT_KEY: 3 * bar + 1,
+            "ema:period=55@1h": 3 * bar + 2,
+            "ema:period=9@1h": 3 * bar + 3,
+        }
+
+    def without_sequence(rows: list[dict[str, object]]) -> dict[tuple[object, object], object]:
+        return {
+            (row["indicator_key"], row["feature_ts"]): {
+                key: value for key, value in row.items() if key != "snapshot_seq"
+            }
+            for row in rows
+        }
+
+    after_existing = {
+        key: value
+        for key, value in without_sequence(after_snapshots).items()
+        if key[0] != _BREAKOUT_KEY
+    }
+    assert after_existing == without_sequence(before_snapshots)
+
+    # (8): TRADE_FEATURE_SNAPSHOT gains the new key and nothing else.
+    before_features = _table_rows(before.evidence_path, "TRADE_FEATURE_SNAPSHOT")
+    after_features = _table_rows(after.evidence_path, "TRADE_FEATURE_SNAPSHOT")
+    assert before_features
+    assert len(before_features) == len(after_features)
+    for before_row, after_row in zip(before_features, after_features, strict=True):
+        assert _differing_keys(before_row, after_row) == {"features_json"}
+        before_json = json.loads(cast(str, before_row["features_json"]))
+        after_json = json.loads(cast(str, after_row["features_json"]))
+        assert _BREAKOUT_KEY in after_json
+        assert {key: value for key, value in after_json.items() if key != _BREAKOUT_KEY} == (
+            before_json
+        )
+
+    # The recorded values of the new key are the batch values over the same candles the
+    # engine seeded: the preload trimmed to the 55-candle warm-up, then the evaluation.
+    expected_by_ts = dict(
+        zip(
+            feature_times,
+            cast(list[dict[str, float]], breakout.compute_vectorized(history[60 - 55 :]))[55:],
+            strict=True,
+        )
+    )
+    breakout_snapshots = {
+        cast(int, row["feature_ts"]): json.loads(cast(str, row["value_json"]))
+        for row in after_snapshots
+        if row["indicator_key"] == _BREAKOUT_KEY
+    }
+    assert breakout_snapshots == expected_by_ts
+    ema_by_ts = {
+        feature_ts: {
+            cast(str, row["indicator_key"]): row["value"]
+            for row in after_snapshots
+            if row["feature_ts"] == feature_ts and row["indicator_key"] != _BREAKOUT_KEY
+        }
+        for feature_ts in feature_times
+    }
+    # Each trade feature row carries the values of the bar the engine had last updated.
+    # The two EMA values name that bar, and the new key must hold a real five-output
+    # value equal to the expected one at the same bar.
+    for after_row in after_features:
+        after_json = json.loads(cast(str, after_row["features_json"]))
+        recorded = after_json[_BREAKOUT_KEY]
+        assert isinstance(recorded, dict)
+        assert set(recorded) == {"middle", "upper", "lower", "trend", "breakout"}
+        # Canonical JSON writes a whole float such as 1.0 as `1`, so an int is a number
+        # here too; a null or a non-number is not.
+        assert all(
+            isinstance(number, int | float)
+            and not isinstance(number, bool)
+            and math.isfinite(number)
+            for number in recorded.values()
+        )
+        emas = {key: value for key, value in after_json.items() if key != _BREAKOUT_KEY}
+        (bar_ts,) = [feature_ts for feature_ts, values in ema_by_ts.items() if values == emas]
+        assert recorded == expected_by_ts[bar_ts], after_row["phase"]
+
+    # (9): INTEGRITY_CHECK.
+    before_checks = {
+        row["check_name"]: row for row in _table_rows(before.evidence_path, "INTEGRITY_CHECK")
+    }
+    after_checks = {
+        row["check_name"]: row for row in _table_rows(after.evidence_path, "INTEGRITY_CHECK")
+    }
+    assert set(before_checks) == set(after_checks)
+    for name, before_check in before_checks.items():
+        assert before_check["passed"] == after_checks[name]["passed"], name
+    assert {
+        name
+        for name, before_check in before_checks.items()
+        if before_check["detail_json"] != after_checks[name]["detail_json"]
+    } == {"deterministic"}
+
+    # (10): the run's outcome.
+    assert before.integrity_status == after.integrity_status
+    assert repr(before.metrics) == repr(after.metrics)
+    assert repr(before.decision) == repr(after.decision)
+    assert before.r_multiples == after.r_multiples
+    assert before.period_returns == after.period_returns
+    assert before.period_returns
+
+    # Second part: an `auto` run whose strategy does not declare the entry is the same
+    # whether or not the registry holds it.
+    without_entry = _breakout_registry(
+        *(spec for spec in DEFAULT_REGISTRY.list() if spec.identifier != breakout.identifier)
+    )
+    assert len(without_entry.list()) == len(DEFAULT_REGISTRY.list()) - 1
+    unresolved, unresolved_sink, unresolved_meta, unresolved_summary = _run_with_registry(
+        tmp_path / "auto-without",
+        monkeypatch,
+        without_entry,
+        mode="auto",
+        history=history,
+        hours=hours,
+    )
+    registered, registered_sink, registered_meta, registered_summary = _run_with_registry(
+        tmp_path / "auto-with",
+        monkeypatch,
+        DEFAULT_REGISTRY,
+        mode="auto",
+        history=history,
+        hours=hours,
+    )
+    assert registered_sink.normalized_bytes() == unresolved_sink.normalized_bytes()
+    assert registered.evidence_hash == unresolved.evidence_hash
+    assert repr(registered_meta) == repr(unresolved_meta)
+    assert repr(registered_summary) == repr(unresolved_summary)
+    assert repr(registered.metrics) == repr(unresolved.metrics)
+    assert repr(registered.decision) == repr(unresolved.decision)
+    assert registered.r_multiples == unresolved.r_multiples
+    assert registered.period_returns == unresolved.period_returns
+    assert registered.integrity_status == unresolved.integrity_status
+
+
+@pytest.mark.parametrize("case", ["ok", "nan", "short"])
+def test_explicit_bollinger_breakout_runs_and_bad_input_is_refused(
+    tmp_path: Path,
+    case: str,
+) -> None:
+    preload_count = 50 if case == "short" else 55
+    template = _candles()[0]
+    preload = [
+        replace(
+            template,
+            open_time=_BASE - timedelta(hours=preload_count - index),
+            close_time=_BASE - timedelta(hours=preload_count - index - 1),
+            open=100.0,
+            high=106.0,
+            low=94.0,
+            close=100.0 + ((index * 3) % 11) * 0.5,
+        )
+        for index in range(preload_count)
+    ]
+    if case == "nan":
+        preload[-1] = replace(preload[-1], close=float("nan"))
+    evaluation = _candles()[9:]
+    config = RunConfig.model_validate(
+        {
+            **_config().model_dump(),
+            "indicator_mode": "explicit",
+            "explicit_indicators": [
+                {"name": "EMA", "params": {"period": 9}},
+                _BREAKOUT_DESCRIPTOR,
+            ],
+        }
+    )
+    engine = _engine(tmp_path, _Catalog(), [], candles=preload + evaluation)
+
+    if case == "nan":
+        with pytest.raises(ValueError, match="canonical JSON does not support non-finite numbers"):
+            engine.run(config)
+        return
+    if case == "short":
+        with pytest.raises(
+            ValueError,
+            match=r"insufficient warm-up history: BTCUSDT 1h requires 51, got 50",
+        ):
+            engine.run(config)
+        return
+
+    result = engine.run(config)
+    spec = DEFAULT_REGISTRY.get("Bollinger Breakout", {"period": 50, "multiplier": 1.0})
+    # The engine trims the preload to the warm-up count before seeding, so the batch
+    # has to start from the same candle for the values to be exactly equal.
+    expected = cast(
+        list[dict[str, float]],
+        spec.compute_vectorized(preload[-51:] + evaluation),
+    )[51:]
+    with sqlite3.connect(result.evidence_path) as connection:
+        reasons = connection.execute(
+            "SELECT enabled_reason FROM INDICATOR_DEFINITION WHERE indicator_key = ?",
+            (_BREAKOUT_KEY,),
+        ).fetchall()
+        rows = connection.execute(
+            """
+            SELECT value_json
+            FROM INDICATOR_SNAPSHOT
+            WHERE indicator_key = ?
+            ORDER BY feature_ts
+            """,
+            (_BREAKOUT_KEY,),
+        ).fetchall()
+    assert reasons == [("explicit",)]
+    assert len(rows) == len(evaluation) == 4
+    assert [json.loads(value_json) for (value_json,) in rows] == expected
