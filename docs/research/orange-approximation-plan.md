@@ -2,6 +2,7 @@
 
 > 상태: 결과를 하나도 계산하기 전에 쓴 사전 등록 계획서다(2026-12-07). 데이터베이스를 읽거나 백테스트를 돌리지 않고 썼다.
 > 3단계 Codex 설계 검토 1차(Blocking 15건), 2차(Blocking 7건), 3차 확인(Blocking 3건), 4차 확인(Blocking 3건), 5차 확인(Blocking 3건), 6차 확인(Blocking 2건)을 반영한 개정판이다. 반영 내역은 마지막 절에 있다.
+> 9차 변경(사용자 결정 2026-12-08): 계좌 기준 공유 장부를 지우고 위험 1% 고정의 단순 분석(6.19절)으로 바꿨다. 변경 기록은 마지막 절에 있다.
 > 고정 입력: `docs/research/orange-assignment.md`(후보 집합, 평가·선택 규칙), `docs/research/orange-data-check.tsv`(0단계 점검),
 > `docs/samples_for_strategy_agent/07.Orange_Web3_Band_Retest.md` 1~5절(뼈대).
 > 분류: money-path 아님, mechanical 아님(`.claude/OBJECTIVE.md`). `services/` 아래 코드는 바꾸지 않는다.
@@ -61,7 +62,7 @@
 |---|---|
 | 바꾸는 것 | `scripts/research/orange/` 패키지(새), `scripts/research/tests/`(새), `scripts/research/pyproject.toml`(새, pytest·ruff·mypy 설정), `scripts/research/verify_data.py`(새 ruff 설정에 맞춘 서식만), `docs/research/` 아래 결과 파일과 보고서 |
 | 하지 않는 것 | `services/` 변경, 지표 registry 등록(#65), 전략 작성(#69), 데이터베이스 쓰기, `backtest_db` 접근, 플랫폼 엔진 실행(엔진은 등록된 series만 받으므로 쓰지 않고, 체결 규칙은 9절의 차이까지 적고 스크립트에 둔다), retention 변경, 새 패키지 설치, 결과를 본 뒤 후보·구간·규칙 변경 |
-| 닫는 조건 | 11절 시험이 모두 통과, `.venv/bin/python -m pytest services -q`와 `.venv/bin/python -m pytest scripts/research/tests -q`가 각각 exit 0, `ruff check scripts/research`와 `ruff format --check scripts/research` exit 0, `scripts/research`에서 `../../.venv/bin/mypy` exit 0, `docs/research/orange-oos-open.json`이 한 번만 만들어져 표본 외 결과와 함께 로컬 커밋되었고 그 `selection_sha256`이 그보다 앞서 커밋된 `orange-selection.json`의 sha256과 같음, 표본 외 결과 파일은 그 기록 뒤에만 생김, 커밋된 `orange-verdict.json`의 `completion`이 개봉 기록·selection·표본 외 결과 파일의 sha256과 맞음, `orange verify`가 모든 결과 파일을 바이트 단위로 재현, 보고서의 모든 수치가 `docs/research/` 결과 파일에서 나옴 |
+| 닫는 조건 | 11절 시험이 모두 통과, `.venv/bin/python -m pytest services -q`와 `.venv/bin/python -m pytest scripts/research/tests -q`가 각각 exit 0, `ruff check scripts/research`와 `ruff format --check scripts/research` exit 0, `scripts/research`에서 `../../.venv/bin/mypy` exit 0, `docs/research/orange-oos-open.json`이 한 번만 만들어져 표본 외 결과와 함께 로컬 커밋되었고(10절 절차로 다시 연 경우에는 커밋되지 않은 첫 기록을 지운 뒤 한 번 더 만들어지며, 그때는 `orange-oos-reopen.md`가 그보다 앞서 커밋되어 있음) 그 `selection_sha256`이 그보다 앞서 커밋된 `orange-selection.json`의 sha256과 같음, 표본 외 결과 파일은 그 기록 뒤에만 생김, 커밋된 `orange-verdict.json`의 `completion`이 개봉 기록·selection·표본 외 결과 파일의 sha256과 맞음, `orange verify`가 모든 결과 파일을 바이트 단위로 재현, 보고서의 모든 수치가 `docs/research/` 결과 파일에서 나옴 |
 
 ## 3. 파일 배치
 
@@ -84,8 +85,8 @@ scripts/research/
     features.py             <<new>>  core_lib 지표 호출, 회귀 잔차 표준편차, 추세선 색, 게이지 색, 활성 구간 확인
     signals.py              <<new>>  D1, D2 상태 기계(롱·숏), 무작위 진입 신호
     simulator.py            <<new>>  체결, 손절·목표, X1/X2/X3, 분할 청산, 중앙선 손절, 비용, funding, R
-    ledger.py               <<new>>  계좌 기준 탐색의 공유 장부(5배 상한, 위험 1%)
-    metrics.py              <<new>>  거래 지표, 일별 R 합계, Sharpe, 날짜 block bootstrap 구간과 p 값
+    metrics.py              <<new>>  거래 지표, 일별 R 합계, Sharpe, 날짜 block bootstrap 구간과 p 값,
+                                     계좌 기준 단순 분석(위험 1% 고정 수익률·낙폭, 필요 레버리지, 6.19절)
     selection.py            <<new>>  점수, 적격성, 요인 수준 선택, 낙관적 참고, 판정, binding 계산
     artifacts.py            <<new>>  결과 파일 직렬화 규칙(6.20절), 95MB 한도
     report.py               <<new>>  docs/research 결과 파일 쓰기, 표 생성
@@ -94,7 +95,7 @@ scripts/research/
                                      잠금을 쥐고 있는 다른 프로세스 fixture
     test_orange_config.py, test_orange_cache.py, test_orange_bars.py, test_orange_features.py,
     test_orange_signals.py, test_orange_simulator.py, test_orange_costs.py, test_orange_funding.py,
-    test_orange_metrics.py, test_orange_selection.py, test_orange_gate.py, test_orange_ledger.py,
+    test_orange_metrics.py, test_orange_selection.py, test_orange_gate.py,
     test_orange_artifacts.py, test_orange_causality.py, test_orange_random_baseline.py   <<new>>
 var/research/orange/          (git 무시)
   gate.lock                                                                                  GateLock 파일(fcntl.flock)
@@ -112,9 +113,10 @@ docs/research/
   orange-baseline-is.tsv                  <<new>> 실제 자료 무작위 진입 참고 기준선
   orange-selection.json                   <<new>> 선택 경로, 결과, binding. `is`가 마지막으로 쓴다(로컬 커밋 대상)
   orange-oos-open.json                    <<new>> 연구 전체에 하나인 표본 외 개봉 기록(배타 생성, 한 번, 표본 외 결과와 함께 커밋)
+  orange-oos-reopen.md                    <<new>> 중단된 개봉을 10절 절차로 다시 열 때만, 작업자가 쓰는 서면 확인(다시 실행 전 커밋)
   orange-funding-events-oos.tsv, orange-features-oos.tsv, orange-trades-oos-<tf>.tsv.gz, orange-metrics-oos.tsv,
   orange-scores-oos.tsv, orange-oos-distribution.tsv, orange-verdict.json         <<new>> 표본 외(개봉 기록 뒤)
-  orange-explore-*.tsv                    <<new>> 탐색(선택된 조합만, "탐색" 표시, 판정 뒤)
+  orange-explore-*.tsv                    <<new>> 탐색(선택된 조합만, "탐색" 표시, 판정 뒤). 계좌 기준 단순 분석은 orange-explore-account.tsv
   orange-report-tables.md                 <<new>> report.py가 결과 파일에서 만든 표
   orange-approximation-report.md          <<new>> 보고서(수치는 위 파일에서만 인용)
 ```
@@ -491,41 +493,20 @@ classDiagram
         +selection_sha256: str  completion, GateResult.selection_sha256
         +oos_files: list~tuple~  completion, (path, sha256) of OOS_ARTIFACTS before the verdict, in order
     }
-    class LedgerState {
+    class AccountRow {
         <<new>>
-        orange.ledger.LedgerState  every amount is fractions.Fraction
-        +E: Fraction  realized equity, starts at 1
-        +open_: dict~int, OpenSlot~  keyed by the trade object id, insertion order
-        +peak: Fraction
-        +mdd: Fraction
-        +max_lev: Fraction
-        +truncated: int
-        +skipped: int
-        +accepted: set~int~
-        +open_notional() Fraction
-        +enter(trade, costs) bool
-    }
-    class OpenSlot {
-        <<new>>
-        orange.ledger.OpenSlot frozen
-        +q: Fraction  quantity on the 2^k grid
-        +fe: Fraction  entry fill price F_e
-        +w_open: Fraction  remaining weight
-    }
-    class LedgerResult {
-        <<new>>
-        orange.ledger.LedgerResult  floats converted from LedgerState for reporting only
-        +scope: str  symbol or ALL
+        orange.metrics.AccountRow frozen, exploratory, fixed 1% risk, no compounding
         +window: str
-        +e_end: float
+        +symbol: str  coin or ALL
+        +n_entries: int
         +annual_return: float
-        +max_dd_realized: float
-        +taken: int
-        +truncated_cap: int
-        +skipped_cap: int
-        +max_leverage: float
-        +insolvent: bool
-        +liq_bound_breaches: int
+        +max_drawdown: float
+        +m_median: float
+        +m_p95: float
+        +m_max: float
+        +n_m_over_cap: int
+        +sum_m_max: float or None  ALL only
+        +frac_time_sum_over_cap: float or None  ALL only
     }
     Bar ..> Candle : to_candle for core_lib calls
     SeriesFeatures ..> CoreIndicators : computed by
@@ -553,9 +534,7 @@ classDiagram
     GateResult --> SelectionRecord
     Verdict ..> SelectionRecord
     Verdict ..> OpenRecord : completion binds its sha256
-    LedgerResult ..> Trade : replays
-    LedgerResult ..> LedgerState : float() of the final state
-    LedgerState o-- OpenSlot
+    AccountRow ..> Trade : daily R_net sums of 6.10, entry_ref, stop_distance, entry_ms, exit_ms
     D2Pattern ..> SeriesFeatures : reads u1 l1 center
 ```
 
@@ -584,11 +563,8 @@ classDiagram
 | `UNDERPOWERED_TRADES` | 250 | `statistical-validation` skill 9절 |
 | `RANDOM_ENTRY_PROB` | 0.05 | 6.17절 |
 | `FUNDING_MAX_OFFSET_MS` | 1000(이 값 이상이면 멈춤) | `data_feed.py`의 `_FUNDING_COLLECTION_WINDOW`(1초). 플랫폼은 +1000ms 끝점을 받는다(9절) |
-| `ACCOUNT_RISK`, `ACCOUNT_LEV_CAP` | `Fraction(1, 100)`, `Fraction(5)`(정확한 유리수) | 배정문 |
-| `QTY_BITS` | 64(장부 수량 내림 격자의 간격을 정하는 값: g = 2^k, k = x 분자의 비트 길이 − x 분모의 비트 길이 − `QTY_BITS`. 내림한 수량은 m·g이고 정수 m은 2^63 ≤ m < 2^65이므로 64비트 또는 65비트다. 유효 2진 비트 수를 64로 고정하는 값이 아니다) | 6.19절 |
-| `DUST_ROOM_FRAC` | `Fraction(1, 2**40)`(상한 여유가 5·E의 이 비율 이하이면 진입을 건너뛰고, E가 E_0 = 1의 이 비율 이하이면 파산. 경제적으로 의미 없는 크기의 문턱) | 6.19절(관리자 확인 필요) |
+| `ACCOUNT_RISK`, `ACCOUNT_LEV_CAP` | 0.01, 5.0(float. 거래당 위험은 시작 자본의 1%, 5배는 필요 레버리지와 비교하는 기준일 뿐 수량을 바꾸지 않는다) | 배정문, 6.19절 |
 | `MAX_GATE_JSON_BYTES` | 1024 × 1024(관문이 읽는 기록·판정·selection JSON의 바이트 상한) | 6.16절, 6.20절 |
-| `MMR` | `BacktestCostModel().liq_params()["maintenance_margin_rate"]`를 float로(현재 0.004) | `cost_model.py` 115~119행 |
 | `MAX_RESULT_BYTES` | 95 × 1024 × 1024 | 6.20절 |
 | 비용 | `CostParams.from_platform()`이 `BacktestCostModel().params`에서 `futures_taker_fee_rate`, `futures_entry_slippage_rate`, `exit_slippage_rate`, `gap_multiplier`를 float로 읽는다(숫자를 스크립트에 다시 적지 않는다) | `cost_model.py` 15~28행 |
 
@@ -771,6 +747,36 @@ sequenceDiagram
 
 `explore`도 GateLock을 쥐고 `reader_for_rerun`이 통과할 때만 OOS를 읽고 `GateResult.selection`만 쓴다. `OosNotOpenedError`,
 `OosIncompleteError`, `OosGuardError`에서는 같은 예외로 exit 3, 쓰기 0회다.
+
+### 5.5 계좌 기준 단순 분석(`orange explore` 안, 탐색)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor W as worker CLI orange explore
+    participant OG as oos_gate.py new
+    participant SM as simulator.py new
+    participant MT as metrics.py new
+    participant RP as report.py new
+    W->>OG: reader_for_rerun(repo_root, lock), GateResult or the 6.16 gate errors (exit 3, no write)
+    alt GateResult.selection.selected is None
+        W->>RP: write orange-explore-account.tsv as the one line "해당 없음: 선택 없음", no account rows
+    else a selection exists
+        loop window in IS, OOS
+            W->>SM: simulate the selected combination for the four symbols (same trades as the IS and OOS artifacts)
+            SM-->>W: SimResult per symbol
+            W->>MT: daily_r_sums(trades, window) per symbol, ALL = same-date sum of the four
+            W->>MT: account_returns(daily sums, window.days) for each symbol and ALL
+            W->>MT: leverage_stats(trades) for each symbol and ALL (pooled)
+            W->>MT: leverage_walk(trades of the four symbols, window) for ALL
+            alt a trade has a non-finite m (impossible after the 6.3 validity check, so a defect)
+                MT-->>W: AccountInputError, stop, no account file and no tmp file left
+            end
+        end
+        W->>RP: write orange-explore-account.tsv (6.20) once, after both windows, rows marked 탐색, never read by selection or verdict
+        W->>RP: orange-report-tables.md account block with the 6.19 limitation text and n_m_over_cap per window
+    end
+```
 
 ## 6. 식과 규칙
 
@@ -1143,6 +1149,7 @@ GateLock: var/research/orange/gate.lock에 fcntl.flock(LOCK_EX | LOCK_NB). 이�
 "개봉했으나 완료되지 않음"(incomplete) = 기록은 있고, 판정 파일이 없거나 completion이 없거나 형식이 깨졌거나 맞지 않음(아래 완료 확인 중 하나라도 거짓).
   중단된 개봉의 유일한 처리는 멈춤이다: verify와 explore는 OosIncompleteError("개봉 기록은 있으나 완료 판정이 없거나 맞지 않음, 표본 외를 다시
   평가하지 않음, 관리자에게 보고")로 OOS를 한 번도 읽지 않고, oos는 OosAlreadyOpenedError다. 이어서 계산하는 경로는 두지 않는다.
+  스크립트 밖에서 작업자가 하는 다시 열기 절차(서면 확인, 승인, 커밋되지 않은 기록의 삭제)는 10절 "표본 외 개봉이 중단되었을 때" 행을 따른다.
 "이미 개봉함" = 기록 파일이 있거나, head의 이력에 기록을 담은 커밋이 있음(`git log -1 head -- 기록 경로`가 비지 않음).
 IS 쓰기 단계(cache, bars, is)는 "이미 개봉함"이면 SelectionFrozenError로 쓰기를 거부한다.
 다시 읽기(verify, explore)의 조건, 이 순서로 확인: (1) 기록이 있음(없으면 OosNotOpenedError) (2) 기록 바이트가 head에 커밋된 바이트와 같고, 기록의
@@ -1179,7 +1186,7 @@ IS 쓰기 단계(cache, bars, is)는 "이미 개봉함"이면 SelectionFrozenErr
 
 | 분석 | 정의 |
 |---|---|
-| 계좌 기준(종목별, 네 종목 동시) | 6.19절 공유 장부 |
+| 계좌 기준(종목별, 네 종목 합) | 6.19절 단순 분석(위험 1% 고정, 필요 레버리지) |
 | 비용 1.5배 | f, σ_in, σ_out에 1.5를 곱한다(`CostParams.scaled(1.5)`). gap 배수와 funding은 그대로 둔다 |
 | 연도별 | 청산 봉 시작 시각의 UTC 연도별로 6.9절 지표 |
 | 요소 제거(배정문) | 진입은 D1으로 고정한다: (a) 돌파만(`use_trend = use_gauge = False`) (b) 돌파 + 추세선 색(`use_gauge = False`) (c) 돌파 + 추세선 색 + 게이지. 주기, 계열, N, 게이지 종류, 청산은 선택 조합 그대로. 선택 조합이 D1이면 (c)는 선택 조합과 같다 |
@@ -1189,83 +1196,65 @@ IS 쓰기 단계(cache, bars, is)는 "이미 개봉함"이면 SelectionFrozenErr
 | 분할 청산(#67 필요) | `partial = True`. 선택 조합의 청산 규칙 대신 아래 두 다리를 쓴다. 다리 A(가중치 0.5): 손절 SL과 목표 TP = P_e + s·1.5·d. 다리 B(가중치 0.5, runner): 손절 SL과 X2 밴드 청산. 규칙: (1) 두 다리는 같은 SL을 쓰고 손절은 열린 모든 다리를 같은 가격에 닫는다(같은 봉 손절 우선). (2) 다리 B의 X2 판단은 다리 A의 목표가 체결된 봉의 다음 봉부터 한다(`runner_from = j + 1`). 목표 체결 봉에서 2차 밴드에 닿아도 세지 않는다(봉 안 순서를 모르므로). (3) 다리 A가 열려 있는 동안 다리 B는 손절로만 닫힌다. (4) 포지션은 두 다리가 모두 닫힐 때까지 그 종목을 차지한다. (5) 창 끝에서 열린 다리는 C_last로 닫는다. (6) 거래 기록은 하나다: R_gross, cost_R, R_net은 6.8절의 가중 합, exit_ms·exit_reason·exit_kind는 마지막에 닫힌 다리의 값, legs 열(6.20절)에 다리마다 원자료 없이 R과 funding을 다시 계산할 수 있는 값(이유, 청산 종류, 시각, 청산 봉 시작, 기준가, gap, 비용, funding 합과 개수, R_net)을 적는다. 각 다리의 funding은 그 다리의 보유 구간으로 6.7절 규칙을 적용한다. (7) 두 다리가 모두 열린 채 창이 끝나면 둘 다 C_last로 닫는다 |
 | 5분봉 | `5m`으로 같은 조합을 두 창에서 계산 |
 
-### 6.19 계좌 기준 공유 장부(`ledger.run_ledger`, 탐색)
+### 6.19 계좌 기준 단순 분석(탐색)
+
+대상은 선택된 조합 하나이고, 창(표본 내, 표본 외)마다 종목별 네 행과 네 종목 합(ALL) 한 행을 계산한다. 결과 행에는 `탐색`을 붙이고, 선택과
+판정에는 쓰지 않는다. 선택된 조합이 없으면 "해당 없음: 선택 없음" 한 줄만 쓴다. 이 분석은 계좌를 흉내 내지 않는다. 수량을 줄이거나 진입을 건너뛰지
+않고, 강제청산과 파산을 모델링하지 않으며, 자본 변화가 다음 거래의 크기를 바꾸지 않는다(복리 아님).
 
 ```text
-입력: 선택 조합의 거래(한 종목 또는 네 종목, 모두 같은 주기 Δ), 창 W, CostParams, MMR
-수 표현: 장부의 모든 금액, 수량, 비율은 fractions.Fraction(정확한 유리수)이다. 입력 float(P_e = entry_ref, d = stop_distance, P_x = exit_ref, funding의
-      c(ev), 다리 가중치, CostParams의 f, σ_in, σ_out, gap 배수)는 Fraction(x)로 바꾼다. 이 변환은 float의 2진 값을 그대로 옮기므로 오차가 없다.
-      상수는 ACCOUNT_RISK = 1/100, ACCOUNT_LEV_CAP = 5(4.1절)이다. 유한하지 않은 입력은 Fraction(x)에서 ValueError나 OverflowError로 멈춘다.
-      float로 바꾸는 것은 LedgerResult를 만들 때뿐이고, 장부 안의 어떤 판단도 float 값을 쓰지 않는다. 그래서 허용폭, 반복 내림, 정밀도 오류가 없다.
-상태(LedgerState): E (실현 자본, E_0 = 1), open = {거래: OpenSlot(q, F_e, w_open)}, peak = 1, mdd = 0, max_lev = 0,
-      truncated_cap = 0, skipped_cap = 0, insolvent = False
-사건(거래마다): ENTRY(entry_ms), FUNDING(다리마다 포함된 사건의 t_set_ms, c(ev)), EXIT(다리마다 recognized_ms(L))
-recognized_ms(L) = L.exit_bar_open_ms + Δ   if L.reason == TARGET and L.kind == OPEN_FILL
-                 = L.exit_ms                  그 밖
-  (시가 목표 체결은 손절 우선 규칙 때문에 그 봉의 남은 가격(롱은 저가)이 손절에 닿지 않아야 확정된다. 그래서 장부는 그 봉 끝에서 인식하고,
-   같은 시가에 다른 종목의 진입 크기를 정할 때 쓰지 않는다. 진입은 봉 시작에만 있으므로 봉 안 시각의 사건은 크기 결정에 쓰이지 않는다)
-같은 시각의 순서: FUNDING, EXIT, ENTRY 순. 같은 종류는 종목 순서(BTC, ETH, SOL, XRP), 같은 거래의 다리는 A, B 순
-  (봉 시작에서 정산이 체결보다 먼저이고, 같은 시각의 청산이 같은 시각의 진입보다 먼저 자본과 한도를 비운다.
-   INTRABAR 청산은 T_j + Δ에 반영하므로 실제보다 늦게 반영된다. 미래 정보를 앞당겨 쓰지 않는다)
-open_notional = Σ_{open} w_open,k · q_k · F_e,k                 (분할 청산 뒤에는 남은 가중치만. 정확한 합이라 더하는 순서와 무관)
-lev(E) = open_notional / E                                       (상한 확인, max_lev, 보고가 모두 이 한 값을 쓴다)
-F_e = P_e · (1 + s·σ_in)
-ENTRY: c_in = f·F_e + σ_in·P_e                                   (단위 수량당 진입 비용)
-       room = ACCOUNT_LEV_CAP · E − open_notional
-       room ≤ DUST_ROOM_FRAC · ACCOUNT_LEV_CAP · E → 건너뜀, skipped_cap += 1 (이 거래의 나머지 사건도 건너뜀. 비교는 정확한 Fraction)
-       q_risk = ACCOUNT_RISK · E / d
-       q_cap = room / (F_e + ACCOUNT_LEV_CAP · c_in)
-       q = floor_qty(min(q_risk, q_cap))
-       q_cap < q_risk 이면 truncated_cap += 1             (상한 때문에 위험 기준보다 작게 들어감. 격자 내림은 세지 않음)
-       open에 OpenSlot(q, F_e, 1)을 넣고 E −= q · c_in, accepted에 거래를 넣음   (진입 수수료와 진입 슬리피지는 진입 시각에 실현)
-먼지 여유 규칙(DUST_ROOM_FRAC = Fraction(1, 2^40), 관리자 확인 필요): 남은 여유가 상한 명목금액 5·E의 2^−40(약 9.1·10^−13) 이하이면 그 여유로
-       들어갈 진입은 경제적으로 의미 없는 크기이므로 건너뛴다. 이 문턱은 상한이 크기를 정한 진입 바로 뒤에 남는 격자 잔여(아래, 5·E의 2^−63 미만)보다
-       크고, 실제 크기의 진입보다 훨씬 작다. 문턱 근처의 판정은 격자 장부의 정확한 값이 정한다(아래 명세).
-floor_qty(x), x > 0: k = x.numerator.bit_length() − x.denominator.bit_length() − QTY_BITS, g = 2^k 일 때 floor(x / g) · g.
-       x 이하인 g의 배수 중 가장 큰 값이다. 격자 간격: 분자와 분모의 비트 길이를 a, b라 하면 2^(a−1) ≤ 분자 < 2^a, 2^(b−1) ≤ 분모 < 2^b이므로
-       2^(a−b−1) < x < 2^(a−b+1)이고, k = a − b − QTY_BITS이므로 2^63 < x/g < 2^65다. 그래서 결과 = m·g이고 정수 m = floor(x/g)는
-       2^63 ≤ m < 2^65(64비트 또는 65비트)다. 결과의 유효 2진 비트 수(기약 분자에서 끝의 0을 뺀 비트 길이)는 65 이하이고, 64비트로 고정된 격자가
-       아니다(예: x = 3/5면 k = −65이고 m은 65비트, x = 1/3이면 m은 64비트). 결과의 분모는 2의 거듭제곱이고 2^max(0, −k) 이하다.
-       결과는 2^63·g 이상이므로 언제나 0보다 크고, 줄어드는 양 x − 결과는 g보다 작으며 g < 2^−63·x다.
-명세: 격자 장부(floor_qty 내림, 먼지 여유 규칙, 파산 문턱)가 그대로 이 장부의 정의다. 같은 입력에서 언제나 같은 값을 내는 결정적 함수이고, 재현에는
-       그것으로 충분하다. 격자 없는(순수 Fraction) 장부와 결과가 같다고 주장하지 않는다. 문턱에서 2^−40 안쪽인 경우에는 격자 잔여가 건너뜀이나 파산
-       판정을 바꿀 수 있고(LED-19, LED-20), 그 판정은 이 정의를 따른다. 격자 간격도 위 k가 정의이므로, 유효 비트 수를 정확히 64로 고정하는 다른
-       격자는 같은 문턱 근처에서 다른 판정을 낼 수 있고 명세가 아니다(LED-22). 계좌 기준 숫자는 경계 동작이 격자로 정의된 탐색 결과이고, 문턱에서 2^−40
-       안쪽인 경우는 이 정의가 정한다.
-상한이 정확히 지켜지는 이유(실수 연산이 아니라 유리수 연산의 항등식):
-       진입 뒤 5·E' − open_notional' = 5·(E − q·c_in) − open_notional − q·F_e = room − q·(F_e + 5·c_in) = (q_cap − q)·(F_e + 5·c_in).
-       q ≤ q_cap이므로 이 값은 0 이상이고 정확한 lev ≤ 5다(허용폭 없음). 위험 기준이 크기를 정하면(q ≤ q_risk < q_cap) 0보다 크다.
-       상한이 크기를 정하면(q = floor_qty(q_cap)) 이 값은 0 이상이고 2^−63 · room ≤ 2^−63 · 5·E 미만이다. c_in < F_e(단위 진입 비용이 체결가보다 작음. 기본 비용에서 c_in ≈ 0.001·F_e)이면
-       q·c_in < room/6 ≤ 5·E/6이라 E' > E/6이므로, 이 잔여는 2^−40 · 5·E'보다 작고 같은 시각에 이어서 오는 진입은 먼지 여유 규칙으로 건너뛴다.
-       room > 0, open_notional ≥ 0, q > 0이므로 E' = E − q·c_in > 0이다. 상한 확인과 기록된 포지션은 같은 OpenSlot 값으로 계산한다.
-       funding 이익이나 청산으로 생긴 여유가 문턱보다 크면 실제 여유이므로 새 진입에 쓴다.
-FUNDING: E −= q · w_L · c(ev)                                      (정산 시각에 실현)
-EXIT(다리 L): E += q · w_L · ( s·(P_x − P_e) − f·F_x − σ_x·P_x ), F_x = P_x·(1 − s·σ_x) ; w_open −= w_L ; w_open = 0이면 open에서 뺀다
-각 사건 뒤, 이 순서로: peak = max(peak, E) ; mdd = max(mdd, (peak − E)/peak)  (peak ≥ 1이라 나눗셈은 언제나 정의됨) ;
-            E ≤ DUST_ROOM_FRAC · E_0 (= 2^−40, 관리자 확인 필요) → insolvent = True, 장부 멈춤(E로 나누지 않음) ; 아니면 max_lev = max(max_lev, lev(E))
-            (문턱은 시작 자본 E_0 = 1의 2^−40인 고정값이고 고점이나 현재 자본에 비례하지 않는다. 시작 자본의 2^−40 이하는 경제적으로 파산으로 본다.
-             이 문턱은 E_0 근처의 계좌가 E ≈ 10^−20 같은 자본으로 거래를 이어 가는 경우를 막는다. 계좌가 커진 뒤에는 고점의 아주 작은 비율로 줄어든
-             자본도 이 고정 문턱보다 크면 파산이 아니고 장부가 이어진다. 예: 자본이 약 4.97·10^9로 커진 뒤 상한 진입과 funding으로 E가 약 1.7·10^−10이
-             되어도 문턱보다 크므로 계속한다(LED-21). 이것이 정의된 동작이다)
-결과(여기서만 float): e_end = float(E) (insolvent면 0.0), annual_return = e_end^(365 / W.days) − 1 (float 거듭제곱, insolvent면 −1.0),
-      max_dd_realized = float(mdd) (insolvent면 1.0), taken = |accepted|, truncated_cap, skipped_cap, max_leverage = float(max_lev), insolvent.
-      float(Fraction)은 가장 가까운 float로 반올림하고 5.0은 float로 정확하므로, 정확한 값이 5 이하이면 보고 값도 5.0 이하다.
-상한을 지키는 때: 진입 직후(진입 비용을 뺀 뒤)에만 정확한 lev(E) ≤ 5를 지킨다(허용폭 없음). 그 뒤 funding이나 손실로 E가 줄어 5배를
-  넘어도 포지션을 줄이지 않는다. 그 정도는 max_leverage(진단)로 보고하고, 넘은 상태에서는 room ≤ 0이고 따라서 먼지 여유 문턱 이하라 새 진입이 건너뛰어진다.
-실행 시간: 장부는 선택된 조합 하나에만 돈다(종목 넷과 ALL, 두 창). 격자 내림이 없으면 위험 기준 수량 E/(100·d)가 거래마다 E의 분모에 d의 분자를
-  곱해 분모가 거래당 약 165비트 자라고, 측정에서 거래 1,600건에 88초였으며 시간은 거래 수의 세제곱에 가깝게 늘었다. 격자 내림 뒤에는 모든 값이
-  2진 유리수(분모가 2의 거듭제곱)라 분모가 거래 수와 무관하게 300비트 안팎에 머문다. 이 절의 의사코드(8절 `ledger.py`)를 그대로 실행한 5차 반영
-  측정에서 무작위 거래 20,000건(네 종목, 분할 다리, funding, gap 포함, 모든 사건 처리) 두 묶음이 1.9초와 1.8초, E 분모 최대 302비트와 248비트였다
-  (한 묶음은 손실로 E가 10^−15 근처까지 내려가므로 파산 문턱을 0으로 두고 끝까지 잰 값, 다른 묶음은 이익으로 커지는 경우). 그래서 격자 내림은 유지한다.
-한도와 레버리지의 기준: 열린 포지션의 명목금액은 진입 체결가 F_e로 잰다(시가 평가 안 함). 자본 E는 실현 자본이다.
-낙폭: 실현 자본 기준이다. 보유 중 평가손익을 반영하지 않으므로 시가 평가 낙폭과 다르다. 두 낙폭은 고점이 달라 어느 쪽이 크다고 정할 수 없다
-  (다른 종목의 평가이익이 실현손실을 덮는 순간에는 실현 낙폭이 더 크다). 시가 평가 낙폭은 계산하지 않는다고 보고서에 적는다.
-강제청산은 모델링하지 않는다. 정적 진단: LIQ_DIST = float(1/ACCOUNT_LEV_CAP) − MMR (float, = 0.2 − 0.004 = 0.196, 5배 격리 증거금의 진입 시점 강제청산 거리,
-  liquidation.price와 같은 식). 플랫폼은 funding이 격리 증거금을 바꿀 때마다 강제청산 가격을 다시 계산하므로(1절) 이것은 처음 임계값 기준의
-  진단일 뿐이다. 장부가 받아들인 거래(accepted, 파산으로 멈춘 뒤의 거래는 들어가지 않음) 중 mae_frac ≥ LIQ_DIST인 거래 수를 liq_bound_breaches로 적는다.
-  0보다 크면 보고서에서 그 계좌 결과에 "강제청산 미모델링 한계 초과"를 붙인다.
-  (위험 1%, 손절 거리 d에서 한 포지션의 명목금액은 대략 E·0.01·P_e/d이고, 5배 상한이 걸리는 것은 대략 d/P_e < 0.002일 때다.)
+상수: ACCOUNT_RISK = 0.01, ACCOUNT_LEV_CAP = 5.0 (4.1절, float)
+입력: 선택 조합의 거래(6.6절 시뮬레이터 결과, 표본 내·표본 외 결과 파일의 거래와 같음), 창 W, D = W.days
+      선택 조합은 분할 청산을 쓰지 않으므로(분할은 6.18절의 별도 탐색 행) 거래마다 다리는 하나다
+
+수익률과 낙폭(시작 자본 대비 비율):
+  r_d^sym = 6.10절의 일별 R_net 합(조합 점수에 쓰는 바로 그 계열, 청산 봉 시작 시각의 UTC 날짜, 거래 없는 날 0), d = 0..D−1
+  r_d^ALL = Σ_{sym} r_d^sym                       (같은 날짜의 네 종목 값을 더함)
+  ret_d   = ACCOUNT_RISK · r_d                    (거래마다 시작 자본의 1%를 위험으로 둔 일별 수익률)
+  cum_k  = Σ_{d=0}^{k} ret_d ,  peak_k = max(0, cum_0, ..., cum_k)   (d = 0부터 날짜 순서대로 더한 float 누적. 이 순서가 계산 정의다)
+  annual_return = cum_{D−1} · 365 / D             (단순 연율, 복리 아님)
+  max_drawdown = max_{k} (peak_k − cum_k)          (0 이상. 시작 시점 0을 고점 후보에 넣는다. 모든 날이 0이면 0)
+
+필요 레버리지(진입마다):
+  m = ACCOUNT_RISK · P_e / d                      (P_e = entry_ref, d = stop_distance. 위험 1%의 수량 ACCOUNT_RISK/d에 P_e를 곱한 명목금액을
+                                                   시작 자본 1로 나눈 값)
+  m이 유한하지 않으면 AccountInputError (6.3절 유효성 뒤에는 d가 유한하고 0보다 크므로 나면 결함이다)
+  종목별 행: n_entries = 거래 수, m의 중앙값, 95백분위, 최댓값, n_m_over_cap = #(m > ACCOUNT_LEV_CAP)  (같음 5.0은 넘지 않음)
+  ALL 행:   네 종목 거래의 m을 합쳐 같은 통계, n_m_over_cap은 네 종목 개수의 합
+  중앙값 = statistics.median(정렬한 m)            (개수가 짝수이면 가운데 두 값의 평균)
+  95백분위 = 정렬한 m의 v[ceil(0.95·n) − 1]        (nearest-rank, 보간 없음)
+  거래가 없으면 중앙값, 95백분위, 최댓값은 NaN, n_m_over_cap = 0
+
+네 종목 합의 시간 순 걷기(ALL 행만, 7.10절):
+  사건: 거래마다 (entry_ms, 진입, m)과 (exit_ms, 청산, m). exit_ms는 6.6절 값이다(봉 안 보호 청산은 T_j + Δ로 실제보다 늦을 수 있다)
+  정렬 키: (시각, 종류 순위, 종목 순서 BTC ETH SOL XRP). 종류 순위는
+     0 = 청산이고 그 거래의 entry_ms < exit_ms (앞서 열린 거래의 청산)
+     1 = 진입
+     2 = 청산이고 그 거래의 entry_ms == exit_ms (길이 0 거래의 청산)
+     그래서 같은 시각에는 앞서 열린 거래의 청산이 진입보다 먼저이고, 어떤 거래의 청산도 그 거래 자신의 진입보다 앞서지 않는다
+  길이 0 거래(entry_ms == exit_ms, 예: 손절 거리가 진입가에 비해 아주 작아 체결 봉 시가에서 손절이 닿음): 걷기에서 같은 시각 안에 열렸다 닫히므로
+     그 시각의 마지막 사건 뒤 S에는 들어가지 않고 노출 시간은 0이다. 그 시각 안의 중간 S에는 들어가므로 sum_m_max에는 반영될 수 있다.
+     R(수익률·낙폭)과 진입별 m 통계(n_entries, 중앙값, 95백분위, 최댓값, n_m_over_cap)에는 다른 거래와 똑같이 들어간다
+  사건 하나를 처리할 때마다 열린 집합을 바꾸고 S = math.fsum(열린 거래의 m)으로 다시 계산한다
+     (종목당 포지션은 하나라 열린 거래는 넷 이하다. 더하고 빼는 누적이 아니므로 반올림 잔여가 남지 않는다)
+  sum_m_max = 모든 사건 뒤 S의 최댓값 (사건이 없으면 0.0)
+  frac_time_sum_over_cap = over_ms / (W.end_ms − W.start_ms)
+     over_ms: 정렬한 사건 e_0..e_{n−1}을 차례로 처리하면서, 사건 e_k를 처리한 뒤 바로 다음 사건 e_{k+1}이 있고 그 시각이 e_k의 시각보다
+     늦으며(e_k가 그 시각의 마지막 사건) S > ACCOUNT_LEV_CAP이면 over_ms += (e_{k+1}의 시각 − e_k의 시각). 같은 시각의 사건 사이에서는
+     시간을 쌓지 않는다. 마지막 사건 뒤에는 열린 거래가 없으므로(창 끝에서 모두 닫힘, 6.6절) 그 뒤 구간은 세지 않는다
+  종목별 행의 sum_m_max와 frac_time_sum_over_cap은 빈 칸이다
 ```
+
+보고서의 한계 절에 다음을 적는다. `report.py`가 `orange-report-tables.md`의 계좌 표 아래에 이 문장들과 창마다의 개수를 결과 파일에서 만들어 넣고,
+보고서는 그것을 인용한다.
+
+1. "상한 5배가 걸리는 진입은 실제로는 수량이 줄어 손익 크기가 작아진다." 이 문장 뒤에 창마다 ALL 행의 `n_m_over_cap`(m > 5인 진입 수)을 적는다.
+2. m은 고정된 시작 자본(1)을 기준으로 잰 값이다. 그래서 이 개수는 진입이 그 기준(5배)을 넘은 횟수이고, 자본이 변하는 실제 계좌에서 상한이 걸렸을
+   진입 수와 정확히 같지 않다.
+3. 네 종목 합이 5를 넘은 시간 비율(`frac_time_sum_over_cap`)도 같은 기준의 값이고 실제 계좌의 동시 상한과 다르다.
+4. 강제청산, 증거금 부족, 파산, 복리는 모델링하지 않았다. 낙폭은 일별 실현 R 기준이라 보유 중 평가손익을 반영하지 않는다.
+
+위험 1%, 손절 거리 d에서 m > 5는 d/P_e < 0.002일 때다.
 
 ### 6.20 결과 파일 형식(바이트 단위 재현)
 
@@ -1289,6 +1278,9 @@ legs 열: 분할 청산만, 그 밖에는 빈 칸(다리 하나의 값은 거래
          gap, fee_pu, slip_pu, funding_pu(Σ c), funding_n, r_net 을 "|"로 잇는다(A 다음 B). 값 표기는 아래 규칙.
          다리의 R 재구성은 이 값과 부모 행의 side, entry_ref, stop_distance(가중치는 role로 A·B 각 0.5)를 함께 쓴다
 funding-events 열: symbol, t_raw_ms, t_set_ms, rate_text, price
+orange-explore-account.tsv 열: tag(언제나 "탐색"), label, window, symbol, n_entries, annual_return, max_drawdown, m_median, m_p95, m_max,
+         n_m_over_cap, sum_m_max, frac_time_sum_over_cap   (마지막 둘은 ALL 행만, 종목 행은 빈 칸)
+         행 순서: (window IS, OOS ; 종목 순서 BTC ETH SOL XRP ALL). 선택 없음이면 머리글 없이 "해당 없음: 선택 없음" 한 줄
 seed 문자열(random.Random(str)은 문자열을 SHA-512로 seed하므로 PYTHONHASHSEED와 무관):
   CI:       "orange-64|ci|<window>|<label>|<symbol 또는 ALL>|<side>"
   판정:     "orange-64|verdict|<label>"
@@ -1559,27 +1551,23 @@ flowchart TD
     CP -- yes --> M
 ```
 
-### 7.10 공유 장부 사건 하나(`ledger.run_ledger`)
+### 7.10 네 종목 합의 필요 레버리지 걷기(`metrics.leverage_walk`)
 
 ```mermaid
 flowchart TD
-    A["next event by (time, FUNDING < EXIT < ENTRY, symbol order, leg order), EXIT time = recognized_ms, open-target fills at bar end"] --> K{"kind"}
-    K -- ENTRY --> Q["all Fraction: F_e = P_e·(1 + s·σ_in), c_in = f·F_e + σ_in·P_e, room = 5·E − open_notional (w_open·q·F_e summed)"]
-    Q --> CAP{"room ≤ DUST_ROOM_FRAC·5·E (exact, 2^-40, dust room incl. grid residual)?"}
-    CAP -- yes --> SK["skipped_cap += 1, mark trade skipped"] --> NX
-    CAP -- no --> QC["q_risk = E/(100·d), q_cap = room / (F_e + 5·c_in), q = floor_qty(min(q_risk, q_cap)) on the grid g = 2^k, k = bit_length(numerator) − bit_length(denominator) − 64, so q = m·g with integer 2^63 ≤ m < 2^65 (64 or 65 bits), 0 < q ≤ q_cap, so exact lev ≤ 5 after entry"]
-    QC --> TR{"q_cap < q_risk?"}
-    TR -- yes --> TC["truncated_cap += 1 (room left after entry is below 2^-63·5·E, so a same-time entry hits the dust rule)"] --> OP
-    TR -- no --> OP["add OpenSlot(q, F_e, 1) to open, E −= q·c_in, add to accepted"] --> DD
-    K -- FUNDING --> FS{"trade skipped?"}
-    FS -- yes --> NX
-    FS -- no --> FU["E −= q·w·c, no forced reduction"] --> DD
-    K -- EXIT --> XS{"trade skipped?"}
-    XS -- yes --> NX
-    XS -- no --> EX["E += q·w·(s·(P_x − P_e) − f·F_x − σ_x·P_x), w_open −= w, remove at 0"] --> DD
-    DD["peak = max(peak, E), mdd = max(mdd, (peak − E)/peak)"] --> IV{"E ≤ DUST_ROOM_FRAC (fixed 2^-40 of E_0 = 1, not of peak)?"}
-    IV -- yes --> STOP["insolvent, stop ledger, no division by E, later trades never accepted"]
-    IV -- no --> LV["max_lev = max(max_lev, open_notional / E), exact; float() only in LedgerResult"] --> NX["next event"]
+    A["events of the four symbols: (entry_ms, ENTRY, m) and (exit_ms, EXIT, m) per trade, m = 0.01·P_e/d"] --> F{"every m finite?"}
+    F -- no --> ERR["AccountInputError, stop, write nothing"]
+    F -- yes --> SO["sort by (time, rank, symbol order BTC ETH SOL XRP): rank 0 = EXIT of a trade with entry_ms < exit_ms, 1 = ENTRY, 2 = EXIT of a zero-length trade (entry_ms == exit_ms)"]
+    SO --> E{"event e_k left?"}
+    E -- no --> END["sum_m_max (0.0 when no event), frac_time_sum_over_cap = over_ms / (end_ms − start_ms)"]
+    E -- yes --> K{"kind of e_k"}
+    K -- EXIT --> RM["remove the trade from the open set (its own ENTRY was already processed by the rank rule)"] --> S
+    K -- ENTRY --> AD["add the trade to the open set"] --> S
+    S["S = math.fsum(m of open trades), sum_m_max = max(sum_m_max, S)"] --> N{"e_(k+1) exists and its time > time of e_k (e_k is the last event at its time)?"}
+    N -- no --> E
+    N -- yes --> O{"S > 5.0 (strict)?"}
+    O -- yes --> AC["over_ms += time of e_(k+1) − time of e_k"] --> E
+    O -- no --> E
 ```
 
 ### 7.11 표본 외 p 값(`metrics.block_pvalue`)
@@ -1814,72 +1802,6 @@ def finish(pos) -> Trade:
                  r_gross=r_gross, cost_r=cost_r, r_net=r_gross - cost_r,
                  holding_hours=(last.exit_ms - pos.entry_ms) / 3_600_000)   # win in metrics = r_net > 0
 
-# orange/ledger.py  <<new>>   (from fractions import Fraction; X = Fraction converts each float input exactly)
-def recognized_ms(leg, tf_ms) -> int:
-    # an open-gap target is final only after the rest of the bar misses the stop (stop-first rule)
-    return leg.exit_bar_open_ms + tf_ms if (leg.reason == TARGET and leg.kind == OPEN_FILL) else leg.exit_ms
-
-def floor_qty(x: Fraction) -> Fraction:                       # x > 0; largest multiple of g = 2^k not above x
-    k = x.numerator.bit_length() - x.denominator.bit_length() - QTY_BITS
-    g = Fraction(2) ** k                                      # 2^63 < x/g < 2^65
-    return math.floor(x / g) * g                              # m·g, 2^63 <= m < 2^65 (64 or 65 bits), > 0, loss < g < 2^-63·x
-
-@dataclass(frozen=True)
-class OpenSlot: q: Fraction; fe: Fraction; w_open: Fraction
-
-class LedgerState:
-    def __init__(self, E: Fraction = Fraction(1)) -> None:
-        self.E = E; self.peak = Fraction(1); self.mdd = Fraction(0); self.max_lev = Fraction(0)
-        self.open_: dict[int, OpenSlot] = {}; self.accepted: set[int] = set(); self.truncated = 0; self.skipped = 0
-
-    def open_notional(self) -> Fraction:                      # remaining weight only; exact, so order does not matter
-        return sum((o.w_open * o.q * o.fe for o in self.open_.values()), Fraction(0))
-
-    def enter(self, tr, costs) -> bool:                       # the cap check and the recorded slot use the same values
-        s, pe, d = tr.side, X(tr.entry_ref), X(tr.stop_distance)
-        f, sin = X(costs.fee_rate), X(costs.entry_slip)
-        fe = pe * (1 + s * sin); c_in = f * fe + sin * pe
-        room = ACCOUNT_LEV_CAP * self.E - self.open_notional()
-        if room <= DUST_ROOM_FRAC * ACCOUNT_LEV_CAP * self.E:  # exact; dust room (incl. any grid residual) is skipped
-            self.skipped += 1; return False
-        q_risk = ACCOUNT_RISK * self.E / d; q_cap = room / (fe + ACCOUNT_LEV_CAP * c_in)
-        q = floor_qty(min(q_risk, q_cap))                     # q <= q_cap, so exact lev <= 5 right after entry
-        if q_cap < q_risk: self.truncated += 1
-        self.open_[id(tr)] = OpenSlot(q, fe, Fraction(1)); self.accepted.add(id(tr))
-        self.E -= q * c_in
-        return True
-
-def run_ledger(trades, tf_ms, win, costs, mmr, state: LedgerState | None = None) -> LedgerResult:
-    ev = []
-    for tr in trades:
-        sym = SYMBOL_ORDER[tr.symbol]
-        ev.append((tr.entry_ms, 2, sym, 0, "ENTRY", tr, None, 0.0))
-        for li, leg in enumerate(tr.legs):
-            for t, c in leg.funding: ev.append((t, 0, sym, li, "FUNDING", tr, leg, c))
-            ev.append((recognized_ms(leg, tf_ms), 1, sym, li, "EXIT", tr, leg, 0.0))
-    ev.sort(key=lambda e: e[:4])
-    st = state or LedgerState(); insolvent = False                # tests pass a prepared state (LED-10 (c))
-    for t, _, _, _, kind, tr, leg, c in ev:
-        if kind == "ENTRY":
-            if not st.enter(tr, costs): continue                  # skipped: its FUNDING and EXIT events are ignored below
-        elif id(tr) not in st.accepted: continue
-        elif kind == "FUNDING":
-            st.E -= st.open_[id(tr)].q * X(leg.weight) * X(c)     # never forces a reduction
-        else:
-            o = st.open_[id(tr)]; s, pe, px, w = tr.side, X(tr.entry_ref), X(leg.exit_ref), X(leg.weight)
-            sx = X(costs.exit_slip) * (X(costs.gap_mult) if leg.gap else 1)
-            st.E += o.q * w * (s * (px - pe) - X(costs.fee_rate) * px * (1 - s * sx) - sx * px)
-            if o.w_open - w <= 0: del st.open_[id(tr)]
-            else: st.open_[id(tr)] = replace(o, w_open=o.w_open - w)
-        st.peak = max(st.peak, st.E); st.mdd = max(st.mdd, (st.peak - st.E) / st.peak)
-        if st.E <= DUST_ROOM_FRAC: insolvent = True; break        # fixed 2^-40 of E_0 = 1, not of peak; checked before any division by E
-        st.max_lev = max(st.max_lev, st.open_notional() / st.E)
-    liq_dist = float(1 / ACCOUNT_LEV_CAP) - mmr                   # float diagnostic, 0.196
-    liq = sum(1 for tr in trades if id(tr) in st.accepted and tr.mae_frac >= liq_dist)
-    e_end = 0.0 if insolvent else float(st.E)                     # float() appears only from here on
-    ...   # annual_return = e_end ** (365 / win.days) - 1 (or -1.0), max_dd_realized = float(st.mdd) (or 1.0),
-          # max_leverage = float(st.max_lev), taken = len(st.accepted), truncated_cap = st.truncated, skipped_cap = st.skipped
-
 # orange/metrics.py  <<new>>
 def block_indices(rng, D, L) -> list[int]:
     idx: list[int] = []
@@ -1893,6 +1815,39 @@ def block_pvalue(r: list[float], n_trades: int, key: str, B=10_000, L=10) -> tup
     for _ in range(B):
         if abs(sum(z[i] for i in block_indices(rng, D, L)) / D) >= abs(m): hits += 1
     return (1 + hits) / (B + 1), "tested"
+
+# account analysis (6.19, exploratory): fixed 1% risk of the starting capital, no compounding, no size change, no liquidation
+def account_returns(r: list[float], days: int) -> tuple[float, float]:   # r = 6.10 daily R_net sums (ALL: same-date sum of four)
+    cum = 0.0; peak = 0.0; mdd = 0.0
+    for x in r:                                                     # date order is the definition of cum_k
+        cum += ACCOUNT_RISK * x; peak = max(peak, cum); mdd = max(mdd, peak - cum)
+    return cum * 365 / days, mdd                                    # annual_return (simple), max_drawdown (fraction of capital)
+
+def entry_multiple(tr) -> float:
+    m = ACCOUNT_RISK * tr.entry_ref / tr.stop_distance              # notional at 1% risk / starting capital
+    if not isfinite(m): raise AccountInputError(tr)                 # impossible after 6.3 validity, so a defect
+    return m
+
+def leverage_stats(trades) -> tuple[int, float, float, float, int]:
+    v = sorted(entry_multiple(tr) for tr in trades); n = len(v)
+    if n == 0: return 0, NaN, NaN, NaN, 0
+    return n, statistics.median(v), v[ceil(0.95 * n) - 1], v[-1], sum(1 for m in v if m > ACCOUNT_LEV_CAP)
+
+def leverage_walk(trades, win) -> tuple[float, float]:              # trades of the four symbols, one leg each
+    ev = []
+    for i, tr in enumerate(trades):
+        m = entry_multiple(tr); sym = SYMBOLS.index(tr.symbol)     # 4.1 symbol order BTC ETH SOL XRP
+        exit_rank = 2 if tr.exit_ms == tr.entry_ms else 0            # zero-length trade: its exit after its own entry
+        ev.append((tr.entry_ms, 1, sym, i, m)); ev.append((tr.exit_ms, exit_rank, sym, i, m))
+    ev.sort(key=lambda e: e[:3])                                    # (time, rank, symbol); rank 0 exit, 1 entry, 2 zero-length exit
+    open_: dict[int, float] = {}; s_max = 0.0; over_ms = 0
+    for k, (t, rank, _, i, m) in enumerate(ev):
+        if rank == 1: open_[i] = m
+        else: del open_[i]                                          # never a KeyError: the trade's entry sorts before this exit
+        s = math.fsum(open_.values()); s_max = max(s_max, s)       # recomputed, never a running +m/-m total
+        if k + 1 < len(ev) and ev[k + 1][0] > t and s > ACCOUNT_LEV_CAP:
+            over_ms += ev[k + 1][0] - t                             # e_k is the last event at t; S is constant until e_(k+1)
+    return s_max, over_ms / (win.end_ms - win.start_ms)
 
 # orange/oos_gate.py  <<new>>   (the only module that imports OOS_CACHE_DIR)
 def pin_head() -> str:
@@ -1999,12 +1954,12 @@ None을 내므로 비교가 거짓이 된다.
 | 손절 기준점 | 보호 검사의 손절은 `signal.stop_loss` = 판단 봉 종가 C_s − s·d(`manual.py` 77~80행, `engine.py` 1431~1436행). matcher의 `recompute_qty_and_stop`은 주문 안의 손절을 슬리피지 반영 체결가로 옮기지만 보호 검사에는 쓰이지 않는다 | SL = O_e − s·d(진입 기준가 기준) | 배정문의 "진입 때 손절 거리"를 d로 고정한다. 판단 종가와 다음 시가의 차이(O_e − C_s)만큼 손절 위치가 다르다. 그 크기는 측정하지 않았으므로 주장하지 않는다. 거래 기록의 `signal_close`로 보고서가 결과 파일에서 아래 R0 거리 비율의 분포를 보인다 |
 | 목표 기준점 | 엔진은 정책이 낸 `signal.take_profit`(manual: C_s + s·reward_risk·d)을 그대로 보호 가격으로 둔다(`engine.py` 1437~1441행) | X1 목표 TP = O_e + s·1.5·d(진입 기준가 기준) | 손절과 같은 이유. 그래서 아래 "보호 체결 경로"의 일치는 두 쪽에 같은 수준을 넣었을 때만 성립한다 |
 | 초기 위험 R0 | abs(fill.reference_price − signal.stop_loss) × 수량(`engine.py` 1409~1420행). 시장가 진입의 `fill.reference_price` = O_e이므로 거리는 abs(d + s·(O_e − C_s)). 시가가 판단 봉 손절을 넘어 열리면(롱 C_s = 100, d = 2, O_e = 95) 거리 3 | 거리 d | 위와 같다. `metrics.platform_r0_ratio(trade) = abs(d + s·(O_e − C_s)) / d`를 보고서에 낸다(PLAT-1) |
-| 진입 거부 | 판단 시점에 손절·목표 ≤ 0이면 거부(`manual.py` 81~82행). 체결 시점에 강제청산 가격보다 손절이 안쪽이 아니면 진입을 버림(`engine.py` 1315~1336행) | 체결 시점에 d, SL, TP 유효성만 확인(6.3절). 강제청산 비교는 없음 | R 단위 비교에서 레버리지를 두지 않는다. 계좌 탐색은 6.19절의 경계 확인 |
+| 진입 거부 | 판단 시점에 손절·목표 ≤ 0이면 거부(`manual.py` 81~82행). 체결 시점에 강제청산 가격보다 손절이 안쪽이 아니면 진입을 버림(`engine.py` 1315~1336행) | 체결 시점에 d, SL, TP 유효성만 확인(6.3절). 강제청산 비교는 없음 | R 단위 비교에서 레버리지를 두지 않는다. 계좌 탐색(6.19절)도 진입을 거부하거나 줄이지 않고 필요 레버리지만 보고한다 |
 | 체결 시각 표기 | 시장가 진입과 신호 청산은 `T_next + 1ms`(`matcher.py` 56~59행). 보호 청산은 그 봉의 `close_time` | 진입 T_e, 신호 청산 T_{j+1}, 시가 보호 청산 T_j, 봉 안 보호 청산 T_j + Δ | 가격은 같다. 같은 시각의 funding 순서는 6.7절에서 명시한다 |
 | 자료 끝과 공백 | 마지막 종가로 `last.close_time + 1ms`에 청산(`END_OF_DATA`, `engine.py` 759~794행). 공백에서는 공백 직전 종가로 청산(`_close_at_data_gap`) | 창 끝에서 C_last, exit_ms = window.end_ms(`END_OF_WINDOW`). 공백은 집계 단계에서 멈춤 | 창마다 따로 시뮬레이션한다 |
 | 반대 방향 신호 | 보유 중 반대 방향 진입 신호는 청산(REVERSAL)과 새 진입을 함께 대기시킨다(`engine.py` 1027~1060행). 같은 방향은 건너뜀 | 보유 중 모든 신호를 버린다 | 배정문 "보유 중 신호는 무시" |
 | 보호 체결 경로 | 손절·목표는 합성 시장가 reduce-only 주문(`_synthetic_exit_order`)과 `_protection_reference`로 체결한다. 일반 `TAKE_PROFIT_MARKET` 경로(`_trigger_reference` 87~92행)는 gap 표시를 하지 않지만 엔진의 보호 청산은 그 경로를 쓰지 않는다 | 합성 보호 경로와 같은 기준가·gap 규칙 | 같은 손절·목표 수준을 넣고 강제청산이 끼지 않을 때만 같다(수준 자체는 위 두 행처럼 다르다) |
-| 강제청산 | 매 봉 강제청산 가격을 검사하고(손절이 강제청산 가격 밖이면 강제청산 우선), funding이 격리 증거금을 소진하면 강제청산(`position_book.py` 130~163행, `engine.py` 1889~1912행). 레버리지는 manual 설정값(기본 1) | 하지 않음 | R 단위 비교다. 계좌 탐색은 6.19절의 정적 경계 확인(진입 시점 임계값 기준 mae_frac ≥ 0.196 개수). 엔진은 funding 뒤 강제청산 가격을 다시 계산하므로(`position_book.py` 155~158행) 이 확인은 진단일 뿐이다 |
+| 강제청산 | 매 봉 강제청산 가격을 검사하고(손절이 강제청산 가격 밖이면 강제청산 우선), funding이 격리 증거금을 소진하면 강제청산(`position_book.py` 130~163행, `engine.py` 1889~1912행). 레버리지는 manual 설정값(기본 1) | 하지 않음 | R 단위 비교다. 계좌 탐색(6.19절)도 강제청산을 모델링하지 않고, 그 사실을 보고서의 한계 절에 적는다 |
 | funding 시각 | UTC 00·08·16시 경계만(`is_boundary`) | `funding_rates`의 모든 행(8시간이 아닌 간격 포함) | 배정문의 "실제 funding 정산". SOL 2022-11은 165행 |
 | funding rate 조회 | 경계마다 `[경계, 경계 + 1초]`(끝점 포함) 안의 첫 행(`data_feed.py` 307~328행). 없으면 대체값 0.0001 | 모든 행을 정산 분 `t_set_ms`로 둔다. 원시 시각이 그 분에서 1000ms 이상 늦으면 멈춘다. 그래서 정확히 경계 + 1000ms인 행은 엔진은 받고 이 연구는 멈춘다. 대체값 없음(경계 행이 없으면 멈춤) | 측정값만 쓴다. 끝점 행이 있으면 캐시 단계가 멈추고 보고하므로 조용히 갈라지지 않는다 |
 | funding 가격 | 1분봉 이력(없으면 실행 주기 이력)의 경계 시가, 없으면 경계까지 닫힌 봉의 종가, 그것도 없으면 경계 전에 시작한 실행 주기 봉의 종가(정산까지 닫혔다는 보장 없음)(`engine.py` 1915~1928행) | 정산 분의 1분봉 시가만. 없으면 멈춤 | 정산 명목금액의 대용값이다(거래소는 mark price를 쓰고, `mark_price` 열은 일부 비어 있다) |
@@ -2018,8 +1973,8 @@ None을 내므로 비교가 거짓이 된다.
 
 ## 10. 해소한 모호점
 
-"승인" 열의 "승인(2026-12-07)"은 배정문이 정하지 않은 것을 이 계획서가 정한 해석이고, 작업 관리자가 그날 적힌 그대로 승인했다. 계좌 장부 5배
-상한 행은 관리자가 같은 날 규칙을 바꿔(건너뛰기 대신 수량 축소) 결정한 것이다. "아님"은 배정문이나 코드에서 바로 나오는 것이다.
+"승인" 열의 "승인(2026-12-07)"은 배정문이 정하지 않은 것을 이 계획서가 정한 해석이고, 작업 관리자가 그날 적힌 그대로 승인했다. "사용자
+결정(2026-12-08)"은 그날 사용자가 정하고 작업 관리자가 전달한 것이다. "아님"은 배정문이나 코드에서 바로 나오는 것이다.
 
 | 모호점 | 정한 것 | 근거 | 승인 |
 |---|---|---|---|
@@ -2055,7 +2010,8 @@ None을 내므로 비교가 거짓이 된다.
 | 요소 제거 | 배정문 세 행은 D1으로 고정. 선택이 D2이면 D2 맞춤 세 행을 따로 표시해 더함 | 배정문 "돌파만" | 아님 |
 | 분할 청산 | 6.18절 규칙(목표 체결 다음 봉부터 runner의 밴드 판단, 같은 SL, 한 거래 기록, 가중치 0.5) | 배정문 "목표가에서 50% 청산하고 나머지는 2차 밴드" | 승인(2026-12-07) |
 | 중앙선 손절의 d ≤ 0 | 진입 거부, 개수 기록 | 판단 봉 중앙선이 진입가보다 불리하지 않으면 손절이 성립하지 않는다 | 아님 |
-| 계좌 장부의 5배 상한 | 넘는 진입은 건너뛰지 않고 수량을 줄인다: room = 5·E − 열린 명목금액, q_cap = room / (F_e + 5·c_in), q = `floor_qty`(min(위험 기준 수량, q_cap)). 건너뛰기는 정확한 room이 5·E의 2^−40(`DUST_ROOM_FRAC`) 이하일 때, 그리고 그때뿐이다(room ≤ `DUST_ROOM_FRAC`·5·E. 먼지 여유 규칙: 격자 잔여와 경제적으로 의미 없는 크기의 진입을 막음. room ≤ 0은 그 한 경우다). truncated_cap과 skipped_cap을 따로 센다. 상한은 진입 직후(진입 비용 차감 뒤)에만 지키고 그 뒤 E가 줄어도 줄이지 않는다(max_leverage 보고). 열린 명목금액은 분할 청산 뒤 남은 수량 × 진입 체결가. 실현 자본 기준 낙폭. 수 표현(6.19절): 장부는 모든 값을 `fractions.Fraction`으로 정확히 계산한다. `floor_qty`는 수량을 간격 g = 2^k(k = 분자 비트 길이 − 분모 비트 길이 − 64)의 2진 격자로 내림하고(결과 m·g의 정수 m은 2^63 이상 2^65 미만이라 64비트 또는 65비트, 줄어드는 양은 x의 2^−63 미만), q ≤ q_cap이므로 진입 직후 정확한 레버리지는 5 이하다. 파산은 E가 시작 자본 E_0의 2^−40(고정값, 고점 기준 아님) 이하일 때다. 격자 장부 자체가 명세이고 격자 없는 장부와 결과가 같다고 주장하지 않는다. float는 결과 보고에만 쓴다 | 작업 관리자 결정(2026-12-07)의 원래 문구는 q = min(위험 기준 수량, (5·E − 열린 명목금액)/F_e), 여유 ≤ 0이면 건너뜀이었다. 이 행의 규칙은 그 결정에 아래 개정을 더한 것이고, 건너뛰기 조건과 격자 내림은 왼쪽 열이 명세다. 분모의 5·c_in은 2차 검토 #7(진입 비용을 뺀 뒤에도 5배 이내)을 함께 지키는 항이다. 정확한 유리수 연산은 4차 확인 #7(float 합의 순서 차이, 반올림 평탄 구간)에 대한 관리자 결정이다. 격자 내림은 그 결정을 실행 가능한 시간 안에 두기 위해 이 개정이 더한 것이다(6.19절 실행 시간). 먼지 여유 규칙은 5차 확인 #1(funding 뒤 격자 잔여 진입)에 대한 작업자 지시(2026-12-07)이고, 파산 문턱은 격자 장부가 경제적으로 0인 자본(E ≈ 10^−20)으로 거래를 이어 가는 경우를 막으려고 5차 반영이 더한 것이다. 문턱 근처의 판정을 격자 장부가 정한다는 것은 6차 확인 반영이다. 플랫폼 matcher도 증거금에 맞춰 수량을 줄인다(`recompute_qty_and_stop`) | 관리자 결정(2026-12-07). Fraction 연산은 4차 확인 반영 지시(2026-12-07). 격자 내림, 먼지 여유 규칙(DUST_ROOM_FRAC = 2^−40), 파산 문턱은 관리자 확인 필요 |
+| 계좌 기준 분석 방식 | 공유 장부를 두지 않는다. 거래당 위험을 시작 자본의 1%로 고정하고(복리 아님) 6.10절 일별 R_net 합에 0.01을 곱한 일별 수익률로 연율 수익률과 낙폭을 낸다. 진입마다 필요 레버리지 m = 0.01·P_e/d를 계산해 종목별 중앙값, 95백분위, 최댓값, m > 5 개수를 적고, 네 종목 합은 시간 순으로 열린 포지션의 m을 더해(같은 시각에는 청산 먼저) 최댓값과 5를 넘은 시간 비율을 적는다. 수량 축소, 진입 건너뛰기, 강제청산, 파산은 모델링하지 않는다(6.19절) | 탐색 결과이고 선택과 판정에 쓰지 않으므로 정확한 계좌 모사보다 읽기 쉬운 근사를 택했다. 5배 상한이 걸렸을 진입의 영향은 보고서 한계 절에 개수와 함께 적는다 | 사용자 결정(2026-12-08) |
+| 표본 외 개봉이 중단되었을 때 | 스크립트에는 이어서 계산하거나 다시 여는 경로가 없고 관문 의사코드도 바꾸지 않는다(6.16절, 7.9절). 다시 열기는 아래 절차를 따르는 작업자의 수동 조치다. (a) 평가자는 스스로 이어서 계산하지 않고 멈추며, `ask`로 작업 관리자에게 중단 사실을 알린다. (b) 다시 열 수 있는 것은 아무도 표본 외 결과를 하나도 읽지 않았다는 서면 기록이 있을 때뿐이다. 작업자는 개봉 기록과 표본 외 결과 파일의 존재를 내용을 열지 않고 확인하고(판정 파일 `orange-verdict.json`은 없거나 completion이 맞지 않는 상태여야 하며 그 파일의 경로·크기·sha256만 적고, 판정 앞 OOS_ARTIFACTS 중 있는 파일도 경로·크기·sha256만 적음, 명령 출력에 표본 외 수치가 찍히지 않았음), 이것을 `docs/research/orange-oos-reopen.md`에 날짜, 중단 이유, 작업 관리자의 승인 메시지 id와 함께 적는다. 이 기록은 다시 실행하기 전에 커밋한다. (c) 다시 실행하는 길은 중단 상태에 따라 하나다. 판정이 올바른 completion과 함께 이미 쓰였다면 개봉은 끝난 것이므로 다시 열지 않는다. 작업자는 13절 7단계대로 커밋하고 기존 `reader_for_rerun` 경로로 explore와 verify를 이어 간다. 판정이 없거나 completion이 맞지 않는 중단된 개봉이고 개봉 기록이 한 번도 커밋되지 않았다면, 작업자는 커밋되지 않은 개봉 기록, 판정 앞 OOS 결과 파일, completion이 맞지 않는 판정 파일을 내용을 열지 않고 지우고, (b)의 기록을 커밋한 뒤(커밋 메시지가 그 기록을 가리킴, 지운 파일은 추적되지 않았으므로 커밋에 들어가지 않음) `oos`를 다시 한 번 실행한다. 개봉 기록이 한 번이라도 커밋되었다면 `already_opened`의 이력 확인이 `oos`를 영구히 거부하므로(GATE-6) 이 계획서 안에서는 다시 열 수 없고, 멈춘 채 작업 관리자에게 보고한다. (d) 다시 열었다면 그 사실과 이유를 보고서의 한계 절에 적고 `orange-oos-reopen.md`를 가리킨다 | 표본 외를 본 뒤 다시 평가하면 사전 등록이 깨진다. 읽힌 결과가 없다는 서면 확인, 승인 기록, 다시 실행 전 커밋이 그 위험을 막는 조건이다. 관문 코드에 우회 경로를 더하지 않으므로 GATE-6의 기대 결과는 그대로다 | 사용자 결정(2026-12-08) |
 
 정의가 성립하지 않는 후보는 없었다.
 
@@ -2067,7 +2023,7 @@ None을 내므로 비교가 거짓이 된다.
 |---|---|---|---|
 | CFG-1 | 4.1절 창 | 상수 읽기 | IS = [2022-01-01T00:00Z, 2025-01-01T00:00Z), OOS = [2025-01-01T00:00Z, 2026-12-04T00:00Z), days 1096·702, IS_END_MS = OOS 시작 |
 | CFG-2 | 6.12절 열거 | `enumerate_combos()` | 144개, id 0..143 유일, id 식과 label 일치. "15m-A-20-G1-D1-X1"은 0, "1h-A-20-G1-D1-X1"은 48, "4h-B-50-G2-D2-X3"은 143 |
-| CFG-3 | 4.1절 비용 | `CostParams.from_platform()`, `MMR` | 0.0005, 0.0005, 0.0001, 2.0, MMR 0.004 |
+| CFG-3 | 4.1절 비용 | `CostParams.from_platform()` | 0.0005, 0.0005, 0.0001, 2.0 |
 | CACHE-1 | 5.1 월 행 수 대조 | 가짜 연결이 한 달 행을 하나 덜 냄 | `CacheCountError`, 최종 파일 없음, tmp 없음 |
 | CACHE-2 | 5.1 DB 오류 | 가짜 연결이 `psycopg.OperationalError` | 예외 전파, tmp 삭제, 질의 호출 1회(재시도 없음) |
 | CACHE-3 | 5.1 funding 중복 | 같은 분의 두 행 | `FundingDuplicateError`, tmp 삭제 |
@@ -2224,28 +2180,14 @@ None을 내므로 비교가 거짓이 된다.
 | GATE-11 | 6.16 완료 판정 내용 | 정상 개봉 뒤 `orange-verdict.json` | completion.open_record_sha256 = 기록 바이트의 sha256, selection_sha256 = 기록의 값, oos_files 경로가 판정 앞 OOS_ARTIFACTS와 순서까지 같고 각 sha256이 디스크 바이트와 같음. 그 상태를 커밋하면 GATE-5가 통과 |
 | GATE-12 | 6.16 completion 구조 확인 | 정상 개봉 뒤 판정의 completion만 바꿔 커밋(판정 바이트 = head). verify와 explore 각각, 그리고 `check_completion` 직접 호출: (a) oos_files 원소 `[경로]`(길이 1) (b) `[경로, sha256, 덧붙인 값]` (c) 원소가 문자열 (d) 경로가 정수 (e) sha256이 대문자, 63자, 끝에 줄바꿈 (f) oos_files가 객체 (g) completion이 목록 (h) 키 하나 더함, 키 하나 뺌 (i) open_record_sha256이 정수 | 모두 `OosIncompleteError`(ValueError, TypeError, KeyError가 나지 않음), verify는 IS 비교 뒤 exit 3, explore exit 3, OOS 열기 0회, 쓰기 0회 |
 | GATE-13 | 6.16 커밋된 바이트의 파싱 실패 | 커밋한 상태에서: (a) 기록이 JSON이 아님 (b) 기록이 JSON 목록 (c) 기록에 head_commit 없음 (d) 판정이 UTF-8이 아님 (e) 판정이 JSON이 아님 (f) 판정 label이 숫자 (g) 판정의 completion 안에 `oos_files` 키가 둘(앞 값 `"bad"`, 뒤 값 정상), 다른 경우 최상위 `label` 키가 둘, 기록의 키가 둘 (h) 정상 판정을 UTF-16으로 인코딩(BOM 있음), 다른 경우 ASCII label의 UTF-16-LE(BOM 없음) (i) 정상 판정 앞에 UTF-8 BOM (j) completion이 10,000단계 중첩 목록(약 20 KB) (k) 판정이 MAX_GATE_JSON_BYTES + 1 바이트, 다른 경우 정확히 MAX_GATE_JSON_BYTES 바이트인 정상 객체를 `load_object`에 직접 | (a)~(j)와 (k)의 첫째: 모두 `OosGuardError`(RecursionError, UnicodeDecodeError, JSONDecodeError가 밖으로 나가지 않음), 다른 예외 없음, verify와 explore exit 3, OOS 열기 0회. (g)에서 앞의 `"bad"` 항목만 지운 바이트는 통과함을 함께 단언(거부 원인이 중복 키임). (k)의 둘째: 객체를 돌려줌 |
-| LED-1 | 6.19 크기 | 한 종목 거래 하나 | q = floor_qty(Fraction(1, 100)·E/d)(Fraction으로 같음), q_risk와의 차이 < 2^−63·q_risk, truncated_cap = 0, 진입 비용 진입 시각 반영 |
-| LED-2 | 6.19 상한 축소(정확한 유리수) | 기본 비용, 열린 포지션 없음, d = 1e-4(q_risk가 q_cap보다 큼): (a) 롱 P_e = 99, E = 1 (b) 숏 P_e = 10, E = 1(float 식이면 lev 5.000000000000001이던 경우) | truncated_cap = 1, skipped_cap = 0, 진입 직후 `open_notional() / E <= Fraction(5)`(정확한 비교, 허용폭 없음), 진입 뒤 room = 5·E' − open_notional'이 0 이상이고 2^−63·room_진입전 미만이며 `DUST_ROOM_FRAC·5·E'` 이하, q의 분모가 2의 거듭제곱, 보고 max_leverage가 float 5.0. 그 거래의 funding·청산이 OpenSlot의 q로 반영 |
-| LED-3 | 6.19 같은 시각 순서 | 한 종목 청산과 다른 종목 진입이 같은 시각, 청산 없이는 여유 ≤ 0 | 청산이 먼저라 진입이 받아들여짐 |
-| LED-4 | 6.19 funding 시점 | 보유 중 funding 뒤 다른 종목 진입 | 진입 크기가 funding 반영 뒤 E로 계산됨 |
-| LED-5 | 6.19 파산 | E가 정확히 0.0이 되는 청산, 다른 경우 음수, 다른 경우 정확히 `DUST_ROOM_FRAC`(2^−40), 다른 경우 `DUST_ROOM_FRAC·(1 + 2^−20)`. 파산 뒤에 진입이 예정된 거래 하나는 mae_frac 0.3. 별도로 기본 비용, ETH 롱 P_e = 5, d = 1e-4(상한 진입)를 t = 0에, 보유 중 funding c = 1.0005(t = 1)와 5.5077470362263625e-17(t = 2)(합이 정확히 F_e/5인 값), SOL 롱 P_e = 10, d = 1e-4, mae_frac 0.3을 t = 10에 | 앞의 세 경우: insolvent True, e_end 0, annual −1.0, 뒤 사건 처리 안 함, E = 0.0에서 ZeroDivisionError 없음, 파산 뒤 거래는 taken과 liq_bound_breaches에 세지 않음. 넷째: insolvent False, 뒤 거래 처리. funding 흐름: t = 1 funding 뒤 격자 장부의 E가 약 5.48·10^−17로 문턱(2^−40) 아래라 그 사건에서 insolvent True, 장부가 멈춰 t = 2 funding과 t = 10 SOL 진입을 처리하지 않음(t = 2 값은 문턱을 0으로 바꾼 변형을 잡는 데만 쓰임), taken 1, truncated_cap 1, skipped_cap 0, e_end 0.0, max_leverage 5.0(진입 직후 값, t = 1에서는 갱신 전에 멈춤), liq_bound_breaches 0(SOL이 받아들여지지 않음). 파산 문턱이 0이면 격자 장부는 t = 1을 넘겨 t = 2 뒤 E 약 4.6·10^−20으로 이어 가 max_leverage 약 1.07·10^20이 된다 |
-| LED-6 | 6.19 실현 낙폭 | 손계산 사건열 | max_dd_realized 손계산 값 |
-| LED-7 | 6.19 강제청산 정적 경계 | mae_frac 0.196, 0.195 | 첫째만 셈 |
-| LED-8 | 6.19 분할 다리 | 분할 거래 | 다리마다 q·0.5로 실현 |
-| LED-9 | 6.19 상한 경계 | 비용 항 없이 5배가 되는 q_risk(d = float(0.01·F_e/5), 열린 포지션 없음, 기본 비용). 다른 경우 d를 그 값의 1.01배로 둠 | 첫째: 축소됨(truncated_cap = 1), 진입 직후 정확한 lev ≤ 5이고 5 − lev < 2^−58(5.025가 아님). 둘째(q_risk가 q_cap보다 조금 작음): 축소 없음(truncated_cap = 0), 정확한 lev < 5 |
-| LED-10 | 6.19 여유 없음과 반올림 평탄 구간 | (a) open_notional ≥ 5E인 상태의 새 진입 (b) LED-2 (a)의 상한 진입이 열린 채 같은 시각 다른 종목 롱 P_e = 99, d = 1e-4 진입(float 식에서는 room 8.88e-16이던 경우) (c) `LedgerState(E = Fraction(99, 100))`에 OpenSlot 하나를 넣어 room = Fraction(2e-9)·5·E로 만든 뒤 롱 P_e = 99, d = 1e-4 진입(float 식에서는 64단계 안에 끝나지 않던 경우. 4차 확인 계산으로 nextafter 358,479,607단계) | (a)(b) 건너뜀, skipped_cap = 1, truncated 증가 없음, taken은 첫 진입만, 그 거래의 funding·청산 사건 무시. (b)에서 진입 전 room이 0보다 크고 `DUST_ROOM_FRAC·5·E` 이하(격자 잔여, 먼지 여유 규칙으로 건너뜀) (c) 받아들여짐(2e-9 > 2^−40), truncated_cap = 1, 진입 직후 정확한 lev ≤ 5이고 남은 room ≤ `DUST_ROOM_FRAC·5·E'` |
-| LED-11 | 6.19 보유 중 funding 차감 | 5배로 진입한 뒤 큰 funding 비용 | 포지션을 줄이지 않음, max_leverage > 5, 이어진 다른 종목 진입은 여유 ≤ 0(먼지 여유 문턱 이하)이라 건너뜀 |
-| LED-12 | 6.19 절반 청산 뒤 진입 | 분할 거래의 다리 A 목표 뒤 다른 종목 진입 | open_notional이 남은 0.5만 셈, 손계산 q(Fraction, floor_qty 포함)와 같음 |
-| LED-13 | 6.19 시가 목표의 인식 시각 | BTC 봉 j의 시가가 목표 위, ETH 진입이 T_j. 두 경우: (a) 뒤 저가가 손절에 닿지 않음(목표) (b) 같은 시가, 뒤 저가만 손절에 닿음(손절) | ETH의 q, truncated·skipped 판정이 두 경우 같음. BTC 청산은 두 경우 모두 T_j + Δ에 반영 |
-| LED-14 | 6.19 4차 확인의 float 반례 | 기본 비용, E = 1에서 시작: (a) 같은 시각 세 롱 (P_e, d) = BTC (20, 0.1), ETH (99, 2), SOL (1000, 1)(float 합이면 5.000000000000001이던 경우) (b) BTC 롱 P_e = 1, d = 1e-4를 t = 0에 진입, t = 1에 funding c = −4.001995329343533e-10(이익), ETH 롱 P_e = 99, d = 1e-4를 t = 2에 진입(float 식에서는 내림이 64단계 안에 끝나지 않던 경우) | 모든 진입 직후 `open_notional() / E <= Fraction(5)`(Fraction 비교). (a) taken 3, truncated_cap 1(SOL), skipped_cap 0, SOL 진입 전 확인과 기록된 OpenSlot이 같은 값(진입 뒤 room을 다시 계산하면 0 이상이고 `DUST_ROOM_FRAC·5·E'` 이하) (b) taken 2, truncated_cap 2, skipped_cap 0, 두 진입 직후 정확한 lev ≤ 5, 둘째 진입의 room − 5·q·\|c\|(funding 이익)가 첫 진입 뒤 남은 room과 정확히 같고 그 값은 0 이상 2^−63·5 미만 |
-| LED-15 | 6.19 `floor_qty`와 분모 크기 | (a) x = 1/3, 3/5, 10^−30, 7·2^80, 2^−1074, 3/8 (b) 고정 seed 무작위 거래 5,000건(네 종목, 겹치는 보유, funding, gap 포함) | (a) k = x.numerator.bit_length() − x.denominator.bit_length() − 64일 때 결과 / 2^k가 정수 m이고 2^63 ≤ m < 2^65, 0 < 결과 ≤ x, x − 결과 < 2^k < 2^−63·x, 결과의 분모가 2의 거듭제곱이고 2^max(0, −k) 이하, 3/5는 k = −65이고 m이 65비트(결과 = 22136092888451461939 / 2^65), 1/3은 m이 64비트, 3/8은 그대로 (b) 모든 사건 뒤 E의 분모가 2의 거듭제곱이고 bit_length ≤ 512, 모든 진입 직후 정확한 lev ≤ 5, 같은 입력으로 두 번 돌린 LedgerResult와 끝 E(Fraction)가 같음 |
-| LED-16 | 6.19 유한하지 않은 입력 | stop_distance = nan인 거래, 다른 경우 entry_ref = inf | 각각 `ValueError`, `OverflowError`로 멈춤, LedgerResult 없음 |
-| LED-17 | 6.19 funding 뒤 격자 잔여 진입(5차 확인 반례) | 기본 비용, E = 1. BTC 롱 P_e = 99, d = 1e-4를 t = 0에, 보유 중 funding c = −1.0을 t = 1과 t = 10에(이익), BTC 청산 t = 20. ETH 롱 P_e = 5, d = 1e-4를 t = 2에, 보유 중 funding을 t = 3부터 (F_e + 5·c_in)/5를 float 조각으로 나눈 값 `1.00550125`, `−1.2959442546867094e-17`, `−4.323938420064702e-34`로(합이 정확히 그 Fraction), ETH 청산 t = 20. SOL 롱 P_e = 10, d = 1e-4, mae_frac 0.25를 t = 11에, gap 청산 7.5를 t = 13에 | SOL 건너뜀(skipped_cap 1), taken 2, truncated_cap 2, liq_bound_breaches 0, insolvent False. SOL 진입 전 room ≤ `DUST_ROOM_FRAC·5·E`(이 계획서의 의사코드로 계산한 값은 약 −4.2·10^−20). 같은 입력으로 두 번 돌리면 LedgerResult와 끝 E(Fraction)가 같음(결정성) |
-| LED-18 | 6.19 먼지 여유 문턱 경계 | `LedgerState(E = Fraction(1))`에 OpenSlot(q = 5·E − 문턱 − δ, F_e = 1, w_open = 1) 하나를 넣어 room = `DUST_ROOM_FRAC·5·E + δ`로 만든 뒤 ETH 롱 P_e = 99, d = 1e-4 진입. (a) δ = 0 (b) δ = `DUST_ROOM_FRAC·5·2^−20` | (a) 건너뜀, skipped_cap 1, accepted에 없음(문턱과 같은 여유는 건너뜀, 비교는 Fraction) (b) 받아들여짐, truncated_cap 1, 진입 직후 정확한 lev ≤ 5, 남은 room ≤ `DUST_ROOM_FRAC·5·E'` |
-| LED-19 | 6.19 문턱 근처 먼지 여유 판정은 격자 장부가 정함(6차 확인 반례 1) | 기본 비용, E = 1. BTC 롱 P_e = 5, d = 1e-4(상한 진입)를 t = 0에, 보유 중 funding c = −9.099494491246422e-13(이익)을 t = 1에, BTC 청산 P_x = 5를 t = 20에. ETH 롱 P_e = 10, d = 1e-4, mae_frac 0.25를 t = 2에, gap 청산 7.5를 t = 13에 | ETH 진입 전 room − `DUST_ROOM_FRAC·5·E`가 0보다 커(약 2.32·10^−19) 받아들여짐: taken 2, truncated_cap 2, skipped_cap 0, liq_bound_breaches 1, insolvent False. 두 번 돌려 같은 결과(결정성). 격자 없는 장부에서는 그 차이가 약 −2.97·10^−28이라 ETH를 건너뛰지만 그것은 명세가 아니고, 시험은 격자 없는 장부를 돌리지 않는다 |
-| LED-20 | 6.19 문턱 근처 파산 판정은 격자 장부가 정함(6차 확인 반례 2) | 기본 비용, E = 1. BTC 롱 P_e = 5, d = 1e-4(상한 진입)를 t = 0에, 보유 중 funding c = 1.0004999999990853(t = 1), 1.5874565550966216e-16(t = 2), −2.0(t = 10, 이익), BTC 청산 P_x = 5를 t = 20에. ETH 롱 P_e = 10, d = 1e-4, mae_frac 0.25를 t = 11에, gap 청산 7.5를 t = 13에 | t = 2 뒤 E − `DUST_ROOM_FRAC`가 0보다 커(약 4.64·10^−20) 파산이 아니고, t = 10 funding 이익을 처리한 뒤 ETH를 받아들임: taken 2, truncated_cap 2, skipped_cap 0, liq_bound_breaches 1, insolvent False, max_leverage 약 5.47·10^12. 격자 없는 장부에서는 E가 문턱보다 약 2.16·10^−32 아래라 멈추지만 그것은 명세가 아니고, 시험은 격자 없는 장부를 돌리지 않는다 |
-| LED-21 | 6.19 파산 문턱은 시작 자본 기준 고정값 | 기본 비용, E = 1. BTC 롱 P_e = 1, d = 1e-4를 t = 0에, 청산 P_x = 10^9를 t = 3에(청산 뒤 E 약 4.97·10^9, 이것이 고점). ETH 롱 P_e = 5, d = 1e-4(상한 진입)를 t = 4에(진입 비용 뒤 E 약 4.94·10^9), 보유 중 funding c = 1.0005(t = 5), 5.5077470362263625e-17(t = 6), −2.0(t = 10, 이익), ETH 청산 P_x = 5를 t = 20에. SOL 롱 P_e = 10, d = 1e-4, mae_frac 0.25를 t = 11에, gap 청산 7.5를 t = 13에 | t = 6 뒤 E 약 1.71·10^−10(t = 3 고점의 약 3.44·10^−20배이지만 E_0의 2^−40보다 큼)이라 파산이 아니고 장부가 이어짐: taken 3, truncated_cap 3, skipped_cap 0, liq_bound_breaches 1, insolvent False, max_leverage 약 1.45·10^20 |
-| LED-22 | 6.19 격자 간격은 의사코드의 k가 정함(8차 확인 반례) | 기본 비용, E = 1. BTC 롱 P_e = 19, d = 1e-4(상한 진입)를 t = 0에, 보유 중 funding c = −3.4578077657572887e-12(이익)를 t = 1에, BTC 청산 P_x = 19를 t = 20에. ETH 롱 P_e = 10, d = 1e-4, mae_frac 0.25를 t = 2에, gap 청산 7.5를 t = 13에 | ETH 진입 전 room − `DUST_ROOM_FRAC·5·E`가 0 이하(약 −1.29·10^−19)라 ETH 건너뜀: taken 1, truncated_cap 1, skipped_cap 1, liq_bound_breaches 0, insolvent False. 두 번 돌려 같은 결과(결정성). 수량을 유효 비트 정확히 64개로 내리는 격자로 바꾸면 그 값이 약 +1.29·10^−19가 되어 ETH를 받아들이므로(taken 2, liq 1) 이 시험이 그 변경을 잡는다 |
+| ACC-1 | 6.19 일별 수익률 배율 | 3일 창(days 3), 일별 R_net 합 [2.0, −1.0, 0.5] | 일별 ret = [0.02, −0.01, 0.005], annual_return = 1.825(= 0.015·365/3, 날짜 순 float 누적으로 정확히 이 값). 0.01 곱을 빼면 100배가 되어 실패 |
+| ACC-2 | 6.19 낙폭 | 손으로 만든 일별 R 합: (a) [1.0, −3.0, 2.0, −1.0, 0.0](누적 ret 0.01, −0.02, 0.0, −0.01, −0.01) (b) 모두 0 (c) [−1.0, −1.0] | (a) max_drawdown = 0.03(고점 0.01에서 −0.02, 날짜 순 float 누적으로 정확히 0.03) (b) 0.0 (c) 0.02(시작 시점 0을 고점으로 봄) |
+| ACC-3 | 6.19 m 식 | 롱 P_e = 100, d = 0.5, 숏 P_e = 2, d = 0.001 | m = 0.01·100/0.5 = 2.0, 숏 m = 0.01·2/0.001 = 20.0(방향과 무관). d = nan인 거래는 `AccountInputError` |
+| ACC-4 | 6.19 m 통계와 m > 5 개수 | entry_ref = 100·m, stop_distance = 1.0인 거래로 m을 정확히 만든다: (a) m = [9, 1, 5, 2, 5.000000000000001] (b) 거래 없음 (c) m = [4, 1, 3, 2] (d) m = 20, 19, ..., 1(거래 20개, 순서를 뒤섞어 넣음) | (a) 중앙값 5.0, 95백분위 v[ceil(4.75) − 1] = v[4] = 9.0, 최댓값 9.0, n_m_over_cap = 2(같음 5.0은 세지 않음) (b) NaN, NaN, NaN, 0 (c) 중앙값 2.5, 95백분위 v[3] = 4.0 (d) 중앙값 10.5, 95백분위 v[ceil(19.0) − 1] = v[18] = 19.0(최댓값 20.0과 다름. 선형 보간이면 19.05라 nearest-rank와도 구분됨), 최댓값 20.0, n_m_over_cap = 15 |
+| ACC-5 | 6.19 네 종목 합 걷기, 같은 시각에는 청산 먼저 | 창 [0, 100). (a) BTC m = 3 [0, 40), XRP m = 2.5 [10, 20), ETH m = 3 [40, 70), SOL m = 3 [50, 60) (b) BTC m = 3 [0, 40), ETH m = 3 [40, 70), XRP m = 2.5 [40, 50) | (a) sum_m_max = 6.0, S > 5인 구간 [10, 20)과 [50, 60)이라 frac_time_sum_over_cap = 0.2 (b) sum_m_max = 5.5(t = 40에서 BTC 청산이 먼저), frac = 0.1. 진입을 먼저 두면 (b)의 sum_m_max가 8.5가 되어 실패 |
+| ACC-6 | 6.19 S를 다시 계산함(누적 아님)과 ALL 일별 합 | 창 [0, 100). BTC m = 0.1 [0, 10), ETH m = 0.3 [1, 10), SOL m = 4.9 [2, 10), XRP m = 5.0 [20, 60). 다른 경우 3일 창에서 같은 날(첫날) 종목별 R 합 BTC 1.0, ETH 0.5, SOL 0.0, XRP 0.0, 다른 경우 같은 날 BTC 1.0, ETH −1.0 | 걷기: sum_m_max = `math.fsum([0.1, 0.3, 4.9])`, frac = 0.08(S > 5는 [2, 10)뿐, XRP 보유 중 S는 정확히 5.0). +m/−m 누적이면 세 청산 뒤 잔여 8.9e-16이 남아 XRP 구간 S = 5.000000000000001이 되고 frac이 0.48이 되어 실패. ALL 합: 첫째는 r_0 = 1.5, ret_0 = 0.015, annual_return = 0.015·365/3(네 종목 평균을 쓰면 0.375로 실패), 둘째는 r_0 = 0.0 |
+| ACC-7 | 6.19, 6.20 결과 파일, 한계 문장, 선택 없음, 오류 시 쓰기 없음 | (a) 두 창에 손으로 만든 거래가 있는 선택 조합 fixture(m > 5인 진입이 IS 2건, OOS 1건) (b) selected None (c) (a)에서 OOS 거래 하나의 stop_distance를 nan으로 바꿈 | (a) 행 순서 (IS, OOS) × (BTC, ETH, SOL, XRP, ALL), 모든 행 tag "탐색", 숫자 칸(n_entries, annual_return, max_drawdown, m_median, m_p95, m_max, n_m_over_cap, sum_m_max, frac_time_sum_over_cap)이 시험이 손으로 계산한 값의 6.20절 표기(repr)와 같음, 종목 행의 sum_m_max·frac 칸 비어 있음, ALL 행 n_m_over_cap이 IS 2와 OOS 1, `orange-report-tables.md`의 계좌 표 아래에 6.19절 한계 문장 1~4가 있고 문장 1 뒤에 창마다 개수 2와 1이 적힘, 같은 입력 두 번 바이트 동일 (b) "해당 없음: 선택 없음" 한 줄 (c) `AccountInputError`, `orange-explore-account.tsv`와 그 tmp 파일이 만들어지지 않음(앞선 실행의 파일이 없던 상태에서 시작) |
+| ACC-8 | 6.19 길이 0 거래(entry_ms == exit_ms) | 창 [0, 100). BTC m = 3 [0, 40), ETH m = 6 진입과 청산이 모두 40(체결 봉 시가 손절, R_net −1.1), SOL m = 3 [40, 50) | KeyError 없음. ETH의 청산은 자기 진입 뒤에 처리됨. sum_m_max = 9.0(시각 40 안의 중간 S), frac_time_sum_over_cap = 0.0(시각 40의 마지막 사건 뒤 S = 3). ALL 행 n_entries = 3, n_m_over_cap = 1, ETH의 R_net −1.1이 그날 r에 들어감. 같은 시각의 모든 청산을 진입보다 먼저 두면 KeyError로 실패하고, 같은 시각의 중간 사건 뒤에도 시간을 쌓으면 frac이 0.2가 되어 실패 |
 | ABL-1 | 6.18 요소 제거 | 선택 조합이 D2인 fixture | 배정문 세 행은 D1으로 계산, D2 맞춤 세 행은 따로 표시 |
 | ART-1 | 6.20 결정성 | 같은 입력으로 두 번 쓰기 | 바이트 동일, gzip 헤더 mtime 0, 파일 이름 없음 |
 | ART-2 | 6.20 값 표기 | NaN, inf, −inf, −0.0, 0.1 | "nan", "inf", "-inf", "0.0", "0.1". JSON은 문자열로, allow_nan=False에서 예외 없음 |
@@ -2257,11 +2199,11 @@ None을 내므로 비교가 거짓이 된다.
 | RAND-3 | 6.17 뽑기 순서 고정 | 같은 key로 청산 규칙만 바꿔 두 번 | 무작위 신호 배열 동일, 활성 봉마다 정확히 두 번 소비(보유 여부와 무관) |
 
 인수 시험 파괴와 잡는 시험: 신호 한 봉 앞당김(SIM-1, CAUS-1), 비용 0(COST-1, RAND-1, RAND-2), 같은 봉 목표 우선(SIM-5), 표본 경계 이동(CFG-1, SIM-15),
-D2 밴드 조건 제거(D2-2, D2-3), funding을 청산 뒤까지 물림(FUND-6, FUND-7, FUND-8), OOS 관문 우회(GATE-1, GATE-2, GATE-6, SIM-15), 5배 상한 제거(LED-2,
-LED-9), 상한의 진입 비용 항 제거(LED-9), 먼지 여유 문턱을 0으로(LED-10 (b), LED-18), 파산 문턱을 0으로(LED-5), 파산 문턱을 고점 기준으로(LED-21),
-`floor_qty`의 Fraction 격자 내림 제거(LED-2, LED-19, LED-20, LED-21), `floor_qty`를 유효 비트 정확히 64개 격자로 바꿈(LED-15 (a), LED-22),
-시가 목표를 T_j에 인식(LED-13), 파산 확인을
-max_lev 뒤로 옮기기(LED-5), 동률 비교에 엡실론 다시 넣기(SEL-11), R0 거리의 abs 제거(PLAT-1), autocommit 연결로 되돌리기(CACHE-6, CACHE-11),
+D2 밴드 조건 제거(D2-2, D2-3), funding을 청산 뒤까지 물림(FUND-6, FUND-7, FUND-8), OOS 관문 우회(GATE-1, GATE-2, GATE-6, SIM-15),
+계좌 분석의 0.01 곱 제거(ACC-1), 낙폭의 시작 고점 0 제거(ACC-2 (c)), m 식을 d/P_e로 뒤집기(ACC-3), m > 5를 m ≥ 5로(ACC-4), 같은 시각에 진입을
+청산보다 먼저(ACC-5 (b)), S를 +m/−m 누적으로 계산(ACC-6), ALL 일별 합을 평균으로(ACC-6), 95백분위를 최댓값으로(ACC-4 (d)), 길이 0 거래의
+청산을 자기 진입보다 먼저 정렬(ACC-8), 같은 시각의 마지막 사건이 아닌 사건 뒤에도 시간을 쌓음(ACC-8), 오류 때 계좌 파일을 씀(ACC-7 (c)),
+한계 문장이나 창별 m > 5 개수 누락(ACC-7 (a)), 동률 비교에 엡실론 다시 넣기(SEL-11), R0 거리의 abs 제거(PLAT-1), autocommit 연결로 되돌리기(CACHE-6, CACHE-11),
 트랜잭션별 SHOW 생략(CACHE-6), 완료 확인 제거나 label만 확인(GATE-6 (h)~(j)), 평가기가 selection을 다시 읽음 또는 `HEAD`를 두 번 해석(GATE-10),
 `load_object`의 키 중복 거부·BOM 거부·크기 한도·RecursionError 처리 중 하나 제거(GATE-13 (g)~(k)).
 
@@ -2285,13 +2227,13 @@ max_lev 뒤로 옮기기(LED-5), 동률 비교에 엡실론 다시 넣기(SEL-11
 | `OosAlreadyOpenedError` | `oos_gate.open` | 두 번째 개봉 거부(기록 파일 또는 이력). 관리자에게 보고 |
 | `OosNotOpenedError` | `reader_for_rerun` | 기록 없음. verify는 IS 비교 뒤 OOS를 건너뛰고 exit 0, explore는 exit 3 |
 | `OosIncompleteError` | `reader_for_rerun` | 기록은 있으나 판정이 없거나 completion이 형식에 맞지 않거나 값이 맞지 않음(중단된 개봉). 이어서 계산하지 않는 멈춤: verify(IS 비교 뒤)와 explore 모두 설명 문구와 함께 exit 3, OOS 읽기 0회, 관리자에게 보고 |
-| `ValueError`, `OverflowError`(Fraction 변환) | `ledger.run_ledger` | 장부 입력 float가 NaN이나 무한대. 멈추고 보고(시뮬레이터가 유한한 값만 내므로 나면 결함이다) |
+| `AccountInputError` | `metrics.entry_multiple`(`leverage_stats`, `leverage_walk`) | 필요 레버리지 m이 유한하지 않음. 탐색 결과 파일을 쓰지 않고 멈추고 보고(6.3절 유효성 뒤에는 d가 유한하고 0보다 크므로 나면 결함이다) |
 | `ResultTooLargeError` | `artifacts` | 쓰기 전에 멈추고 작업자에게 보고 |
 
 ## 13. 실행 절차와 QA
 
 ```text
-0. 전제: 10절의 모든 "승인" 행에 작업 관리자 승인 날짜가 적혀 있다(2026-12-07). 이것이 없으면 1단계를 시작하지 않는다
+0. 전제: 10절의 모든 "승인" 행에 작업 관리자 승인 날짜(2026-12-07)가, "사용자 결정" 행에 결정 날짜(2026-12-08)가 적혀 있다. 이것이 없으면 1단계를 시작하지 않는다
 1. set -a; . ./.env; set +a   (비밀은 환경 변수로만, 파일에 쓰지 않음)
 2. cd scripts/research && ../../.venv/bin/python -m orange cache      (DB 읽기 전용 트랜잭션, 한 번. cache/is, cache/oos, 두 manifest 사본)
 3. ../../.venv/bin/python -m orange bars                              (IS 캐시만)
@@ -2462,3 +2404,30 @@ p 값을 t 검정이라 부르면서 정규 꼬리를 쓴 것, skill 1절 인용
 | 3 | Non-blocking | 인수 시험 파괴 목록이 아직 LED-2의 "상한 float 내림 제거"를 요구함 | 수용. float 내림은 7차에 지웠고 지금 내림은 `floor_qty`의 Fraction 격자 내림이며 그 제거는 목록에 따로 있다. 항목을 지우고 남은 항목을 "`floor_qty`의 Fraction 격자 내림 제거"로 적었다 | 인수 시험 파괴 목록 |
 
 내가 틀렸던 사실(8차): `floor_qty`의 k를 분자·분모의 비트 길이 차로 정하면 x/g가 2^63과 2^65 사이에 놓이므로 m이 64비트 또는 65비트인데, 이것을 "유효 64비트"라고 적었다.
+
+### 9차 변경(사용자 결정 2026-12-08)
+
+사용자가 계좌 기준 공유 장부를 지우고 단순한 고정 위험 분석으로 바꾸기로 결정했고, 작업 관리자가 2026-12-08에 그 결정을 전달했다. Codex 지적에 대한
+반영이 아니라 계획의 범위를 바꾼 것이다. 위의 1차~8차 기록은 당시의 장부 설계에 대한 것이므로 고치지 않고 그대로 둔다.
+
+| 항목 | 내용 | 바꾼 곳 |
+|---|---|---|
+| 장부 삭제 | `ledger.py`(`LedgerState`, `OpenSlot`, `LedgerResult`, `floor_qty`, `run_ledger`), 상수 `QTY_BITS`·`DUST_ROOM_FRAC`·`MMR`, Fraction 연산, 5배 상한 수량 축소, 먼지 여유 규칙, 파산 문턱, 강제청산 정적 진단, 시험 LED-1~LED-22와 그 인수 시험 파괴 항목을 지웠다 | 3절, 4절, 4.1절, 6.19절, 7.10절, 8절, 9절 진입 거부·강제청산 행, 10절, 11절(CFG-3의 MMR 포함), 12절 |
+| 대체 분석 | 6.19절 계좌 기준 단순 분석: 위험 1% 고정(복리 아님)의 일별 수익률로 연율 수익률과 낙폭, 진입마다 필요 레버리지 m = 0.01·P_e/d의 종목별 통계와 m > 5 개수, 네 종목 합의 시간 순 걷기(같은 시각에는 청산 먼저)로 최댓값과 5를 넘은 시간 비율. `orange/metrics.py`의 `account_returns`, `entry_multiple`, `leverage_stats`, `leverage_walk`에 둔다. 수량 축소, 건너뛰기, 강제청산, 파산은 모델링하지 않고 그 한계를 보고서에 적는다 | 3절, 4절 `AccountRow`, 4.1절, 5.5절, 6.18절, 6.19절, 6.20절 `orange-explore-account.tsv`, 7.10절, 8절, 10절, 11절 ACC-1~ACC-7과 인수 시험 파괴 목록, 12절 `AccountInputError`, 13절 0단계 |
+| 표본 외 개봉 중단 | 평가자는 스스로 이어서 계산하지 않고 멈추고 `ask`로 작업 관리자에게 알린다. 아무도 표본 외 결과를 읽지 않았음이 확인되고 작업 관리자의 승인이 기록된 경우에만 다시 열 수 있고, 그 사실과 이유를 보고서에 적는다 | 10절 "표본 외 개봉이 중단되었을 때" 행 |
+| 8차 Blocking #1(`floor_qty` 유효 64비트 격자) | 해당 코드가 지워졌으므로 더 이상 다룰 대상이 없다 | 없음 |
+| 8차 Non-blocking #2(LED-21 사건별 자본 값), #3(LED-2 관련 인수 시험 파괴 항목) | 해당 시험이 지워졌으므로 더 이상 다룰 대상이 없다 | 없음 |
+
+장부를 지우면서 바뀌지 않은 것: 144개 조합, 선택 규칙, 판정, 표본 외 관문, 장부와 무관한 시험 계획은 그대로다. 6.19절의 분석은 탐색이므로 선택과 판정에 쓰지
+않는다.
+
+9차 변경에 대한 Codex 확인(`gpt-6.2-sol`)은 지적 6건을 냈고 모두 수용했다. 모두 이번 변경에서 내가 쓴 부분의 빈틈이다.
+
+| 번호 | 지적 | 판단과 반영 | 바꾼 곳 |
+|---|---|---|---|
+| 1 | 진입과 청산 시각이 같은 길이 0 거래에서 `leverage_walk`가 KeyError를 냄(청산 순위가 자기 진입보다 앞섬) | 수용. 체결 봉 시가에서 손절이 닿으면(손절 거리가 진입가에 비해 아주 작아 float SL이 시가와 같은 경우) OPEN_FILL로 exit_ms = entry_ms가 될 수 있다. 정렬 순위를 앞서 열린 거래의 청산 0, 진입 1, 길이 0 거래의 청산 2로 정했다. 길이 0 거래는 노출 시간이 0이고 R과 m 통계에는 그대로 들어간다 | 6.19절, 7.10절, 8절 `leverage_walk`, ACC-8, 인수 시험 파괴 목록 |
+| 2 | 5.5절 순서도에서 선택 없음 분기 뒤에도 시뮬레이션과 TSV 쓰기가 이어짐 | 수용. 시뮬레이션 반복과 쓰기를 else 분기로 옮겼다 | 5.5절 |
+| 3 | 7.10절 순서도의 시간 누적이 의사코드와 다름 | 수용. 바로 다음 사건과만 비교하고, 그 시각의 마지막 사건 뒤에만 시간을 쌓는다고 순서도와 6.19절 정의를 의사코드에 맞췄다 | 6.19절, 7.10절 |
+| 4 | 한계 문장이 m > 5 개수를 실제 상한이 걸린 수처럼 읽힘 | 수용. 관리자 문장과 창별 개수는 두고, m이 고정된 시작 자본 기준이라 이 개수는 그 기준을 넘은 진입 수이지 실제 계좌의 상한 적용 수와 정확히 같지 않다는 문장을 더했다. `report.py`가 이 문장과 개수를 `orange-report-tables.md`에 만든다 | 6.19절, 5.5절 |
+| 5 | 시험이 약함: 95백분위와 최댓값이 같은 경우만 있음, ALL 합과 평균을 구분하지 못함, 결과 파일의 숫자·한계 문장·오류 시 쓰기 없음을 보지 않음 | 수용. ACC-4 (d)(거래 20개, 95백분위 19.0과 최댓값 20.0), ACC-6의 합이 0이 아닌 ALL 경우(1.5, 평균이면 0.375), ACC-7의 숫자 칸·한계 문장·창별 개수·`AccountInputError` 때 파일 없음을 더했다 | ACC-4, ACC-6, ACC-7, 인수 시험 파괴 목록 |
+| 6 | 중단된 개봉의 다시 열기 절차와 증거가 정해지지 않음 | 수용. 10절 행에 (a) 멈춤과 `ask`, (b) 내용을 열지 않은 확인을 적은 `orange-oos-reopen.md`와 승인 메시지 id, 다시 실행 전 커밋, (c) 판정이 이미 완료된 경우는 다시 열지 않고 기존 `reader_for_rerun` 경로, 커밋되지 않은 중단 기록은 지우고 `oos`를 다시 실행, 커밋된 기록은 다시 열 수 없음, (d) 보고서 기재를 적었다. 관문 의사코드와 GATE-6은 바꾸지 않았다. 6.16절에는 이 절차를 가리키는 한 줄만 더했고, 2절 닫는 조건은 다시 연 경우 개봉 기록이 두 번 만들어질 수 있어 그 경우를 적었다 | 10절, 6.16절, 2절 닫는 조건, 3절 파일 배치 |
