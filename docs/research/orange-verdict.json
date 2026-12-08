@@ -1,0 +1,58 @@
+{
+  "ci_hi": 0.34885534206062524,
+  "ci_lo": -0.22286640094958854,
+  "completion": {
+    "oos_files": [
+      [
+        "docs/research/orange-funding-events-oos.tsv",
+        "da24e49d7c319ba48c07db277bc2111cd19935aac917abf92bff5bb81331f1ee"
+      ],
+      [
+        "docs/research/orange-features-oos.tsv",
+        "9116c3800011f5b605ffedc0e340125d0b147a182ba76923e1a8ebad247b0fb6"
+      ],
+      [
+        "docs/research/orange-trades-oos-15m.tsv.gz",
+        "c9b1f6dffcbd3cd29adce5964c53ff89d8bce5ce64af7881a5b2833682a297b0"
+      ],
+      [
+        "docs/research/orange-trades-oos-1h.tsv.gz",
+        "4c7132f769cf2047a0feae0667df9483b05662f8599ef34fc7491e78023ec1f4"
+      ],
+      [
+        "docs/research/orange-trades-oos-4h.tsv.gz",
+        "4e735c57b7d2530dc8246f6cd585588fe9e5c07bae2d11d32beaf0a0af568f2a"
+      ],
+      [
+        "docs/research/orange-metrics-oos.tsv",
+        "c98d5df74a49369398e9d06e18f9035dd75d1e5b52917f073f34c2cfb5932f74"
+      ],
+      [
+        "docs/research/orange-scores-oos.tsv",
+        "779dacc46dac6548b94e5155b4d0066f68c9b75ffb6575efe6d71285eb3a74e6"
+      ],
+      [
+        "docs/research/orange-oos-distribution.tsv",
+        "86754f18c278d34dd488ff27ef277b792ddb119d131a507b4bc731a841c4ed0f"
+      ]
+    ],
+    "open_record_sha256": "332c8e74635645f24f13940a1c9c6e23f6151c42b416b54ffba531d741540576",
+    "selection_sha256": "511787b34c2d5056644fb82bf23697aca41ce60944997b1cba24a1f2d293ebe3"
+  },
+  "label": "양수이나 불확실",
+  "n_trades": 451,
+  "oos_rank": 19,
+  "pooled_mean_r_net": 0.04068009246994642,
+  "positive_symbols": 3,
+  "selected": {
+    "combo_id": 110,
+    "entry": "D1",
+    "exit": "X3",
+    "family": "A",
+    "gauge": "G1",
+    "label": "4h-A-50-G1-D1-X3",
+    "n": 50,
+    "tf": "4h"
+  },
+  "underpowered": false
+}

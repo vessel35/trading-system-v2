@@ -1,0 +1,22 @@
+{
+  "binding": {
+    "code_sha256": "7cd86d7c8748855ec1c117c589b21a46e3f2dada79a25c82e2cf11d3842a6dfd",
+    "cost_params_sha256": "0652f2c30a4f0d5fd4fcfdb6fe697ef7f19001d3ce59317f62af75e702123c97",
+    "is_files_sha256": {
+      "orange-baseline-is.tsv": "3847d20f2f4e9bb8deb471c3c96b92935ca0779c9f703d20a43c1a50876c1fe0",
+      "orange-features-is.tsv": "f431c488e75ba2ebb9414db0749b313d77c30cf9812424969236bdac8a03dcd6",
+      "orange-funding-events-is.tsv": "d43e2e2e1f287f8eb6f189bad0a750db1a2106460c0468d8bd1cb771befe7c63",
+      "orange-metrics-is.tsv": "01727f0dd88675a80c7a5018d6d261f2bcf13f47a9c5d9e99bda63ba087fa2d0",
+      "orange-scores-is.tsv": "f2866b97e582f7df95676ab7d0180f513be057b22ff49d1b136db0ac30f2e002",
+      "orange-trades-is-15m.tsv.gz": "145c61c0788952a7815ba1a13928cfdf05969d61c09e29cffaa0fd45cf862f2e",
+      "orange-trades-is-1h.tsv.gz": "15440cfafc57bdc6b5ef7a182ed47f4a83ca9509a102bbf55f630d5712be824e",
+      "orange-trades-is-4h.tsv.gz": "ec56f1cbb776270c660cad6184571d4c2cc8844f870b53da2df7cb6ed5e5d49a"
+    },
+    "is_manifest_sha256": "6f4e92fe8904cf9c329b6501cca4f8e803921635514581f9445e19f10dfb261b",
+    "oos_manifest_sha256": "7459e53dd495112f872718cb7cbdf1aec872ad7939f8523c41a46e8e9d170bc6",
+    "plan_sha256": "4f61500754b7fbfabc73cb0def7a2f192da68103ccd089a317705af0ddda43cf"
+  },
+  "head_commit": "aaa2c063cb9375743e4767652cabcdf923b7b945",
+  "opened_at_utc": "2026-12-08T00:54:55Z",
+  "selection_sha256": "511787b34c2d5056644fb82bf23697aca41ce60944997b1cba24a1f2d293ebe3"
+}
