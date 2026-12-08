@@ -1455,7 +1455,7 @@ Non-blocking 처리.
 
 ### 11.4 넷째 검토(지적 항목 확인)
 
-검토: Codex `gpt-6.2-sol`의 제한 확인 세 번(`<S>/codex/confirm3.out`, `<S>/codex/confirm4.out`, `<S>/codex/confirm5.out`의 각 마지막 메시지).
+검토: Codex `gpt-6.2-sol`의 제한 확인 네 번(`<S>/codex/confirm3.out`, `<S>/codex/confirm4.out`, `<S>/codex/confirm5.out`, `<S>/codex/confirm6.out`의 각 마지막 메시지). 이 절의 마지막 확인은 `confirm6.out`(xhigh)이고 판정은 "Blocking count: 0"이다. 4-3의 Blocking(H4)과 B7은 해결로, 8.1절 해시 행의 `run_id` 제외는 Non-blocking으로 남겼다.
 `confirm3.out`은 D20과 V12, E1의 일별 수익, 11.2절의 해시 문장을 해결로 판정하고 H5의 카탈로그 범위 하나를 Blocking으로 남겼다(4-1).
 `confirm4.out`은 4-1을 해결로 판정하고 Blocking 1건과 Non-blocking 1건을 냈다(4-2, "Blocking count: 1"). `confirm5.out`(xhigh)은 4-2의 두
 항목을 해결로 판정하고 새 Blocking 1건과 Non-blocking 1건을 냈다(4-3, "Blocking count: 1"). 모두 이 설계의 몫이다.
@@ -1464,7 +1464,7 @@ Non-blocking 처리.
 |---|---|---|---|---|
 | 4-1 | H5의 카탈로그 약속이 아직 넓다(Blocking) | 맞음 | 카탈로그 스키마(`init-scripts/backtest-service/20260724/01-create-backtest-catalog.sql`)에서 `backtest_run`은 `run_id`(33행), `run_seq`(34행), `evidence_path`(71행), 실행 시각 `evidence_expires_at`(74행), `started_at`(76행), `finished_at`(77행), `created_at`(78행)이 run마다 달라지고, `backtest_summary`는 `run_id`(202행)와 `computed_at`(254행)이 달라진다. 다시 돌릴 때 이름을 바꾸면 `run_name`도 다르다. Engine이 시험용 `_Catalog`에 넘기는 payload에는 이 가운데 run 메타의 `run_name`과 요약의 `run_id`만 있다(`payload_keys_probe.py`). 약속은 정규화 Evidence 바이트, `evidence_hash`, 식별·시각 필드 밖의 요약 필드, `period_returns`(그리고 `RunResult`의 `metrics`, `decision`, `r_multiples`, `integrity_status`)로 적고, E1은 시험용 catalog payload를 비교한다고 적었다. | H4, H5, E1 앞 문단과 두 부분, 8.1절의 S3a `auto` 행, 11.3절의 3-1 행 |
 | 4-2 | H4와 8.1절의 해시 행이 요약 payload와 저장된 요약을 섞었고, H5가 `warmup_start`를 설정에서 나온다고 적었다(`confirm4.out`: 앞의 것 Blocking, 뒤의 것 Non-blocking) | 맞음 | `evidence_hash`는 Engine이 `upsert_summary`에 넘기는 요약 payload의 필수 키(`catalog_store.py` 376행)이고 `backtest_run.evidence_hash`(SQL 72행, `catalog_store.py` 396~410행)에 저장된다. `backtest_summary` 표(SQL 201~254행)에는 `evidence_hash` 열이 없다. 셋째 판 B7의 "`backtest_summary.evidence_hash`"도 같은 잘못이었다. `warmup_start`는 첫 preload 봉의 `open_time`이고 preload가 비면 `None`이다(`engine.py` 542행). | B7, V18, H4, H5, E1 첫째 부분 (3), 8.1절의 해시 행, 11.2절의 2-b 행 |
-| 4-3 | H4가 `backtest_run.evidence_hash`를 유일한 카탈로그 변화라고 적었다(`confirm5.out` Blocking). B7의 저장 행 같음에 H4의 `run_id`, `computed_at` 제외가 필요하고, B7과 8.1절의 payload 같음에 E1의 `run_id` 제외가 필요하다(Non-blocking) | 맞음 | `all` run에서는 `register`가 넣는 `backtest_run.resolved_indicators_json`과 `backtest_run.config_hash`도 바뀐다(B1, B2, `catalog_store.py` 271행~, 46행 `_RUN_INSERT_FIELDS`, SQL 32~78행). "뿐"은 요약 payload 때문에 생기는 차이로 좁혔다. B7에 두 제외를 적었다. 8.1절은 시험 계획 표를 건드리지 말라는 지시에 따라 고치지 않았고, 그 행이 가리키는 E1 (3)이 이미 `run_id`를 뺀 payload를 비교한다고 적는다. | H4, B7 |
+| 4-3 | H4가 `backtest_run.evidence_hash`를 유일한 카탈로그 변화라고 적었다(`confirm5.out` Blocking). B7의 저장 행 같음에 H4의 `run_id`, `computed_at` 제외가 필요하고, B7과 8.1절의 payload 같음에 E1의 `run_id` 제외가 필요하다(Non-blocking) | 맞음 | `all` run에서는 `register`가 넣는 `backtest_run.resolved_indicators_json`과 `backtest_run.config_hash`도 바뀐다(B1, B2, `catalog_store.py` 271행~, 46행 `_RUN_INSERT_FIELDS`, SQL 32~78행). "뿐"은 요약 payload 때문에 생기는 차이로 좁혔다. B7에 두 제외를 적었다. 8.1절 해시 행의 `run_id` 제외는 이 수정에서는 고치지 않았고(`confirm6.out`이 Non-blocking으로 남김), `confirm6.out` 뒤에 작업 세션이 그 행("S3a Evidence 해시와 카탈로그 기록")에 `run_id` 제외를 더했다(커밋 7c9c780). 이 문구는 Codex의 확인을 받지 않은 Non-blocking 수정이다. 그 행이 가리키는 E1 (3)은 처음부터 `run_id`를 뺀 payload를 비교한다. | H4, B7 |
 
 
 ### 11.5 코드 리뷰(6단계) 결과와 처리
