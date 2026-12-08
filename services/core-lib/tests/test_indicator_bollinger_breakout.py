@@ -13,6 +13,7 @@ a NaN close uses `open = 10.0, high = 14.0, low = 9.0`. Every price is a float, 
 """
 
 import dataclasses
+import inspect
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from math import inf, isfinite, isnan, sqrt
@@ -594,3 +595,29 @@ def test_a_constant_series_can_still_turn_and_break_out_on_rounding_residue() ->
         assert batch[index]["upper"] == batch[index]["lower"] == 5.118999999999999, index
         assert batch[index]["trend"] == -1.0, index
         assert batch[index]["breakout"] == 0.0, index
+
+
+@pytest.mark.parametrize("multiplier", [0.5, 2.0])
+def test_the_state_applies_the_multiplier_exactly_as_the_batch_does(multiplier: float) -> None:
+    """Hold both paths together at a multiplier the registered entry does not use.
+
+    The registry carries multiplier 1.0 only, where a band width that forgot the
+    multiplier would look the same, so the two public signatures are compared here at
+    a narrower and a wider band on a stream that breaks out both ways.
+    """
+    batch, _ = _both_paths(random_candles(0), period=50, multiplier=multiplier)
+    directions = {value["breakout"] for value in batch}
+    assert {1.0, -1.0} <= directions
+
+
+def test_the_state_defaults_match_the_batch_function_defaults() -> None:
+    defaults = {
+        name: parameter.default
+        for name, parameter in inspect.signature(volatility.bollinger_breakout).parameters.items()
+        if parameter.default is not inspect.Parameter.empty
+    }
+    assert defaults == {"period": 50, "multiplier": 1.0}
+    state = volatility.BollingerBreakoutState()
+    assert state.period == defaults["period"]
+    assert state.multiplier == defaults["multiplier"]
+    assert state.min_history == 51
