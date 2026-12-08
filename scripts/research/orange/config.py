@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
-from fractions import Fraction
 
 SYMBOLS = ("BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT", "XRP/USDT:USDT")
 SYMBOL_ORDER = {s: i for i, s in enumerate(SYMBOLS)}
@@ -58,10 +57,8 @@ MIN_TRADES_TEST = 30
 UNDERPOWERED_TRADES = 250
 RANDOM_ENTRY_PROB = 0.05
 FUNDING_MAX_OFFSET_MS = 1000
-ACCOUNT_RISK = Fraction(1, 100)
-ACCOUNT_LEV_CAP = Fraction(5)
-QTY_BITS = 64
-DUST_ROOM_FRAC = Fraction(1, 2**40)
+ACCOUNT_RISK = 0.01
+ACCOUNT_LEV_CAP = 5.0
 MAX_GATE_JSON_BYTES = 1024 * 1024
 MAX_RESULT_BYTES = 95 * 1024 * 1024
 
@@ -123,3 +120,34 @@ class CostParams:
 
     def scaled(self, k: float) -> CostParams:
         return CostParams(self.fee_rate * k, self.entry_slip * k, self.exit_slip * k, self.gap_mult)
+
+
+IS_ARTIFACTS = (
+    "orange-funding-events-is.tsv",
+    "orange-features-is.tsv",
+    "orange-trades-is-15m.tsv.gz",
+    "orange-trades-is-1h.tsv.gz",
+    "orange-trades-is-4h.tsv.gz",
+    "orange-metrics-is.tsv",
+    "orange-scores-is.tsv",
+    "orange-baseline-is.tsv",
+    "orange-selection.json",
+)
+OOS_ARTIFACTS = (
+    "orange-funding-events-oos.tsv",
+    "orange-features-oos.tsv",
+    "orange-trades-oos-15m.tsv.gz",
+    "orange-trades-oos-1h.tsv.gz",
+    "orange-trades-oos-4h.tsv.gz",
+    "orange-metrics-oos.tsv",
+    "orange-scores-oos.tsv",
+    "orange-oos-distribution.tsv",
+    "orange-verdict.json",
+)
+SELECTION_FILE = "orange-selection.json"
+VERDICT_FILE = "orange-verdict.json"
+OPEN_RECORD_FILE = "orange-oos-open.json"
+MANIFEST_IS_FILE = "orange-cache-manifest-is.json"
+MANIFEST_OOS_FILE = "orange-cache-manifest-oos.json"
+DOCS_DIR = "docs/research"
+CACHE_REL = "var/research/orange"

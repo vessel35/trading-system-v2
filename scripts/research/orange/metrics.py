@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import math
 import random
+import statistics
 from dataclasses import dataclass
-from math import ceil, floor, inf, isnan, sqrt
+from math import ceil, floor, inf, isfinite, isnan, sqrt
 
 from .config import (
+    ACCOUNT_LEV_CAP,
+    ACCOUNT_RISK,
     BOOT_B,
     BOOT_BLOCK_DAYS,
     DAY_MS,
     DAYS_PER_YEAR,
     MIN_TRADES_TEST,
+    SYMBOLS,
     Window,
 )
 from .simulator import Trade
@@ -132,3 +137,57 @@ def sharpe(trades: list[Trade], win: Window) -> float:
 
 def is_nan(x: float) -> bool:
     return isnan(x)
+
+
+class AccountInputError(Exception):
+    pass
+
+
+def account_returns(r: list[float], days: int) -> tuple[float, float]:
+    """Fixed 1 percent risk per trade: simple annual return and maximum drawdown (plan 6.19)."""
+    cum = peak = mdd = 0.0
+    for x in r:
+        cum += ACCOUNT_RISK * x
+        peak = max(peak, cum)
+        mdd = max(mdd, peak - cum)
+    return cum * DAYS_PER_YEAR / days, mdd
+
+
+def entry_multiple(tr: Trade) -> float:
+    m = ACCOUNT_RISK * tr.entry_ref / tr.stop_distance
+    if not isfinite(m):
+        raise AccountInputError(tr)
+    return m
+
+
+def leverage_stats(trades: list[Trade]) -> tuple[int, float, float, float, int]:
+    v = sorted(entry_multiple(tr) for tr in trades)
+    n = len(v)
+    if n == 0:
+        return 0, NAN, NAN, NAN, 0
+    over = sum(1 for m in v if m > ACCOUNT_LEV_CAP)
+    return n, statistics.median(v), v[ceil(0.95 * n) - 1], v[-1], over
+
+
+def leverage_walk(trades: list[Trade], win: Window) -> tuple[float, float]:
+    ev: list[tuple[int, int, int, int, float]] = []
+    for i, tr in enumerate(trades):
+        m = entry_multiple(tr)
+        sym = SYMBOLS.index(tr.symbol)
+        exit_rank = 2 if tr.exit_ms == tr.entry_ms else 0
+        ev.append((tr.entry_ms, 1, sym, i, m))
+        ev.append((tr.exit_ms, exit_rank, sym, i, m))
+    ev.sort(key=lambda e: e[:3])
+    open_: dict[int, float] = {}
+    s_max = 0.0
+    over_ms = 0
+    for k, (t, rank, _, i, m) in enumerate(ev):
+        if rank == 1:
+            open_[i] = m
+        else:
+            del open_[i]
+        s = math.fsum(open_.values())
+        s_max = max(s_max, s)
+        if k + 1 < len(ev) and ev[k + 1][0] > t and s > ACCOUNT_LEV_CAP:
+            over_ms += ev[k + 1][0] - t
+    return s_max, over_ms / (win.end_ms - win.start_ms)

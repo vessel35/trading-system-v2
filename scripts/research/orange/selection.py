@@ -111,3 +111,51 @@ def select(combos: list[Combo], scores: dict[int, float], eligible: set[int]) ->
 
 
 _ = EX_ORDER
+
+
+def sha256_bytes(b: bytes) -> str:
+    import hashlib
+
+    return hashlib.sha256(b).hexdigest()
+
+
+CODE_EXTRA = (
+    "services/core-lib/core_lib/indicators/primitives.py",
+    "services/core-lib/core_lib/indicators/volatility.py",
+    "services/core-lib/core_lib/indicators/momentum.py",
+    "services/core-lib/core_lib/types/candle.py",
+    "services/backtest-service/backtest_service/adapters/cost_model.py",
+)
+
+
+def compute_binding(
+    repo: object, is_files_sha256: dict[str, str], is_manifest_sha256: str
+) -> dict[str, object]:
+    from pathlib import Path
+
+    from .config import MANIFEST_OOS_FILE
+    from .config import CostParams as _CP
+
+    root = Path(str(repo))
+    code_paths = sorted(
+        [str(p.relative_to(root)) for p in (root / "scripts/research/orange").glob("*.py")]
+        + list(CODE_EXTRA)
+    )
+    code = "".join(f"{p}\t{sha256_bytes((root / p).read_bytes())}\n" for p in code_paths).encode()
+    from backtest_service.adapters.cost_model import BacktestCostModel
+
+    params = BacktestCostModel().params
+    cost = "".join(f"{k}\t{params[k]}\n" for k in sorted(params)).encode()
+    _ = _CP
+    return {
+        "plan_sha256": sha256_bytes(
+            (root / "docs/research/orange-approximation-plan.md").read_bytes()
+        ),
+        "code_sha256": sha256_bytes(code),
+        "cost_params_sha256": sha256_bytes(cost),
+        "is_manifest_sha256": is_manifest_sha256,
+        "oos_manifest_sha256": sha256_bytes(
+            (root / "docs/research" / MANIFEST_OOS_FILE).read_bytes()
+        ),
+        "is_files_sha256": dict(sorted(is_files_sha256.items())),
+    }
