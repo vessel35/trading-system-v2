@@ -104,6 +104,7 @@ def build(repo: Path, cache_root: Path, dsn: str | None = None) -> dict[str, dic
     minute_meta: dict[str, list[dict[str, Any]]] = {"IS": [], "OOS": []}
     funding_meta: dict[str, list[dict[str, Any]]] = {"IS": [], "OOS": []}
     monthly: list[dict[str, Any]] = []
+    off_boundary: dict[str, int] = {}
     try:
         with psycopg.connect(dsn or os.environ["COLLECTOR_DATA_DB_URL"]) as conn:
             for sym in SYMBOLS:
@@ -133,7 +134,7 @@ def build(repo: Path, cache_root: Path, dsn: str | None = None) -> dict[str, dic
                             raise CacheOrderError((sym, label, t))
                         prev = t
                         per_year.setdefault((win, year), []).append(
-                            f"{t},{r[1]},{r[2]},{r[3]},{r[4]},{r[5]}"
+                            f"{t},{r[1]},{r[2]},{r[3]},{r[4]},{0 if r[5] is None else r[5]}"
                         )
                     monthly.append(
                         {
@@ -179,11 +180,23 @@ def build(repo: Path, cache_root: Path, dsn: str | None = None) -> dict[str, dic
                     if t_raw - t_set >= FUNDING_MAX_OFFSET_MS or t_set in seen:
                         raise FundingGapError((sym, t_raw))
                     seen.add(t_set)
-                    if (t_set // MINUTE_MS) % 480 != 0:
-                        raise FundingGapError((sym, t_raw, "boundary"))
                     by_win["IS" if t_set < IS_END_MS else "OOS"].append((t_raw, str(rate)))
-                if len(frows) != sum(v[1] for (s, _), v in expected.items() if s == sym):
-                    raise FundingCountError(sym)
+                per_month: dict[str, int] = {}
+                for t in seen:
+                    key = f"{datetime.fromtimestamp(t / 1000, UTC):%Y-%m}"
+                    per_month[key] = per_month.get(key, 0) + 1
+                for _, _, label in months(DATA_START_MS, DATA_END_MS):
+                    if per_month.get(label, 0) != expected[(sym, label)][1]:
+                        raise FundingCountError((sym, label))
+                eight_h = 8 * 3_600_000
+                missing = [
+                    t
+                    for t in range(-(-min(seen) // eight_h) * eight_h, DATA_END_MS, eight_h)
+                    if t not in seen
+                ]
+                if missing:
+                    raise FundingGapError((sym, missing[0], "missing 8h boundary"))
+                off_boundary[sym] = sum(1 for t in seen if t % eight_h)
                 for win, items in by_win.items():
                     rel = f"{win.lower()}/funding/{coin(sym)}.csv"
                     path = cache_root / "cache" / rel
@@ -224,6 +237,7 @@ def build(repo: Path, cache_root: Path, dsn: str | None = None) -> dict[str, dic
                 x for x in monthly if (win == "IS") == (_month_end(x["month"]) <= IS_END_MS)
             ],
             "stage0_check_sha256": check_sha,
+            "funding_off_boundary_events": off_boundary,
             "read_only_probe": "on",
         }
         text = json.dumps(manifests[win], sort_keys=True, ensure_ascii=False, indent=2) + "\n"

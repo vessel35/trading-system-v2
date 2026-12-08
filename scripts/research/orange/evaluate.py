@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from math import isnan
 from typing import Any
@@ -204,9 +205,22 @@ def leg_text(t: Trade) -> str:
     for lg in t.legs:
         parts.append(
             ":".join(
-                fmt(getattr(lg, k, ""))
-                for k in ("role", "reason", "kind", "exit_ms", "exit_bar_open_ms", "exit_ref")
-            )
+                fmt(v)
+                for v in (
+                    lg.role,
+                    lg.reason,
+                    lg.kind,
+                    lg.exit_ms,
+                    lg.exit_bar_open_ms,
+                    lg.exit_ref,
+                    lg.gap,
+                    lg.fee_pu,
+                    lg.slip_pu,
+                    math.fsum(c for _, c in lg.funding),
+                    len(lg.funding),
+                    lg.weight,
+                )
+            )  # fmt: skip
         )
     return "|".join(parts)
 
@@ -318,8 +332,11 @@ def verdict(
             "n_trades": n, "underpowered": under, "oos_rank": rank}  # fmt: skip
 
 
-DIST_HEADER = ["combo_id", "label", "score", "n_all", "mean_r_net_all", "p_value", "p_status",
-               "p_bonferroni"]  # fmt: skip
+DIST_HEADER = [
+    "combo_id", "label", "score", "n_all", "mean_r_net_all", "mean_daily_r", "profit_factor",
+    "p_value", "p_status", "p_bonferroni",
+]  # fmt: skip
+FAMILY_SIZE = 144
 
 
 def distribution_rows(
@@ -333,8 +350,12 @@ def distribution_rows(
             sums, len(tr), f"{BOOT_SEED_PREFIX}|pval|OOS|{c.label}", BOOT_B_PVAL
         )
         mean = sum(t.r_net for t in tr) / len(tr) if tr else float("nan")
-        pb = float("nan") if isnan(p) else min(1.0, len(combos) * p)
-        rows.append([c.combo_id, c.label, sc[c.combo_id], len(tr), mean, p, status, pb])
+        pb = float("nan") if isnan(p) else min(1.0, FAMILY_SIZE * p)
+        mean_daily = sum(sums) / win.days
+        pf = mt.trade_stats(tr, win).profit_factor
+        rows.append(
+            [c.combo_id, c.label, sc[c.combo_id], len(tr), mean, mean_daily, pf, p, status, pb]
+        )
     return rows
 
 

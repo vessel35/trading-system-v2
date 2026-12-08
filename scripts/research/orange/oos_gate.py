@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .artifacts import json_bytes
-from .cache_read import CacheReader, oos_token, open_oos
+from .cache_read import CacheReader, _oos_token, _open_oos
 from .config import (
     CACHE_REL,
     DOCS_DIR,
@@ -27,7 +28,7 @@ from .config import (
 )
 from .selection import compute_binding, sha256_bytes
 
-LABELS = ("효과 있음", "양수이나 불확실", "효과 없음", "판정 불가")
+LABELS = ("효과 있음", "양수이나 불확실", "효과 없음", "효과 없음(선택 불가)")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -151,7 +152,7 @@ def committed_bytes(repo: Path, head: str, rel: str) -> bytes:
     return r.stdout
 
 
-def _check_selection(repo: Path, head: str) -> tuple[dict[str, Any], bytes]:
+def _check_selection(repo: Path, cache_root: Path, head: str) -> tuple[dict[str, Any], bytes]:
     for rel in gate_paths(repo):
         if git(repo, "ls-files", "--error-unmatch", rel).returncode != 0:
             raise OosGuardError(f"untracked: {rel}")
@@ -162,17 +163,43 @@ def _check_selection(repo: Path, head: str) -> tuple[dict[str, Any], bytes]:
     if committed_bytes(repo, head, rel_sel) != data:
         raise OosGuardError("selection differs from head")
     sel = load_object(data)
-    recomputed = _binding_now(repo, sel)
+    validate_selection(sel)
+    for w, name in (("is", MANIFEST_IS_FILE), ("oos", MANIFEST_OOS_FILE)):
+        local = (cache_root / "cache" / w / "manifest.json").read_bytes()
+        if (repo / DOCS_DIR / name).read_bytes() != local:
+            raise OosGuardError(f"manifest copy differs from the local cache: {w}")
+    recomputed = _binding_now(repo, cache_root)
     if sel.get("binding") != recomputed:
         raise OosGuardError("binding differs")
     return sel, data
 
 
-def _binding_now(repo: Path, sel: dict[str, Any]) -> dict[str, object]:
-    is_manifest = sha256_bytes((repo / DOCS_DIR / MANIFEST_IS_FILE).read_bytes())
-    recorded = sel.get("binding", {})
+def validate_selection(sel: dict[str, Any]) -> None:
+    """Shape check before the opening record is written or any OOS file is touched."""
+    from .config import enumerate_combos
+
+    if sel.get("status") not in ("selected", "none_eligible") or not isinstance(
+        sel.get("binding"), dict
+    ):
+        raise OosGuardError("selection status or binding")
+    if "selected" not in sel:
+        raise OosGuardError("selection has no selected field")
+    d = sel["selected"]
+    if sel["status"] == "none_eligible":
+        if d is not None:
+            raise OosGuardError("none_eligible with a selection")
+        return
+    if not isinstance(d, dict) or type(d.get("combo_id")) is not int:
+        raise OosGuardError("selected combo shape")
+    combos = enumerate_combos()
+    if not 0 <= d["combo_id"] < len(combos) or combos[d["combo_id"]].label != d.get("label"):
+        raise OosGuardError("selected combo is not one of the 144")
+
+
+def _binding_now(repo: Path, cache_root: Path) -> dict[str, object]:
+    # the in-sample manifest hashed here is the one the evaluation verifies its files against
+    is_manifest = sha256_bytes((cache_root / "cache/is/manifest.json").read_bytes())
     files = {n: sha256_bytes((repo / DOCS_DIR / n).read_bytes()) for n in IS_ARTIFACTS[:-1]}
-    _ = recorded
     return compute_binding(repo, files, is_manifest)
 
 
@@ -181,7 +208,7 @@ def open_gate(repo: Path, cache_root: Path, lock: GateLock) -> GateResult:
     head = head_of(repo)
     if already_opened(repo, head):
         raise OosAlreadyOpenedError(OPEN_RECORD_FILE)
-    sel, data = _check_selection(repo, head)
+    sel, data = _check_selection(repo, cache_root, head)
     rec = {
         "opened_at_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "head_commit": head,
@@ -193,12 +220,15 @@ def open_gate(repo: Path, cache_root: Path, lock: GateLock) -> GateResult:
         with open(path, "xb") as fh:
             fh.write(json_bytes(rec))
             fh.flush()
-            import os
-
             os.fsync(fh.fileno())
+        dir_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
     except FileExistsError as e:
         raise OosAlreadyOpenedError(OPEN_RECORD_FILE) from e
-    reader = open_oos(cache_root, sel["binding"]["oos_manifest_sha256"], oos_token())
+    reader = _open_oos(cache_root, sel["binding"]["oos_manifest_sha256"], _oos_token())
     return GateResult(reader, sel, sha256_bytes(data), head)
 
 
@@ -267,7 +297,7 @@ def reader_for_rerun(repo: Path, cache_root: Path, lock: GateLock) -> GateResult
         raise OosGuardError("record binding")
     if git(repo, "merge-base", "--is-ancestor", rec["head_commit"], head).returncode != 0:
         raise OosGuardError("record head is not an ancestor")
-    sel, data = _check_selection(repo, head)
+    sel, data = _check_selection(repo, cache_root, head)
     sel_sha = sha256_bytes(data)
     old = git(repo, "show", f"{rec['head_commit']}:{DOCS_DIR}/{SELECTION_FILE}")
     if (
@@ -278,5 +308,5 @@ def reader_for_rerun(repo: Path, cache_root: Path, lock: GateLock) -> GateResult
     ):
         raise OosGuardError("selection or binding differs from the record")
     _complete(repo, head, rec_bytes, sel_sha)
-    reader = open_oos(cache_root, sel["binding"]["oos_manifest_sha256"], oos_token())
+    reader = _open_oos(cache_root, sel["binding"]["oos_manifest_sha256"], _oos_token())
     return GateResult(reader, sel, sel_sha, head)

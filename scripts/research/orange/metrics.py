@@ -130,6 +130,8 @@ def trade_stats(trades: list[Trade], win: Window) -> TradeStats:
 def sharpe(trades: list[Trade], win: Window) -> float:
     sums, _ = daily_sums(trades, win)
     d = win.days
+    if all(x == sums[0] for x in sums):
+        return 0.0
     mean = sum(sums) / d
     sd = sqrt(sum((x - mean) ** 2 for x in sums) / (d - 1))
     return 0.0 if sd == 0 else mean / sd * sqrt(DAYS_PER_YEAR)

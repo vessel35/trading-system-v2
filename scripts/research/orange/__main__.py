@@ -82,7 +82,7 @@ def compute_is(head: str) -> dict[str, bytes]:
     binding = compute_binding(
         REPO,
         {n: sha256_bytes(b) for n, b in files.items()},
-        docs_sha(MANIFEST_IS_FILE),
+        reader.manifest_sha256(),
     )
     files[IS_ARTIFACTS[8]] = json_bytes(
         {
@@ -107,6 +107,26 @@ def cmd_cache() -> int:
     for win, name in (("IS", MANIFEST_IS_FILE), ("OOS", MANIFEST_OOS_FILE)):
         shutil.copyfile(CACHE_ROOT / "cache" / win.lower() / "manifest.json", DOCS / name)
     print({w: len(m["minute_files"]) for w, m in manifests.items()})
+    return 0
+
+
+def cmd_bars() -> int:
+    """Aggregate the in-sample cache into bars, one file per symbol and timeframe."""
+    from .artifacts import gz
+
+    with GateLock(REPO):
+        guard_selection_frozen(REPO)
+        reader = CacheReader.for_is(CACHE_ROOT)
+        data = ev.load_symbols(reader, None, TIMEFRAMES)
+        for sym, sd in data.items():
+            for tf, bars in sd.bars.items():
+                text = "".join(
+                    f"{b.open_ms},{b.open!r},{b.high!r},{b.low!r},{b.close!r},{b.volume!r}\n"
+                    for b in bars
+                )
+                path = CACHE_ROOT / "bars/is" / f"{sym.split('/')[0]}_{tf}.csv.gz"
+                write_atomic(path, gz(text.encode()))
+                print(path.name, len(bars))
     return 0
 
 
@@ -318,10 +338,10 @@ def cmd_verify() -> int:
             same = (DOCS / name).read_bytes() == of[name]
             print(("same" if same else "DIFF"), name)
             rc |= 0 if same else 1
-        recorded = json.loads((DOCS / VERDICT_FILE).read_bytes())
-        recorded.pop("completion", None)
-        again = json.loads(json_bytes(ver))
-        same = recorded == again
+        digests = [[f"{DOCS_DIR}/{n}", sha256_bytes(of[n])] for n in OOS_ARTIFACTS[:-1]]
+        rec_sha = sha256_bytes((DOCS / OPEN_RECORD_FILE).read_bytes())
+        expected = verdict_bytes(ver, digests, rec_sha, gate.selection_sha256)
+        same = (DOCS / VERDICT_FILE).read_bytes() == expected
         print(("same" if same else "DIFF"), VERDICT_FILE)
         rc |= 0 if same else 1
         ex = explore_files(gate.reader, gate.selection["selected"])
@@ -342,11 +362,21 @@ def cmd_report() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="orange")
-    ap.add_argument("command", choices=["cache", "is", "oos", "explore", "verify", "report"])
+    ap.add_argument(
+        "command", choices=["cache", "bars", "is", "oos", "explore", "verify", "report"]
+    )
     args = ap.parse_args(argv)
     try:
-        return {"cache": cmd_cache, "is": cmd_is, "oos": cmd_oos, "explore": cmd_explore,
-                "verify": cmd_verify, "report": cmd_report}[args.command]()  # fmt: skip
+        handlers = {
+            "cache": cmd_cache,
+            "bars": cmd_bars,
+            "is": cmd_is,
+            "oos": cmd_oos,
+            "explore": cmd_explore,
+            "verify": cmd_verify,
+            "report": cmd_report,
+        }
+        return handlers[args.command]()
     except (GateBusyError, SelectionFrozenError, OosAlreadyOpenedError) as e:
         print(type(e).__name__, e, file=sys.stderr)
         return 2

@@ -30,13 +30,17 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     (cache / "cache/oos").mkdir(parents=True)
     manifest = json_bytes({"minute_files": [], "funding_files": []})
     (cache / "cache/oos/manifest.json").write_bytes(manifest)
+    (cache / "cache/is").mkdir(parents=True)
+    (cache / "cache/is/manifest.json").write_text("{}\n")
     (docs / "orange-cache-manifest-is.json").write_text("{}\n")
     (docs / "orange-cache-manifest-oos.json").write_bytes(manifest)
     binding = {"oos_manifest_sha256": sha256_bytes(manifest), "k": 1}
     monkeypatch.setattr(g, "compute_binding", lambda *a, **k: binding)
     for name in IS_ARTIFACTS[:-1]:
         (docs / name).write_text("a\n")
-    (docs / SELECTION_FILE).write_bytes(json_bytes({"selected": None, "binding": binding}))
+    (docs / SELECTION_FILE).write_bytes(
+        json_bytes({"status": "none_eligible", "selected": None, "binding": binding})
+    )
     run(repo, "init", "-q")
     run(repo, "config", "user.email", "t@t")
     run(repo, "config", "user.name", "t")
@@ -150,3 +154,57 @@ def test_malformed_completion_is_incomplete_not_a_crash(env: tuple[Path, Path]) 
     with g.GateLock(repo) as lock:
         with pytest.raises(g.OosIncompleteError):
             g.reader_for_rerun(repo, cache, lock)
+
+
+def test_selection_is_validated_before_the_record_is_written(env: tuple[Path, Path]) -> None:
+    repo, cache = env
+    for bad in (
+        {"status": "selected", "selected": {"combo_id": -1, "label": "x"}},
+        {"status": "selected", "selected": {"combo_id": 0, "label": "wrong"}},
+        {"status": "selected"},
+        {"status": "none_eligible", "selected": {"combo_id": 0}},
+    ):
+        sel = json.loads((repo / "docs/research" / SELECTION_FILE).read_text())
+        sel.update(bad)
+        sel.pop("selected", None) if "selected" not in bad else None
+        (repo / "docs/research" / SELECTION_FILE).write_bytes(json_bytes(sel))
+        run(repo, "add", "-A")
+        run(repo, "commit", "-qm", "bad", "--allow-empty")
+        with g.GateLock(repo) as lock:
+            with pytest.raises(g.OosGuardError):
+                g.open_gate(repo, cache, lock)
+        assert not (repo / "docs/research/orange-oos-open.json").exists()
+
+
+def test_local_manifest_must_equal_the_committed_copy(env: tuple[Path, Path]) -> None:
+    repo, cache = env
+    (cache / "cache/is/manifest.json").write_text('{"replaced": 1}\n')
+    with g.GateLock(repo) as lock:
+        with pytest.raises(g.OosGuardError):
+            g.open_gate(repo, cache, lock)
+    assert not (repo / "docs/research/orange-oos-open.json").exists()
+
+
+def test_verdict_label_for_no_selection_is_accepted() -> None:
+    assert "효과 없음(선택 불가)" in g.LABELS
+
+
+def test_binding_covers_the_local_is_manifest(tmp_path: Path) -> None:
+    from orange.selection import CODE_EXTRA, compute_binding
+
+    repo = tmp_path / "r"
+    (repo / "scripts/research/orange").mkdir(parents=True)
+    (repo / "scripts/research/orange/a.py").write_text("a\n")
+    for rel in CODE_EXTRA:
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("x\n")
+    docs = repo / "docs/research"
+    docs.mkdir(parents=True)
+    (docs / "orange-approximation-plan.md").write_text("p\n")
+    (docs / "orange-cache-manifest-oos.json").write_text("o\n")
+    a = compute_binding(repo, {"f": "1"}, "aa")
+    b = compute_binding(repo, {"f": "1"}, "bb")
+    c = compute_binding(repo, {"f": "2"}, "aa")
+    assert a != b and a != c and a["code_sha256"] == b["code_sha256"]
+    (repo / "scripts/research/orange/a.py").write_text("b\n")
+    assert compute_binding(repo, {"f": "1"}, "aa")["code_sha256"] != a["code_sha256"]

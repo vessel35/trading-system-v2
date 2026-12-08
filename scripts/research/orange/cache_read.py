@@ -17,10 +17,12 @@ class CacheIntegrityError(Exception):
 
 class CacheReader:
     def __init__(self, root: Path, window: str, _token: object = None) -> None:
-        if window == "OOS" and _token is not _OOS_TOKEN:
+        if window.upper() == "OOS" and _token is not _OOS_TOKEN:
             raise PermissionError("the out-of-sample cache is opened only by oos_gate")
+        if window.upper() not in ("IS", "OOS"):
+            raise ValueError(window)
         self.dir = root / "cache" / window.lower()
-        self.window = window
+        self.window = window.upper()
         self.manifest: dict[str, Any] = json.loads((self.dir / "manifest.json").read_text())
 
     @classmethod
@@ -62,7 +64,7 @@ class CacheReader:
 _OOS_TOKEN = object()
 
 
-def open_oos(root: Path, expected_manifest_sha256: str, token: object) -> CacheReader:
+def _open_oos(root: Path, expected_manifest_sha256: str, token: object) -> CacheReader:
     """Used by oos_gate only (it passes the token it imports from here)."""
     r = CacheReader(root, "OOS", token)
     if r.manifest_sha256() != expected_manifest_sha256:
@@ -71,5 +73,5 @@ def open_oos(root: Path, expected_manifest_sha256: str, token: object) -> CacheR
     return r
 
 
-def oos_token() -> object:
+def _oos_token() -> object:
     return _OOS_TOKEN
