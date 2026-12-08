@@ -218,7 +218,14 @@ def leg_text(t: Trade) -> str:
                     lg.slip_pu,
                     math.fsum(c for _, c in lg.funding),
                     len(lg.funding),
-                    lg.weight,
+                    lg.weight
+                    * (
+                        t.side * (lg.exit_ref - t.entry_ref)
+                        - lg.fee_pu
+                        - lg.slip_pu
+                        - math.fsum(c for _, c in lg.funding)
+                    )
+                    / t.stop_distance,
                 )
             )  # fmt: skip
         )

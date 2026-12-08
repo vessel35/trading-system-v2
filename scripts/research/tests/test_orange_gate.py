@@ -35,7 +35,12 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     (docs / "orange-cache-manifest-is.json").write_text("{}\n")
     (docs / "orange-cache-manifest-oos.json").write_bytes(manifest)
     binding = {"oos_manifest_sha256": sha256_bytes(manifest), "k": 1}
-    monkeypatch.setattr(g, "compute_binding", lambda *a, **k: binding)
+
+    def stub(repo_: object, files: dict[str, str], is_sha: str) -> dict[str, object]:
+        return {**binding, "is_manifest_sha256": is_sha}
+
+    monkeypatch.setattr(g, "compute_binding", stub)
+    binding["is_manifest_sha256"] = sha256_bytes(b"{}\n")
     for name in IS_ARTIFACTS[:-1]:
         (docs / name).write_text("a\n")
     (docs / SELECTION_FILE).write_bytes(
@@ -208,3 +213,16 @@ def test_binding_covers_the_local_is_manifest(tmp_path: Path) -> None:
     assert a != b and a != c and a["code_sha256"] == b["code_sha256"]
     (repo / "scripts/research/orange/a.py").write_text("b\n")
     assert compute_binding(repo, {"f": "1"}, "aa")["code_sha256"] != a["code_sha256"]
+
+
+def test_stale_binding_is_rejected_even_when_both_manifest_copies_match(
+    env: tuple[Path, Path],
+) -> None:
+    repo, cache = env
+    (cache / "cache/is/manifest.json").write_text('{"other": 1}\n')
+    (repo / "docs/research/orange-cache-manifest-is.json").write_text('{"other": 1}\n')
+    run(repo, "add", "-A")
+    run(repo, "commit", "-qm", "same copies")
+    with g.GateLock(repo) as lock:
+        with pytest.raises(g.OosGuardError, match="binding"):
+            g.open_gate(repo, cache, lock)

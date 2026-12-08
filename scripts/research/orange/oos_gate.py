@@ -164,10 +164,11 @@ def _check_selection(repo: Path, cache_root: Path, head: str) -> tuple[dict[str,
         raise OosGuardError("selection differs from head")
     sel = load_object(data)
     validate_selection(sel)
-    for w, name in (("is", MANIFEST_IS_FILE), ("oos", MANIFEST_OOS_FILE)):
-        local = (cache_root / "cache" / w / "manifest.json").read_bytes()
-        if (repo / DOCS_DIR / name).read_bytes() != local:
-            raise OosGuardError(f"manifest copy differs from the local cache: {w}")
+    # only the in-sample manifest is compared here; the out-of-sample cache is never read before
+    # the gate has passed every check (its manifest hash is verified by the opener afterwards)
+    local = (cache_root / "cache/is/manifest.json").read_bytes()
+    if (repo / DOCS_DIR / MANIFEST_IS_FILE).read_bytes() != local:
+        raise OosGuardError("in-sample manifest copy differs from the local cache")
     recomputed = _binding_now(repo, cache_root)
     if sel.get("binding") != recomputed:
         raise OosGuardError("binding differs")

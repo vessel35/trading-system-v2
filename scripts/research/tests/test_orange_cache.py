@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from orange.cache_build import ReadOnlyNotEnforcedError, months, read_only_tx
+from orange.cache_build import ReadOnlyNotEnforcedError, missing_boundaries, months, read_only_tx
 from orange.cache_read import CacheIntegrityError, CacheReader
 
 
@@ -82,3 +82,16 @@ def test_oos_cache_has_no_public_constructor(tmp_path: Path) -> None:
     make_cache(tmp_path, "OOS")
     with pytest.raises(PermissionError):
         CacheReader(tmp_path, "OOS")
+
+
+def test_funding_boundaries_start_at_the_data_start_and_allow_extra_events() -> None:
+    from orange.config import DATA_END_MS, DATA_START_MS
+
+    eight_h = 8 * 3_600_000
+    full = set(range(DATA_START_MS, DATA_END_MS, eight_h))
+    assert missing_boundaries(full) == []
+    assert missing_boundaries(full | {DATA_START_MS + 4 * 3_600_000}) == []  # off-grid extra event
+    # the opening 00:00 event replaced by an off-grid one is a gap, whatever the count says
+    swapped = (full - {DATA_START_MS}) | {DATA_START_MS + 4 * 3_600_000}
+    assert missing_boundaries(swapped) == [DATA_START_MS]
+    assert missing_boundaries(full - {DATA_START_MS + eight_h}) == [DATA_START_MS + eight_h]

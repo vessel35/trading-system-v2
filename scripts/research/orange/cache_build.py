@@ -72,6 +72,13 @@ def read_only_tx(conn: Any) -> Iterator[Any]:
         yield conn
 
 
+def missing_boundaries(seen: set[int]) -> list[int]:
+    """Regular 00:00, 08:00, 16:00 settlement minutes in the data range without an event."""
+    eight_h = 8 * 3_600_000
+    first = -(-DATA_START_MS // eight_h) * eight_h
+    return [t for t in range(first, DATA_END_MS, eight_h) if t not in seen]
+
+
 def gz_bytes(text: str) -> bytes:
     import io
 
@@ -189,11 +196,7 @@ def build(repo: Path, cache_root: Path, dsn: str | None = None) -> dict[str, dic
                     if per_month.get(label, 0) != expected[(sym, label)][1]:
                         raise FundingCountError((sym, label))
                 eight_h = 8 * 3_600_000
-                missing = [
-                    t
-                    for t in range(-(-min(seen) // eight_h) * eight_h, DATA_END_MS, eight_h)
-                    if t not in seen
-                ]
+                missing = missing_boundaries(seen)
                 if missing:
                     raise FundingGapError((sym, missing[0], "missing 8h boundary"))
                 off_boundary[sym] = sum(1 for t in seen if t % eight_h)

@@ -50,12 +50,12 @@ def test_d2_needs_the_current_band_not_only_the_touch_high() -> None:
     b[1] = Bar(TF, 100, 112, 100, 111.0, 1.0)
     b[2] = Bar(2 * TF, 111, 112, 109, 109.5, 1.0)
     # above the touch high 112 but not above U1 would need U1 above 112: raise the band
-    f2 = type(f)(
-        f.center, [115.0] * 8, f.l1, f.u2, f.l2, f.atr, f.rsi, f.trend, f.gauge_g1, f.gauge_g2
-    )
+    u1 = [110.0] * 8
+    u1[3] = 115.0  # only the current band at bar 3 is raised; the breakout at bar 1 still holds
+    f2 = type(f)(f.center, u1, f.l1, f.u2, f.l2, f.atr, f.rsi, f.trend, f.gauge_g1, f.gauge_g2)
     b[3] = Bar(3 * TF, 109.5, 113.5, 109, 113.0, 1.0)
-    assert d2_signals(b, f2, SignalParams())[3] == 0  # 113 > 112 but not above U1 = 115
     assert d2_signals(b, f, SignalParams())[3] == 1  # same bar passes when U1 = 110
+    assert d2_signals(b, f2, SignalParams())[3] == 0  # 113 > 112 but not above U1 = 115
 
 
 def test_zero_cost_check_is_not_vacuous() -> None:
