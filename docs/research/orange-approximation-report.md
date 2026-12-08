@@ -93,10 +93,10 @@
 |---|---|---|---|
 | 설계(연구 계획서, 장부 교체 포함) | Opus 5.5 stage agent | high | 계획서 9차 변경까지 |
 | 설계 검토 | Codex gpt-6.2-sol | high | 1차에서 8차까지 Blocking 15, 7, 3, 3, 3, 2, 2, 1건을 모두 반영했고, 마지막 Blocking(64비트 수량 문구)은 사용자 결정으로 장부를 지워 해당 없음이 되었다. 교체 부분 확인에서 Blocking 6을 지적받아 수정한 뒤 확인 한 번에 남은 1건(재개 절차 문구)을 고쳤다 |
-| 구현·실행 | Sonnet 5.5 (이 세션) | high | 모듈 14개, 시험 62개 |
+| 구현·실행 | Sonnet 5.5 (이 세션) | high | 모듈 14개, 시험 69개 |
 | 코드 리뷰 | Codex gpt-6.2-sol | high | 1차 Blocking 10, 수정 뒤 확인 1차 Blocking 4, 수정 뒤 확인 2차 Blocking 0 |
 | QA | Haiku 5.5 | low | 서비스 시험 2645 통과, `scripts/research` 시험·ruff·mypy 통과 |
-| 인수 시험 | Opus 5.5 | high | 11절 참고 |
+| 인수 시험 | Opus 5.5 | high | 25개 파괴 중 필수 네 가지(신호 한 봉 앞당김, 비용 0, 같은 봉 목표가 우선, 표본 경계 이동)를 모두 시험이 잡았다. 시험이 빠진 여섯 가지를 찾아 시험 7개를 더했고(총 69개 통과), 모든 파괴를 되돌렸다. 기록은 `docs/research/orange-acceptance-record.md` |
 
 ## 8. 한계와 남은 문제
 
