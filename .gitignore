@@ -21,3 +21,9 @@ var/
 
 # macOS Finder 부산물
 .DS_Store
+
+# 이슈 #64: 큰 거래 파일 네 개는 추적하지 않는다(docs/research/orange-trade-files.md)
+docs/research/orange-trades-is-15m.tsv.gz
+docs/research/orange-trades-is-1h.tsv.gz
+docs/research/orange-trades-oos-15m.tsv.gz
+docs/research/orange-trades-oos-1h.tsv.gz

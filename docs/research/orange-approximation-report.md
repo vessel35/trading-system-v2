@@ -107,3 +107,4 @@
 - 코드 리뷰를 표본 내 선택 전에 끝냈다. 이후 코드 변경이 없고 선택 기록이 코드 해시에 묶여 있다.
 - 저장소 루트의 `ruff check .`와 `ruff format --check .`는 이 브랜치와 무관한 기존 파일(`scripts/capture_talib_*.py`, `scripts/seed_evidence.py`, `.claude/skills` 문서)에서 실패한다. 이 브랜치는 그 파일을 바꾸지 않았고 `services/`도 바꾸지 않았다. `.venv/bin/python -m pytest services -q`는 통과했다.
 - 연구 DB 쓰기는 0단계의 승인된 backfill뿐이다. 캐시는 읽기 전용 트랜잭션으로 만들었다.
+- 거래 파일 여섯 개 중 15분봉·1시간봉 네 개(약 102MB)는 main에 넣지 않는다(사용자 결정 2026-12-08). 여섯 파일의 sha256과 바이트 크기, 재확인(`verify`, `explore`)을 커밋 cc8a3a1에서 해야 하는 이유와 받는 방법은 `docs/research/orange-trade-files.md`에 있다.
