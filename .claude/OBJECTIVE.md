@@ -31,10 +31,10 @@ Opus 5.5 high.
 - Codex 코드 리뷰가 Blocking 0이다.
 - 인수 시험에서 모든 파괴가 시험에 잡히고 되돌려지며, 잡지 못한 유효한 파괴는 시험을 더한 뒤 재확인한다.
 - `git diff --stat main...HEAD`에 1MB가 넘는 파일이 없고, PR이 열려 있으며 병합하지 않는다.
-- Turn budget: ≤ 80 worker turns. 초과하면 중단하고 보고한다.
+- Turn budget: ≤ 140 worker turns(2026-12-14 사용자 승인: 전체 xhigh 설계 검토의 Blocking 처리). 초과하면 중단하고 보고한다.
 
 **Register with /goal:**
 
 ```
-/goal Close GitHub issue #65: add one Bollinger-breakout(50, 1 sigma) indicator (outputs middle, upper, lower, trend, breakout; no "Orange" in the name) to the indicator standard doc and the core-lib registry, matching scripts/research build_features/trend_colors/breakout; UML design reviewed by Codex with zero Blocking; `python -m trading_plugins.facts series` lists it; parity test passes; root pytest services -q, ruff check/format --check on services scripts/research, mypy exit 0 with existing results and golden values unchanged; Codex code review zero Blocking; acceptance mutations all caught and reverted; no file over 1MB in diff; PR open, not merged. Hard stop at 80 turns.
+/goal Close GitHub issue #65: add one Bollinger-breakout(50, 1 sigma) indicator (outputs middle, upper, lower, trend, breakout; no "Orange" in the name) to the indicator standard doc and the core-lib registry, matching scripts/research build_features/trend_colors/breakout; UML design reviewed by Codex with zero Blocking; `python -m trading_plugins.facts series` lists it; parity test passes; root pytest services -q, ruff check/format --check on services scripts/research, mypy exit 0 with existing results and golden values unchanged; Codex code review zero Blocking; acceptance mutations all caught and reverted; no file over 1MB in diff; PR open, not merged. Hard stop at 140 turns.
 ```
