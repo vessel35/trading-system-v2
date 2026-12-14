@@ -621,3 +621,31 @@ def test_the_state_defaults_match_the_batch_function_defaults() -> None:
     assert state.period == defaults["period"]
     assert state.multiplier == defaults["multiplier"]
     assert state.min_history == 51
+
+
+def test_the_registered_batch_checks_finality_for_a_supplied_or_fallback_decision_time() -> None:
+    candles = random_candles(0)[:52]
+
+    supplied = DEFAULT_REGISTRY.compute_batch(
+        candles[:51],
+        {"Bollinger Breakout"},
+        decision_time=candles[50].close_time,
+    )
+    expected = cast(list[dict[str, float]], _registered().compute_vectorized(candles[:51]))
+    actual = cast(list[dict[str, float]], supplied[IDENTIFIER])
+    for index, (left, right) in enumerate(zip(actual, expected, strict=True)):
+        _assert_same_value(left, right, f"index {index}")
+
+    # With no decision time the batch falls back to the close of the last element.
+    # Putting the latest candle first leaves it closing after that fallback time, so
+    # the fallback check must refuse the list rather than skip it.
+    reordered = [candles[51], *candles[:51]]
+    with pytest.raises(UnfinalizedCandleError):
+        DEFAULT_REGISTRY.compute_batch(reordered, {"Bollinger Breakout"})
+
+    accepted = DEFAULT_REGISTRY.compute_batch(
+        reordered,
+        {"Bollinger Breakout"},
+        decision_time=candles[51].close_time,
+    )
+    assert len(accepted[IDENTIFIER]) == 52

@@ -1328,15 +1328,32 @@ def _crossing_candles() -> list[Candle]:
     ]
 
 
-def _persisted_signals(indicators: IndicatorRegistry) -> list[PersistedSignal]:
+class _EmittingBreakoutProbeStrategy(_ProbeStrategy):
+    """Declare EMA(9) and the new entry, and emit a signal at every decision."""
+
+    @classmethod
+    def get_metadata(cls) -> StrategyMetadata:
+        metadata = super().get_metadata()
+        metadata.required_indicators = [
+            {"name": "EMA", "params": {"period": 9}},
+            dict(_BREAKOUT_DESCRIPTOR),
+        ]
+        return metadata
+
+
+def _persisted_signals(
+    indicators: IndicatorRegistry,
+) -> tuple[list[PersistedSignal], list[PersistedSignal]]:
+    """Return what one start and one poll stored and what they published."""
     values = _candles(11)
     feed = _Feed(values[:10])
     sink = _Sink()
-    service = SignalGenerationService(feed, _manager(), sink, indicators=indicators)
+    queue = _Queue()
+    service = SignalGenerationService(feed, _manager(), sink, indicators=indicators, queue=queue)
     service.start(_config(), values[9].close_time)
     feed.values.append(values[10])
     service.poll(values[10].close_time)
-    return list(sink.values)
+    return list(sink.values), list(queue.values)
 
 
 @pytest.mark.parametrize(
@@ -1351,6 +1368,7 @@ def _persisted_signals(indicators: IndicatorRegistry) -> list[PersistedSignal]:
         "aged_nan",
         "unchanged",
         "crossing",
+        "retry_after_nan",
     ],
 )
 def test_live_bollinger_breakout_start_and_poll_paths(case: str) -> None:
@@ -1363,9 +1381,62 @@ def test_live_bollinger_breakout_start_and_poll_paths(case: str) -> None:
         for spec in DEFAULT_REGISTRY.list():
             if spec.identifier != breakout.identifier:
                 without_entry.register(spec)
-        with_entry = _persisted_signals(DEFAULT_REGISTRY)
-        assert len(with_entry) == 2
-        assert with_entry == _persisted_signals(without_entry)
+        stored, published = _persisted_signals(DEFAULT_REGISTRY)
+        assert len(stored) == 2
+        assert len(published) == 2
+        assert (stored, published) == _persisted_signals(without_entry)
+        return
+
+    if case == "retry_after_nan":
+        # A failed poll leaves the service retrying the same candle and failing again,
+        # and the next candle asks for a rewarm; nothing is stored or published in
+        # between. A rewarm whose 51 seeded candles still hold the NaN candle fails, and
+        # the first explicit rewarm whose seed has left it behind succeeds. A feed that
+        # corrects the bad candle in place, and the runner that stops rewarming after a
+        # failed rewarm, are service defects recorded separately and are not pinned here.
+        #
+        # Two steps depend on the new entry. `auto` resolves it before EMA(period=9), so
+        # the poll message names it; with EMA(9) alone the message names EMA(period=9).
+        # And EMA(9) alone warms up again at the 103rd candle boundary, so that rewarm
+        # would already succeed instead of failing.
+        values = _candles(105)
+        bad = _with_nan_close(values, 52)
+        feed = _Feed(values[:52])
+        sink = _Sink()
+        queue = _Queue()
+        service = SignalGenerationService(
+            feed, _manager(_EmittingBreakoutProbeStrategy), sink, queue=queue
+        )
+        service.start(_config(), values[51].close_time)
+        assert (len(sink.values), len(queue.values)) == (1, 1)
+        feed.values.append(bad[52])
+        for _ in range(2):
+            with pytest.raises(
+                ValueError,
+                match=(
+                    r"indicator Bollinger Breakout\(multiplier=1\.0,period=50\) "
+                    r"emitted a non-finite value"
+                ),
+            ):
+                service.poll(values[52].close_time)
+            assert (len(sink.values), len(queue.values)) == (1, 1)
+        feed.values.append(values[53])
+        with pytest.raises(SignalStateRecoveryRequired):
+            service.poll(values[53].close_time)
+        assert (len(sink.values), len(queue.values)) == (1, 1)
+
+        with pytest.raises(ValueError, match="did not warm up"):
+            service.rewarm(values[53].close_time)
+        assert (len(sink.values), len(queue.values)) == (1, 1)
+
+        feed.values.extend(values[54:105])
+        # At the 103rd candle boundary the NaN candle sits 51 candles before the last
+        # seeded candle, so the middle band before it is still NaN.
+        with pytest.raises(ValueError, match="did not warm up"):
+            service.rewarm(values[103].close_time)
+        assert (len(sink.values), len(queue.values)) == (1, 1)
+        service.rewarm(values[104].close_time)
+        assert (len(sink.values), len(queue.values)) == (2, 2)
         return
 
     if case in {"other_nan", "other_old_nan"}:
