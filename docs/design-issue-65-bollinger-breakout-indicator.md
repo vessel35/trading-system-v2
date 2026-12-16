@@ -9,7 +9,8 @@
   이 문서에 대한 Codex xhigh 제한 확인이 남긴 Blocking 다섯과 사실 정정을 2026-12-14에 Opus 5.5 xhigh로 반영했다(11.7절). 11.7절의 필수 계획
   시험도 작업 트리에 구현되었고(커밋 전), 그 구현과 이 문서에 대한 Codex 제한 확인(`<S>/codex/confirm7.out`)이 남긴 Blocking 하나와
   Non-blocking 여섯을 같은 날 Opus 5.5 xhigh로 반영했다(11.8절). 11.8절의 판에 대한 Codex 제한 확인(`<S>/codex/confirm8.out`)이 남긴
-  Blocking 하나와 새 Non-blocking 셋도 같은 날 Opus 5.5 xhigh로 반영했다(11.9절). 줄 번호는 HEAD
+  Blocking 하나와 새 Non-blocking 셋도 같은 날 Opus 5.5 xhigh로 반영했다(11.9절). 11.9절의 판에 대한 Codex 제한 확인
+  (`<S>/codex/confirm9.out`, Blocking 0)이 남긴 Non-blocking은 2026-12-16에 Opus 5.5 xhigh로 반영했다(11.10절). 줄 번호는 HEAD
   `1165f11`(`main`과 같음) 기준이고, 구현된 새 코드(`volatility.py` 1073행 이후)와 새 시험의 인용은 HEAD `27e633e` 기준이며, 작업 트리에만
   있는 시험(T11d, E2 `overflow`, E3~E8, G1 `retry_after_nan`, G1 `unchanged`의 발행 비교)의 인용은 2026-12-14의 작업 트리 기준이다. 엔진, signal-service,
   facts, 카탈로그의 제품 코드는 두 HEAD와 작업 트리에서 같다. 인용은 파일 이름과 함수 이름을 먼저 쓴다.
@@ -19,7 +20,7 @@
   아래 표의 앞 파일들은 `<S>/proto/`에, `probes/`로 시작하는 파일은 `<S>/probes/`에 있다. probe 결과는 **관찰**이고 시험이 주는 **보장**이 아니다.
   보장은 6절의 시험이 만든다. 2026-12-14에 확인했을 때 scratch 디렉터리는 비워져 있어 `<S>/proto/`의 probe와 `<S>/codex/`의 Codex 출력은
   남아 있지 않다. 그 결과는 이 문서에 적힌 관찰로만 남는다. 11.7절의 probe는 `<S>/probes/`에 새로 썼다. 그 뒤 `<S>/codex/`에는 11.8절이
-처리한 확인의 출력 `confirm7.out`과 그 지시문 `confirm7.prompt`, 11.9절이 처리한 확인의 `confirm8.out`과 `confirm8.prompt`만 생겼고, 앞선 Codex 출력과 `<S>/proto/`의 probe는 여전히 없다. Q7과 Q11의 기준 파일은 `main`에서
+처리한 확인의 출력 `confirm7.out`과 그 지시문 `confirm7.prompt`, 11.9절이 처리한 확인의 `confirm8.out`과 `confirm8.prompt`, 11.10절이 처리한 확인의 `confirm9.out`과 `confirm9.prompt`만 생겼고, 앞선 Codex 출력과 `<S>/proto/`의 probe는 여전히 없다. Q7과 Q11의 기준 파일은 `main`에서
   같은 명령으로 다시 만든다.
 
 | 파일 | 하는 일 | 출력 |
@@ -59,14 +60,16 @@
 | `probes/mark_grid_first_all_rows.py` | 같은 두 순서의 run에서 모든 Evidence 표의 모든 행과 `INTEGRITY_CHECK.detail_json`의 키를 비교(11.9절 지적 c) | `probes/mark_grid_first_all_rows.out` |
 | `probes/stored_summary_probe.py` | V40과 V45의 fixture로 비교한 두 run의 요약 payload를 실제 `BacktestCatalogStore.upsert_summary`에 넘기고, SQL 문과 매개변수만 기록하는 연결로 저장 열을 비교(데이터베이스 연결 없음, 11.9절 Blocking) | `probes/stored_summary.out` |
 | `probes/open_position_mark_probe.py` | **실제 Engine**으로 포지션이 열린 봉의 종가를 `1e11`로 바꿨을 때 어디서 실패하는지(11.9절 지적 a) | `probes/open_position_mark.out` |
+| `probes/open_position_mark_scan_probe.py` | **실제 Engine**으로 포지션이 열린 두 봉(진입 봉, 그 다음 봉)의 종가를 `1e11`~`1e30` 가운데 여러 값으로, high를 종가의 1.5배나 종가와 같게, 수량을 10과 0.01로 바꿨을 때의 예외와 frame(11.10절 지적 b) | `probes/open_position_mark_scan.out` |
 
 11.6절의 probe(`history_probe.py` 이하)는 구현된 HEAD `27e633e`의 등록 항목과 시험 도우미로 돌렸다. 그 앞의 probe는 시제품으로 돌린 것이며,
 그 출력의 수(예: V7의 돌파 건수, V18의 행 수)는 그때의 관찰 기록이다. 11.7절의 probe(`probes/`)는 2026-12-14의 작업 트리(제품 코드는
 HEAD `27e633e`와 같다)의 등록 항목과 시험 도우미로 돌렸다. 11.8절의 probe는 같은 날 11.7절의 계획 시험과 그 도우미가 구현된 작업 트리에서
 돌렸고, 11.9절의 probe도 같은 작업 트리에서 돌렸다. 11.9절의 probe는 저장소의 시험 모듈을 import만 하고(`PYTHONDONTWRITEBYTECODE=1`과 `-B`로
-바이트코드도 쓰지 않았다) Evidence SQLite는 scratch에 만들었다.
+바이트코드도 쓰지 않았다) Evidence SQLite는 scratch에 만들었다. 11.10절의 probe는 2026-12-16에 HEAD `c7c7a33`(backtest Engine과 signal-service의 제품 코드는 `main`과 같고, 다른 것은 core-lib의 Bollinger Breakout 구현과 registry 등록이다)에서
+돌렸고, 시험 모듈을 import만 했으며 저장소 안에 새 바이트코드가 생기지 않았음을 확인했다(11.10절). Evidence는 run마다 scratch에 만들고 지웠다.
 
-저장소 파일은 이 문서와 표준 문서 §3.13 말고는 읽기만 했다(11.8절과 11.9절은 이 문서만 고쳤다). 어떤 명령도 데이터베이스에 연결하지 않았다. 11.7절의
+저장소 파일은 이 문서와 표준 문서 §3.13 말고는 읽기만 했다(11.8절, 11.9절, 11.10절은 이 문서만 고쳤다). 어떤 명령도 데이터베이스에 연결하지 않았다. 11.7절의
 시험 수는 `pytest --collect-only`로 모았고 시험을 실행하지는 않았다. 11.8절은 지적 b를 확인하려고 `services/backtest-service`에서 그 서비스의
 시험을 한 번 실행했다. scratch의 pytest plugin(`probes/plugin_mark_grid_first.py`)이 메모리에서 `Engine.step_close`를 바꿨고, 저장소 파일은
 바꾸지 않았으며, `-p no:cacheprovider`로 캐시를 쓰지 않았고, 서비스 설정의 `addopts`가 `integration`과 `acceptance` 표시 시험을 뺐다.
@@ -140,7 +143,7 @@ run의 실패 목록만 비어 있을 때만 다르다. `BacktestCatalogStore.up
 | H2 | 기존 시험 결과 | 저장소 전체 | 항목 수만 숫자로 고정한 세 단언(D18)을 빼고 기존 시험의 단언을 고치지 않고 모두 통과(Q1, Q2) |
 | H3 | Evidence 골든 값 | `test_trade_money_golden.py`, `test_metrics_golden.py`, 그 밖의 골든 시험 | 고치지 않고 통과(Q1) |
 | H4 | 기존 run의 주문, 체결, 사이징, 가격, 비용 | **이전에 유효했던 설정**(변경 전 코드에서 성공하던 backtest `auto`, `explicit`, `all` 설정과 signal-service 설정), **감사한 전략과 정책 조합**(B8), 0.4절의 수치 범위 안의 입력, 비교하는 두 run의 결정성 결과가 같다는 조건(B6, B7). "모든 기존 run"은 유한한 표본으로 증명할 수 없으므로 이 범위로 좁히고, E1, E3~E5, E7, G1 `unchanged`가 경계를 보인다. 주문, 체결, 수량, 가격, 비용 자체는 결정성 결과와 무관하다(결정성 검사는 run 마감에서 Evidence만 본다). | `all` run은 B1~B7 밖의 모든 Evidence 행, `RunResult`의 `metrics`, `decision`, `r_multiples`, `period_returns`, `run_id`와 `evidence_hash` 키 밖의 요약 payload가 같다. 단 integrity 세 필드는 결정성 결과에 따라 다를 수 있다. 이 범위에서는 결정성 밖의 다섯 검사 결과가 두 run에서 같으므로(E1 (9), E7 (8)), 요약 payload의 `integrity_failed_json`은 두 run의 결정성 결과가 같을 때만 같고, 요약 payload의 `integrity_passed`, `integrity_status`와 `RunResult.integrity_status`는 결정성 결과가 같을 때와, 결정성 결과가 달라도 두 run이 다른 검사에서 함께 실패할 때 같다(0.2절의 "요약의 integrity 세 필드" 표, B7, V40, V45). 저장되는 카탈로그 행도 같은 조건을 따른다(`upsert_summary`가 integrity 세 키를 같은 이름의 `backtest_summary` 열에 그대로 쓴다, B7, V49). 두 run의 최종 감사 실패 목록이 같으면(이 범위에서는 결정성 결과가 같으면) 저장되는 `backtest_summary` 행은 H5의 식별·시각 열(`run_id`, `computed_at`) 밖에서 같고, 요약 payload 때문에 생기는 카탈로그 차이는 `backtest_run.evidence_hash`뿐이다(같은 UPDATE가 쓰는 `status`와 `error_message`는 두 run에서 같은 상수이고, `finished_at`과 `evidence_expires_at`은 H5가 빼는 시각 열이다. `evidence_expires_at`이 NULL인지는 두 run에서 같은 `decision_route`와 `envelope_status_declared`가 정한다, `catalog_store.py` 394~414행). 실패 목록이 다르면 요약 payload 때문에 생기는 카탈로그 차이는 `backtest_run.evidence_hash`와, 저장되는 `backtest_summary` 행의 다른 integrity 열이다: E7의 fixture에서는 `integrity_failed_json` 열 하나, V40의 72시간 fixture에서는 `integrity_passed`, `integrity_status`, `integrity_failed_json` 세 열이다(V49). `backtest_run` 행에서는 그 밖에 run 메타 payload로 쓰이는 `resolved_indicators_json`과 `config_hash`도 바뀐다(B1, B2, `catalog_store.py` `register` 273행~가 `_RUN_INSERT_FIELDS`(46행~)를 넣는다)(E1 첫째 부분). 작은 registry와 0이 아닌 비용에서 broker 요청과 체결, 각 봉의 `analyze` 입력에서 새 키 밖이 같음은 E4, 전체 registry와 기준 심볼, 자금관리 정책, funding 정산이 있는 run의 broker 요청, 체결, 수량, 가격, 비용이 같음은 E7(작업 트리), catalog 이력에 따른 결정성 상태는 E3, `explicit` 설정에서 새 항목이 빠진 경우는 E5가 보인다. 나머지는 H5. |
-| H5 | 새 항목을 해석하지 않는 run의 출력 | backtest: **정규화된 Evidence**(`BacktestEvidenceSink.normalized_bytes`가 만드는 바이트. `FINDING_CLAIM` 표, 모든 표의 `run_id`와 `backtest_run_id` 열, `BACKTEST_RUN_LOCAL`의 `run_seq`, `run_name`, `submitted_money_management_json`, `prereg_json`, `created_at` 열, `INTEGRITY_CHECK`의 `checked_at` 열, `deterministic` 행을 뺀다, `evidence_schema.py` 72~99행)의 바이트, 그 SHA-256인 `evidence_hash`, 아래 식별·시각 열 밖의 `backtest_summary` 열(요약 payload의 `evidence_hash` 키는 `backtest_summary`가 아니라 `backtest_run.evidence_hash`에 저장되며 앞의 `evidence_hash`와 같다), `period_returns`, 그리고 `RunResult`의 `metrics`, `decision`, `r_multiples`, `integrity_status`. 카탈로그는 식별·시각 필드를 빼고 약속한다. 실제 `backtest_run` 행은 `run_id`, `run_seq`, `evidence_path`, 실행 시각 `started_at`, `finished_at`, `created_at`, `evidence_expires_at`을 빼면 같고(다시 돌릴 때 이름을 바꾸면 `run_name`도 다르다), 실제 `backtest_summary` 행은 두 run의 결정성 결과가 같을 때 `run_id`와 `computed_at`을 빼면 같다(`init-scripts/backtest-service/20260724/01-create-backtest-catalog.sql` 32~78행, 201~254행). 요약 payload와 `backtest_summary`의 integrity 세 필드, `RunResult.integrity_status`에는 이 조건이 필요하다. 결정성 밖의 다섯 검사 행은 해시하기 전에 기록되어 정규화 Evidence에 들어 있으므로(`evidence_sink.py` `finalize` 623~625행) 정규화 Evidence가 같은 두 run에서 같고, 실패 목록은 결정성 결과로만 갈린다. 새 항목을 해석하지 않는 run도 결정성 결과는 catalog 이력에 달려 있다(B6, F6). 결정성 결과가 다르면 이 세 필드는 0.2절의 "요약의 integrity 세 필드" 표대로 다르다(V49). E1 둘째 부분과 E5는 run마다 새 시험용 catalog를 써서(`_run_with_registry`, E5의 `run`이 각각 `_Catalog()`를 만든다) 두 run 모두 `no_prior_config_run`으로 결정성 검사를 통과하는 경우를 비교한다. `period_start`와 `period_end`는 설정에서 나오는 시각이라 같고, `warmup_start`는 첫 preload 봉의 `open_time`(preload가 비면 `None`, `engine.py` 542행)이라 같은 자료와 같은 warm-up 봉 수에서 같다. `RunResult`의 `run_id`와 `evidence_path`도 run마다 달라지므로 약속하지 않는다. E1은 실제 catalog가 아니라 시험용 `_Catalog`가 받는 payload(Engine이 `register`에 넘기는 run 메타와 `upsert_summary`에 넘기는 요약)를 비교하며, 그 payload의 식별·시각 필드는 run 메타의 `run_name`과 요약의 `run_id`뿐이다(`payload_keys_probe.py`). signal-service: 저장하고 내보내는 신호(`PersistedSignal`, `service.py` 498행). | backtest는 E1 둘째 부분과 작업 트리의 E5, signal-service는 G1 `unchanged`(작업 트리에서 발행 목록도 비교), 그리고 D19(core-lib 판 번호를 올리지 않음). 지금 이런 run은 backtest `auto`와 `explicit`의 모든 설정과 signal-service 전부다(새 항목을 선언한 전략이 없다). |
+| H5 | 새 항목을 해석하지 않는 run의 출력 | backtest: **정규화된 Evidence**(`BacktestEvidenceSink.normalized_bytes`가 만드는 바이트. `FINDING_CLAIM` 표, 모든 표의 `run_id`와 `backtest_run_id` 열, `BACKTEST_RUN_LOCAL`의 `run_seq`, `run_name`, `submitted_money_management_json`, `prereg_json`, `created_at` 열, `INTEGRITY_CHECK`의 `checked_at` 열, `deterministic` 행을 뺀다, `evidence_schema.py` 72~99행)의 바이트, 그 SHA-256인 `evidence_hash`, 아래 식별·시각 열 밖의 `backtest_summary` 열(요약 payload의 `evidence_hash` 키는 `backtest_summary`가 아니라 `backtest_run.evidence_hash`에 저장되며 앞의 `evidence_hash`와 같다), `period_returns`, 그리고 `RunResult`의 `metrics`, `decision`, `r_multiples`, `integrity_status`. 카탈로그는 식별·시각 필드를 빼고 약속한다. 실제 `backtest_run` 행은 `run_id`, `run_seq`, `evidence_path`, 실행 시각 `started_at`, `finished_at`, `created_at`, `evidence_expires_at`을 빼면 같고(다시 돌릴 때 이름을 바꾸면 `run_name`도 다르다), 실제 `backtest_summary` 행은 두 run의 결정성 결과가 같을 때 `run_id`와 `computed_at`을 빼면 같다(`init-scripts/backtest-service/20260724/01-create-backtest-catalog.sql` 32~78행, 201~254행). 결정성 밖의 다섯 검사 행은 해시하기 전에 기록되어 정규화 Evidence에 들어 있으므로(`evidence_sink.py` `finalize` 623~625행) 정규화 Evidence가 같은 두 run에서 같고, 최종 감사의 실패 목록은 결정성 결과로만 갈린다. 새 항목을 해석하지 않는 run도 결정성 결과는 catalog 이력에 달려 있다(B6, F6). 그래서 integrity 세 필드는 필드마다 다음과 같다(0.2절의 "요약의 integrity 세 필드" 표와 같은 규칙, V40, V45, V49). `integrity_failed_json`(요약 payload의 키와 `backtest_summary` 열)은 두 run의 결정성 결과가 같을 때만 같고, 결정성 결과가 다르면 늘 다르다. `integrity_passed`(요약 payload의 키와 `backtest_summary` 열)와 `integrity_status`(요약 payload의 키, `backtest_summary` 열, `RunResult.integrity_status`)는 결정성 결과가 같으면 같다. 결정성 결과가 달라도 두 run이 결정성 밖의 다섯 검사 가운데 하나 이상에서 함께 실패하면(이 전제에서 다섯 검사 결과는 두 run에서 같으므로 한 run이 실패하면 다른 run도 같은 검사에서 실패한다) 둘 다 `false`와 `diagnostic_only`라 같다. 이 두 필드가 다른 것은 결정성 결과가 다르고 다섯 검사가 두 run 모두 통과할 때뿐이다. 그러니 결정성 결과가 같다는 조건은 `integrity_failed_json`과 저장 행 전체의 같음에는 필요하지만, `integrity_passed`와 `integrity_status` 각각의 같음에는 필요하지 않다. E1 둘째 부분과 E5는 run마다 새 시험용 catalog를 써서(`_run_with_registry`, E5의 `run`이 각각 `_Catalog()`를 만든다) 두 run 모두 `no_prior_config_run`으로 결정성 검사를 통과하는 경우를 비교한다. `period_start`와 `period_end`는 설정에서 나오는 시각이라 같고, `warmup_start`는 첫 preload 봉의 `open_time`(preload가 비면 `None`, `engine.py` 542행)이라 같은 자료와 같은 warm-up 봉 수에서 같다. `RunResult`의 `run_id`와 `evidence_path`도 run마다 달라지므로 약속하지 않는다. E1은 실제 catalog가 아니라 시험용 `_Catalog`가 받는 payload(Engine이 `register`에 넘기는 run 메타와 `upsert_summary`에 넘기는 요약)를 비교하며, 그 payload의 식별·시각 필드는 run 메타의 `run_name`과 요약의 `run_id`뿐이다(`payload_keys_probe.py`). signal-service: 저장하고 내보내는 신호(`PersistedSignal`, `service.py` 498행). | backtest는 E1 둘째 부분과 작업 트리의 E5, signal-service는 G1 `unchanged`(작업 트리에서 발행 목록도 비교), 그리고 D19(core-lib 판 번호를 올리지 않음). 지금 이런 run은 backtest `auto`와 `explicit`의 모든 설정과 signal-service 전부다(새 항목을 선언한 전략이 없다). |
 | H6 | `facts series`의 기존 154개 항목 | CLI 출력 한 줄의 바이트 단위(키 순서와 구분자 포함) | Q7(11.7절에서 원래 출력의 바이트를 비교하도록 고침) |
 
 바뀌어도 되는 것: 0.2절의 B1~B8뿐이며 `all` run에만 해당한다. 이것은 비교하는 두 run의 결정성 결과가 같을 때다. 결과가 다르면 B6의 `passed`와
@@ -172,30 +175,54 @@ Upper가 +∞, V39). 이 조건은 필요 조건이 아니다. 범위 밖에서�
   `1.5e155`, `2e155`가 반복되는 preload 뒤에는 폭 0과 폭 +∞가 섞이고, 그 run은 비유한 값이 나온 평가 봉에서 멈춘다).
 
 backtest Engine은 평가 봉마다 `_mark_grid`에서 종가를 mark로 바꾼다. mark는 POSITION 행의 `current_price`와 `mark_price`에 들어가고(`engine.py`
-`_position_record` 1785행~), 포지션이 있으면 PORTFOLIO_PNL 행의 포지션 가치와 평가 손익, equity에도 반영되며, Evidence 행의 Decimal 값은 **기록할 때** `1e8`배 정수로 바뀐다(`evidence_sink.py` `record` 336행~,
-`_normalize_value` 232~240행, `evidence_schema.py` `scale_decimal` 970~980행). 그런데 POSITION 행이 기록되는 때는 거래에 따라 다르다.
-`_mark_grid`는 PORTFOLIO_PNL 행은 바로 기록하지만, 포지션과 진행 중인 거래가 있으면 POSITION 행을 거래 기록(`_active_trade.position_records`)에
-보류하고(`engine.py` 1722~1725행), 거래가 끝날 때 `_complete_trade`가 기록한다(1646~1647행). `finalize`는 열린 포지션을 END_OF_DATA로 닫으므로
-(764~794행) 보류한 행은 늦어도 run 마감에서 기록된다. 그래서 평가 봉 종가가 약 `9.22e10`(`MAX_SQLITE_INTEGER / 1e8`)을 넘는 run은 다른 이유로
-먼저 멈추지 않는 한 실패하지만(관찰한 모든 경우에 실패했다), **그 봉에서** 끝난다고는 할 수 없다. `Engine.step_close`는 `_update_indicators`를
-`_mark_grid`보다 먼저 부르므로(`engine.py` 690~691행), 그 봉에서 지표가 비유한이면 지표 검사의 `ValueError`가 먼저 난다. 아니면 예외와 그 자리는
-종가의 크기와 포지션에 따라 다르다(관찰, V47, V50).
+`_position_record` 1785행~), 포지션이 있으면 PORTFOLIO_PNL 행의 포지션 가치와 평가 손익, equity에도 반영된다. `_mark_grid`의 순서는 다음과
+같다(`engine.py` 1704~1749행).
 
-- 종가가 `1e20` 이상이면 `_mark_grid`가 mark를 만드는 `to_decimal(candle.close, quantizer=quantize_price)`(`engine.py` 1706행)가 그 봉에서
-  `decimal.InvalidOperation`을 내고, SQLite 정수 변환에는 닿지 않는다(관찰: `1e20`, `1e30`, 포지션이 없는 봉). 이 줄은 포지션이 있는지를 가르는
-  1707행보다 앞이지만, 포지션이 있는 봉에서는 그 봉의 `step_open`이 손절과 익절 감시(`walk_triggers`)에서 같은 봉의 가격을 먼저 다루므로
-  예외가 어디서 나는지는 확인하지 않았다. `quantize_price`는 소수 8자리로 반올림하는데
-  (`core_lib/types/money.py` `_quantize` 15~18행, `quantize_price` 21~23행) Decimal 기본 문맥의 정밀도가 28자리라, 정수부가 21자리 이상인 값은
-  29자리 이상이 필요해 반올림할 수 없기 때문이다(`1e19`와 `9.99e19`는 28자리로 반올림된다).
-- 종가가 약 `9.22e10`보다 크고 `1e20`보다 작으면 `scale_decimal`이 `OverflowError("scaled Evidence value exceeds SQLite INTEGER range")`를
-  내며, 그 자리는 넘치는 값을 담은 행이 기록되는 곳이다.
-  - 포지션이 없는 봉에서는 `_mark_grid`가 POSITION 행을 바로 기록하므로 그 봉의 `_mark_grid`에서 끝난다(관찰: `1e11`, `1e19`. 거래 없는
-    run도 `1e11`에서 실패한다, V36, V47).
-  - 거래가 열린 봉에서 포지션 가치가 커서 PORTFOLIO_PNL 행이 넘치면 그 봉의 `_mark_grid`에서 끝난다(관찰: `1e11`, fixture 기본
-    `risk_per_trade` 0.01, `engine.py` 1727행, 넘친 열은 `position_value`, `total_equity`, `unrealized_pnl`, `peak_equity`).
-  - 거래가 열린 봉에서 PORTFOLIO_PNL 행이 넘치지 않으면 `_mark_grid`가 끝까지 돌고 run이 다음 봉으로 이어지며, 보류한 POSITION 행을 기록하는
-    거래 마감에서 끝난다(관찰: `1e11`, 수량 0.01. 전략의 청산이 체결되는 봉의 `step_open`에서, 청산하지 않으면 `finalize`의 END_OF_DATA 청산에서,
-    V50).
+- 첫째, mark를 만든다: `to_decimal(candle.close, quantizer=quantize_price)`(1706행).
+- 둘째, 포지션이 있으면 `position.update_price(mark)`가 평가 손익을 다시 계산하고, 이어서 `_track_excursions(candle, position)`가 최대 역행과
+  최대 순행을 갱신한다(1707~1709행). `_track_excursions`는 진입이 체결된 봉에서는 아무것도 하지 않고 돌아간다(2413~2416행).
+- 셋째, `position_value(position)`와 `recompute(self._cash, position)`로 포지션 가치와 equity를 계산하고, 최고 equity와 drawdown을 계산한다
+  (1710~1714행).
+- 넷째, mark를 담은 POSITION 행을 만든다(1715~1721행). 포지션과 진행 중인 거래가 있으면 그 행을 거래 기록(`_active_trade.position_records`)에
+  보류하고, 아니면 바로 기록한다(1722~1725행).
+- 다섯째, 마지막으로 PORTFOLIO_PNL 행을 기록하고(1726~1748행) equity 곡선에 더한다(1749행).
+
+Evidence 행의 Decimal 값은 **기록할 때** `1e8`배 정수로 바뀐다(`evidence_sink.py` `record` 336행~, `_normalize_value` 232~240행,
+`evidence_schema.py` `scale_decimal` 970~980행). 보류한 POSITION 행은 거래가 끝날 때 `_complete_trade`가 기록하고(1646~1647행), `finalize`는
+열린 포지션을 END_OF_DATA로 닫으므로(764~794행) 늦어도 run 마감에서 기록된다. 그래서 평가 봉 종가가 약 `9.22e10`(`MAX_SQLITE_INTEGER / 1e8`)을
+넘으면 run은 예외로 실패한다. 다른 예외가 먼저 나지 않으면 그 봉의 mark를 담은 POSITION 행이 기록될 때 `scale_decimal`이 실패하기 때문이다(코드,
+관찰한 모든 경우에 실패했다). 그러나 run이 **그 봉에서** 끝난다고는 할 수 없고, 예외의 종류도 하나가 아니다. `Engine.step_close`는
+`_update_indicators`를 `_mark_grid`보다 먼저 부르므로(`engine.py` 690~691행), 그 봉에서 지표가 비유한이면 지표 검사의 `ValueError`가 먼저 난다.
+아니면 예외의 종류와 자리는 종가의 크기와 열린 포지션(그 크기, 그 봉의 시가에 주문이 체결되는지)에 따라 다르고, 관찰한 경우에는 같은 봉의
+high에도 따랐다. 아래는 **관찰한 경우만** 적은 것이며 종가의 크기 구간마다 성립하는 규칙이 아니다(V47, V50). 포지션이 열린 경우의 fixture는
+선물 포지션이고 수량은 fixture 기본 `risk_per_trade` 0.01에서 10, `risk_per_trade` 0.00001에서 0.01이다. 바꾼 봉의 high는 따로 적지 않으면
+종가의 1.5배다.
+
+- **포지션이 없는 봉**(V47, 첫 평가 봉): 종가 `1e11`과 `1e19`는 그 봉의 `_mark_grid`가 POSITION 행을 바로 기록할 때(1725행) `scale_decimal`의
+  `OverflowError("scaled Evidence value exceeds SQLite INTEGER range")`다. 거래 없는 run도 `1e11`에서 같은 예외로 실패한다(V36). 종가 `1e20`과
+  `1e30`은 mark를 만드는 줄(1706행)의 `quantize_price`에서 `decimal.InvalidOperation`이고 SQLite 정수 변환에는 닿지 않는다.
+- **포지션이 열린 봉, high가 `1e20` 이상**(V50: 종가 `9.99e19`와 high `1.4985e20`, 종가 `1e20`과 high `1e20`이나 `1.5e20`, 이미 열린 포지션의
+  봉에서는 종가 `1e30`도): 두 수량 모두 `_mark_grid`에 닿기 전에 `step_open`에서 `decimal.InvalidOperation`이다. 그 봉의 시가에 진입 주문이
+  체결되는 봉에서는 체결(643행)의 matcher가 그 봉의 high를 반올림할 때(`core_lib/execution/matcher.py` `_trigger_reference` 65행), 포지션이 이미
+  열려 있는 봉에서는 손절과 익절 감시(663행 `walk_triggers`, `matcher.py` `resolve_triggers` 454행)가 high를 반올림할 때다.
+- **포지션이 열린 봉, high가 `1e20`보다 작음, 수량 10**(V50):
+  - 종가 `1e11`, `1e15`, `1e18`: 그 봉의 `_mark_grid`가 PORTFOLIO_PNL 행을 기록할 때(1727행) `OverflowError`다. 넘친 열은 `position_value`,
+    `total_equity`, `unrealized_pnl`, `peak_equity`다(`1e11`에서 확인).
+  - 종가 `1e19`: high가 `1e19`이면 `position_value`(1710행, `core_lib/execution/accounting.py` 14행)에서 크기 변환 전에
+    `decimal.InvalidOperation`이다. high가 `1.5e19`이면 진입이 체결된 봉에서는 같은 자리이고, 포지션이 이미 열려 있는 봉에서는 그보다 앞서
+    `_track_excursions`(1709행, 2423행의 최대 순행 계산)에서 `decimal.InvalidOperation`이다.
+  - 종가와 high가 `9.99e19`: `update_price`(1708행, `core_lib/types/position.py` 76행)에서 `decimal.InvalidOperation`이다.
+- **포지션이 열린 봉, high가 `1e20`보다 작음, 수량 0.01**(V50):
+  - 종가 `1e11`: `_mark_grid`가 끝까지 돌고 run이 다음 봉으로 이어지며, 보류한 POSITION 행을 기록하는 거래 마감에서 `OverflowError`다(넘친 열은
+    `current_price`와 `mark_price`). 전략의 청산이 체결되는 봉의 `step_open`(648행, `_complete_trade` 1647행)에서이고, 진입 봉을 바꾼 run에서
+    전략이 청산하지 않으면 `finalize`의 END_OF_DATA 청산(794행)에서다.
+  - 종가 `1e15`, `1e18`, `1e19`(high `1e19`과 `1.5e19`), 종가와 high `9.99e19`: 그 봉의 `_mark_grid`가 PORTFOLIO_PNL 행을 기록할 때(1727행)
+    `OverflowError`다.
+- 위의 `decimal.InvalidOperation`은 모두 같은 반올림에서 났다(관찰한 frame, 코드). `quantize_price`와 `quantize_amount`는 소수 8자리로
+  반올림하는데(`core_lib/types/money.py` `_quantize` 15~18행, `quantize_price` 21~23행, `quantize_amount` 26~28행) Decimal 기본 문맥의 정밀도가
+  28자리라, 정수부가 21자리 이상인 값은 29자리 이상이 필요해 반올림할 수 없다(`1e19`와 `9.99e19`는 28자리로 반올림된다). 관찰한 경우에서
+  반올림한 값은 종가 자체(포지션이 없는 봉의 `1e20`, `1e30`), 그 봉의 high(matcher와 `walk_triggers`), 종가나 high와 진입가의 차에 수량을
+  곱한 값(`update_price` 76행, `_track_excursions` 2423행), 그 평가 손익에 margin을 더한 값(선물 포지션의 `position_value` 14행)이었다.
 
 따라서 run을 실패하게 하지 않고 범위 밖에 있을 수 있는 것은 preload 봉의 종가뿐이고(평가 봉 종가는 위처럼 늦어도 run 마감에서 실패한다), 그런
 입력은 약속 밖이다.
@@ -278,10 +305,10 @@ backtest Engine은 평가 봉마다 `_mark_grid`에서 종가를 mark로 바꾼�
 | V44 | 명령, 관찰 | 시험 수집, Q7의 바이트 비교, 거래 없는 run, 상수 계열 | `pytest --collect-only`, 일회성 명령, `probes/e8_probe.py` | 작업 트리(2026-12-14)에서 core-lib 1,667, 연구 77, G1 10, K1 1이다. backtest는 `-k "bollinger or registering_an_indicator or all_mode or new_entry"`가 11.7절의 계획 시험을 더하기 전에는 8개(E1, E2 셋, E3~E6)를, 더한 뒤(11.8절에서 다시 모음)에는 11개(E1, E2 넷, E3~E8)를 모으고 다른 시험은 모으지 않는다. core-lib, 연구, G1의 수는 11.8절에서 다시 모아도 같다. 지금까지 적은 selector `-k "bollinger or registering_an_indicator"`는 4개만 모아 E3~E6을 빠뜨린다. facts `series` 출력 한 줄에서 새 항목의 직렬화(`json.dumps(entry, allow_nan=False, ensure_ascii=False, sort_keys=True)`)와 뒤의 `", "`를 한 번 지우면 41,615바이트(main 출력의 기록과 같은 크기)이고, 그 결과는 새 항목을 뺀 목록을 같은 옵션으로 다시 쓴 줄과 같다. `test_multi_timeframe_series_aligns_without_future_values_and_records_its_source`의 전략 `_MultiTimeframeStrategy`는 늘 `None`을 돌려줘 거래가 없지만 이 시험은 `TRADE_FEATURE_SNAPSHOT` 행 수를 단언하지 않는다. 새 항목을 선언하고 거래하지 않는 `auto` run(`_breakout_history(55, 4)`)은 `TRADE` 0행, `TRADE_FEATURE_SNAPSHOT` 0행, 새 키 스냅샷 4행(같은 첫 봉부터의 배치와 같음), `integrity_status` `passed`다. 종가 100.0 120봉을 0번 봉부터와 30번 봉부터 계산하면 비교할 수 있는 모든 봉에서 다섯 값이 같다(출발 봉이 달라도 같을 수 있는 예). |
 | V45 | 관찰, 코드 | 두 run이 모두 다른 검사에서 실패할 때의 요약 | `probes/b7_both_fail_probe.py`; `core_lib/eval/integrity.py` `check` 25~30행, `engine.py` `Engine.finalize` 875~876행, `Engine._summary` 3025~3027행 | 코드: 실패 목록은 여섯 필수 검사 가운데 참이 아닌 것의 목록이고, `integrity_status`는 그 목록이 빌 때만 `passed`, `integrity_passed`는 `integrity_status == "passed"`, `integrity_failed_json`은 그 목록이다. 관찰: 작업 트리의 E7 fixture(전체 registry, `all`, `ETHUSDT` 1시간봉 기준)와 시험용 catalog 하나로 옛 registry run(`no_prior_config_run`), `comparison_hash_override`로 비교를 틀리게 한 옛 registry run(`mismatched`, 실패 목록 `["deterministic", "evidence_complete"]`), 새 registry run(`no_prior_config_run`, 실패 목록 `["evidence_complete"]`)을 돌렸다. 세 run 모두 `diagnostic_only`다. 둘째와 셋째 run의 요약 payload는 `run_id`를 빼면 `evidence_hash`와 `integrity_failed_json` 두 키만 다르고, `integrity_passed`는 둘 다 `false`, `integrity_status`와 `RunResult.integrity_status`는 둘 다 `diagnostic_only`다. |
 | V46 | 관찰, 코드 | E7 fixture가 해석하는 manual 정책 설정 | `probes/e7_settings_probe.py`; `run_config.py` `ManualMoneyManagementConfig` 42~50행, `RunConfig._resolve_money_management` 410~439행, `declarations.py` `declared_money_management` 41~45행, `engine.py` `_declared_money_management_evidence` 2161~2174행 | 코드: `RunConfig`는 빠진 manual 설정을 전략의 선언으로 채우지만, 그 선언은 `discover_strategies()`가 찾은 **배포된** 전략의 id로만 찾는다. 시험 fixture의 `strategy_id = "breakout-fixture"`는 배포된 id가 아니므로 제출한 `{"mode": "manual"}`에 `ManualMoneyManagementConfig`의 기본값(`reward_risk` 2.0, `atr_stop_multiple` 2.0)이 채워진다. 관찰: E7 fixture의 run에서 `BACKTEST_RUN_LOCAL.money_management_json`은 `resolved_config`에 `atr_stop_multiple` 2와 `reward_risk` 2를, `declared_by_strategy`에 `_DeclaringPinStrategy`의 1.5와 1.5를 적고, `submitted_money_management_json`은 `{"mode":"manual"}`이다. 첫 broker 요청은 가격 103.0, `stop_price` 87.0, 수량 6.25다. |
-| V47 | 관찰, 코드 | 지원 수치 범위 밖의 다른 결과 | `probes/range_outcomes_probe.py`; `engine.py` `_mark_grid` 1704~1706행, `core_lib/types/money.py` 15~23행, `core_lib/execution/normalizer.py` `to_decimal` 13~21행, `evidence_schema.py` `scale_decimal` 970~980행 | 상태와 배치: 종가가 모두 `2**500`(`3.273390607896142e+150`)인 60봉에서 index 48은 밴드 NaN, index 49~59는 세 밴드가 모두 종가와 같고 추세와 돌파가 0이며, 두 경로가 모든 index에서 같고 60봉 뒤 `warmed_up`이 참이다. Decimal 기본 문맥의 정밀도는 28이고, `quantize_price(Decimal(str(x)))`는 `9.3e10`, `1e19`, `9.99e19`에서 성공하고 `1e20`, `1e30`에서 `decimal.InvalidOperation`이다. 실제 Engine(`explicit`, EMA(9)와 새 항목, E2 `ok`의 preload 55봉, 첫 평가 봉의 OHLC 네 값을 바꿈: open과 close는 그 값, high는 1.5배, low는 0.5배. 이 봉에는 아직 포지션이 없다): 첫 평가 봉 종가 `1e11`과 `1e19`는 `step_close`, `_mark_grid`, `record`, `scale_decimal`을 거쳐 `OverflowError: scaled Evidence value exceeds SQLite INTEGER range`, `1e20`과 `1e30`은 `step_close`, `_mark_grid`, `to_decimal`, `quantize_price`를 거쳐 `decimal.InvalidOperation`이다. |
+| V47 | 관찰, 코드 | 지원 수치 범위 밖의 다른 결과 | `probes/range_outcomes_probe.py`; `engine.py` `_mark_grid` 1704~1706행, `core_lib/types/money.py` 15~23행, `core_lib/execution/normalizer.py` `to_decimal` 13~21행, `evidence_schema.py` `scale_decimal` 970~980행 | 상태와 배치: 종가가 모두 `2**500`(`3.273390607896142e+150`)인 60봉에서 index 48은 밴드 NaN, index 49~59는 세 밴드가 모두 종가와 같고 추세와 돌파가 0이며, 두 경로가 모든 index에서 같고 60봉 뒤 `warmed_up`이 참이다. Decimal 기본 문맥의 정밀도는 28이고, `quantize_price(Decimal(str(x)))`는 `9.3e10`, `1e19`, `9.99e19`에서 성공하고 `1e20`, `1e30`에서 `decimal.InvalidOperation`이다. 실제 Engine(`explicit`, EMA(9)와 새 항목, E2 `ok`의 preload 55봉, 첫 평가 봉의 OHLC 네 값을 바꿈: open과 close는 그 값, high는 1.5배, low는 0.5배. 이 봉에는 아직 포지션이 없다): 첫 평가 봉 종가 `1e11`과 `1e19`는 `step_close`, `_mark_grid`, `record`, `scale_decimal`을 거쳐 `OverflowError: scaled Evidence value exceeds SQLite INTEGER range`, `1e20`과 `1e30`은 `step_close`, `_mark_grid`, `to_decimal`, `quantize_price`를 거쳐 `decimal.InvalidOperation`이다. 이 네 결과는 **포지션이 없는 봉**의 관찰이며, 종가가 `1e20`보다 작으면 `OverflowError`라는 규칙을 세우지 않는다. 포지션이 열린 봉에서는 `1e20`보다 작은 종가에서도 크기 변환 전에 `decimal.InvalidOperation`이 났고(종가 `1e19`와 수량 10의 `position_value` 등), high가 `1e20` 이상이면 `_mark_grid`보다 앞의 `step_open`에서 났다(V50). |
 | V48 | 명령, 관찰, 코드 | `_mark_grid`와 `_update_indicators`의 순서를 잡는 시험 | `probes/plugin_mark_grid_first.py`, `probes/mark_grid_first.out`, `probes/mark_grid_first_tables.py`, `probes/mark_grid_first_all_rows.py`, `probes/mark_grid_first_all_rows.out`; `engine.py` `step_close` 683~723행, `_track_excursions`(`dict(self._indicator_values)`를 mae와 mfe 특징으로 복사) | 메모리에서 `Engine.step_close`를 `_mark_grid`가 `_update_indicators`보다 먼저인 사본으로 바꾸고 `services/backtest-service`의 시험을 돌리면 모은 393개 중 `test_hashed_evidence_content_is_pinned_to_its_schema_version`(`test_engine_and_harness.py` 3889행) 하나만 실패하고(`legacy`와 `managed`의 Evidence 해시가 고정값과 다름) 390개가 통과하며 2개는 skip이다(33개는 `addopts`가 deselect). 통과한 것에는 E1, E2 넷(`overflow` 포함), E3~E8이 있다. 그 시험의 `legacy` fixture를 두 순서로 돌려 해시 표를 비교하면 해시 대상 차이는 `TRADE_FEATURE_SNAPSHOT.features_json`뿐이고, 네 행 중 `mae`와 `mfe`만 다르며 `entry`와 `exit`은 같다(예: `ema:period=9@1h`가 101.48과 100.6). 해시에서 빠지는 차이는 실행 시각 열(`BACKTEST_RUN_LOCAL.created_at`, `INTEGRITY_CHECK.checked_at` 6행)과, 행 전체가 해시에서 빠지는 `INTEGRITY_CHECK`의 `deterministic` 행 `detail_json` 안의 `current_evidence_hash` 하나다(두 run의 해시가 다르므로. 그 행의 `passed`는 둘 다 1이다). 이 목록은 `mark_grid_first_all_rows.py`가 모든 Evidence 표의 모든 행과 `detail_json`의 키를 비교해 얻었다. 처음의 `mark_grid_first_tables.py`는 표마다 처음 다른 행만 출력해, `INTEGRITY_CHECK`에서는 `checked_at`만 다른 첫 행이 보이고 `deterministic` 행의 차이가 보이지 않았다. 원인(코드): 포지션이 열린 봉에서 `_mark_grid`가 부르는 `_track_excursions`가 그때의 지표 mapping을 복사하므로, 순서를 바꾸면 앞 봉의 mapping이 복사된다. |
 | V49 | 관찰, 코드 | 저장되는 `backtest_summary` 행 | `probes/stored_summary_probe.py`, `probes/stored_summary.out`; `catalog_store.py` `_SUMMARY_FIELDS` 83~135행, `upsert_summary` 360~418행(381~393행 `backtest_summary` INSERT, 394~414행 `backtest_run` UPDATE), `_database_value` 247~252행, 카탈로그 SQL 254행 | 코드: `upsert_summary`는 요약 payload의 키 가운데 `_SUMMARY_FIELDS`에 있는 것만 골라 같은 이름의 `backtest_summary` 열에 `_database_value`로 바꿔 쓴다. integrity 세 키는 그 목록에 있고 `evidence_hash`와 `profile_status` 키는 없다. `computed_at`은 그 목록에 없어 처음 넣을 때 데이터베이스 기본값 `CURRENT_TIMESTAMP`가 들어간다. 같은 트랜잭션의 `backtest_run` UPDATE는 `status`(`EVALUATED`), `evidence_hash`, `finished_at`, `error_message`(NULL), `evidence_expires_at`(`decision_route`와 `envelope_status_declared`로 NULL인지 정함)을 쓴다. 관찰: V40의 72시간 fixture와 V45의 E7 fixture를 각 probe와 같은 순서(옛 registry run, 비교를 틀리게 한 옛 registry run, 새 registry run)로 시험용 catalog 하나에서 돌리고, 둘째와 셋째 run의 요약 payload를 실제 `BacktestCatalogStore.upsert_summary`에 넘겼다. 연결은 SQL 문과 매개변수만 기록하며 데이터베이스에 연결하지 않는다. 두 fixture 모두 두 run이 `backtest_summary`에 같은 48개 열을 쓴다. 72시간 fixture에서 다른 열은 `run_id`, `integrity_failed_json`(`["deterministic"]`과 `[]`), `integrity_passed`(`False`와 `True`), `integrity_status`(`diagnostic_only`와 `passed`)이고, E7 fixture에서는 `run_id`와 `integrity_failed_json`(`["deterministic","evidence_complete"]`과 `["evidence_complete"]`)뿐이다. `backtest_run` UPDATE의 매개변수는 두 fixture 모두 `evidence_hash`와 `run_id`만 다르고 `decision_route`는 같다. |
-| V50 | 관찰, 코드 | 거래가 열린 봉의 큰 평가 봉 종가 | `probes/open_position_mark_probe.py`, `probes/open_position_mark.out`; `engine.py` `_mark_grid` 1704~1749행(1706행 mark, 1722~1725행 POSITION 행의 보류, 1727행 PORTFOLIO_PNL 기록), `_complete_trade` 1556행~(1608행 `TRADE`, 1646~1649행 보류한 POSITION과 funding 행), `_apply_fill` 1476행, `finalize` 764~794행(END_OF_DATA 청산), `_position_record` 1785행~ | 코드: 0.4절의 평가 봉 문단과 S3d 문단. 관찰: 실제 Engine(`explicit`, EMA(9)와 새 항목, E2 `ok`의 preload 55봉, `_candles()[9:]`의 평가 봉 넷)과 익절만 뺀 `_Strategy`(`_BASE` 봉 종가에 진입 신호, `_BASE + 2h` 봉에 청산 신호, 체결은 다음 봉의 `step_open`)로, 포지션이 열린 `_BASE + 1h` 봉의 close를 `1e11`, high를 `1.5e11`로 바꿨다(open과 low는 그대로라 체결과 손절은 바뀌지 않는다). 수량 0.01(`risk_per_trade` 0.00001)에서는 그 봉과 다음 봉의 `_mark_grid`가 끝까지 돌고 POSITION 행이 보류되며(보류 1행, 2행), `_BASE + 3h` 봉의 `step_open`에서 청산 체결이 `_apply_fill`, `_complete_trade`(1647행), `record`, `_normalize_value`, `scale_decimal`을 거쳐 `OverflowError: scaled Evidence value exceeds SQLite INTEGER range`로 끝난다. 넘친 것은 보류한 POSITION 행의 `current_price`와 `mark_price`다. 같은 수량에서 전략이 청산하지 않으면 평가 봉 넷의 `_mark_grid`가 모두 끝까지 돌고 `finalize`의 END_OF_DATA 청산(794행)에서 같은 경로, 같은 열의 같은 예외다. fixture 기본 `risk_per_trade` 0.01에서는 그 봉의 `_mark_grid`가 PORTFOLIO_PNL 기록(1727행)에서 같은 예외로 끝나고, 넘친 열은 `position_value`, `total_equity`, `unrealized_pnl`, `peak_equity`다. |
+| V50 | 관찰, 코드 | 거래가 열린 봉의 큰 평가 봉 종가 | `probes/open_position_mark_probe.py`, `probes/open_position_mark.out`, `probes/open_position_mark_scan_probe.py`, `probes/open_position_mark_scan.out`; `engine.py` `_mark_grid` 1704~1749행(1706행 mark, 1708행 `update_price`, 1709행 `_track_excursions`, 1710~1714행 포지션 가치와 equity, 1722~1725행 POSITION 행의 보류나 기록, 1727행 PORTFOLIO_PNL 기록), `_track_excursions` 2413~2441행(2415~2416행 진입 봉에서 돌아감, 2423행 최대 순행), `step_open` 625~681행(643행 체결, 663행 `walk_triggers`), `_complete_trade` 1556행~(1608행 `TRADE`, 1646~1649행 보류한 POSITION과 funding 행), `_apply_fill` 1476행, `finalize` 764~794행(END_OF_DATA 청산), `_position_record` 1785행~; `core_lib/execution/accounting.py` `position_value` 9~15행, `core_lib/types/position.py` `update_price` 65~80행, `core_lib/execution/matcher.py` `_trigger_reference` 63~65행, `resolve_triggers` 434행~(453~454행) | 코드: 0.4절의 평가 봉 문단과 S3d 문단. 관찰: 실제 Engine(`explicit`, EMA(9)와 새 항목, E2 `ok`의 preload 55봉, `_candles()[9:]`의 평가 봉 넷)과 익절만 뺀 `_Strategy`(`_BASE` 봉 종가에 진입 신호, `_BASE + 2h` 봉에 청산 신호, 체결은 다음 봉의 `step_open`)로, 포지션이 열린 `_BASE + 1h` 봉의 close를 `1e11`, high를 `1.5e11`로 바꿨다(open과 low는 그대로라 체결과 손절은 바뀌지 않는다). 수량 0.01(`risk_per_trade` 0.00001)에서는 그 봉과 다음 봉의 `_mark_grid`가 끝까지 돌고 POSITION 행이 보류되며(보류 1행, 2행), `_BASE + 3h` 봉의 `step_open`에서 청산 체결이 `_apply_fill`, `_complete_trade`(1647행), `record`, `_normalize_value`, `scale_decimal`을 거쳐 `OverflowError: scaled Evidence value exceeds SQLite INTEGER range`로 끝난다. 넘친 것은 보류한 POSITION 행의 `current_price`와 `mark_price`다. 같은 수량에서 전략이 청산하지 않으면 평가 봉 넷의 `_mark_grid`가 모두 끝까지 돌고 `finalize`의 END_OF_DATA 청산(794행)에서 같은 경로, 같은 열의 같은 예외다. fixture 기본 `risk_per_trade` 0.01에서는 그 봉의 `_mark_grid`가 PORTFOLIO_PNL 기록(1727행)에서 같은 예외로 끝나고, 넘친 열은 `position_value`, `total_equity`, `unrealized_pnl`, `peak_equity`다. 둘째 관찰(`open_position_mark_scan_probe.py`, 11.10절): 같은 fixture에서 포지션은 선물이고 수량은 기본 `risk_per_trade` 0.01에서 10, 0.00001에서 0.01이다. 바꾼 봉은 진입이 체결되는 `_BASE + 1h` 봉과 포지션이 이미 열려 있고 체결이 없는 `_BASE + 2h` 봉이고, high는 종가의 1.5배이거나 종가와 같다. 결과(예외와 frame): (1) high가 `1e20` 이상(종가 `9.99e19`와 high `1.4985e20`, 종가 `1e20`과 high `1e20`이나 `1.5e20`, `_BASE + 2h` 봉의 종가 `1e30`)이면 두 수량, 두 봉 모두 `_mark_grid`에 들어가기 전에 `decimal.InvalidOperation`이다. `_BASE + 1h` 봉은 `step_open` 643행, broker `submit`, `match`, `_trigger_reference` 65행(high), `to_decimal`, `quantize_price`이고, `_BASE + 2h` 봉은 `step_open` 663행, `walk_triggers`, `resolve_triggers` 454행(high), `to_decimal`, `quantize_price`다. (2) 수량 10: 종가 `1e11`(두 봉), `1e15`, `1e18`(`_BASE + 1h` 봉)은 1727행의 `OverflowError`다. 종가 `1e19`와 high `1e19`는 두 봉 모두 `_mark_grid` 1710행, `position_value` 14행, `quantize_amount`의 `decimal.InvalidOperation`이다(크기 변환 전). 종가 `1e19`와 high `1.5e19`는 `_BASE + 1h` 봉에서 같은 자리(그 봉에서는 `_track_excursions`가 바로 돌아간다), `_BASE + 2h` 봉에서 그보다 앞의 1709행, `_track_excursions` 2423행, `quantize_amount`의 `decimal.InvalidOperation`이다. 종가와 high `9.99e19`는 두 봉 모두 1708행, `update_price` 76행, `quantize_amount`의 `decimal.InvalidOperation`이다. (3) 수량 0.01: 종가 `1e11`은 두 봉 모두 `_mark_grid`가 끝까지 돌고(보류 행이 쌓인다) 다음 청산 체결의 `step_open` 648행, `_apply_fill`, `_complete_trade` 1647행에서 `OverflowError`다. 종가 `1e15`, `1e18`(`_BASE + 1h` 봉), `1e19`(두 봉, high 두 가지), 종가와 high `9.99e19`(두 봉)는 1727행의 `OverflowError`다. probe는 run마다 scratch에 Evidence 디렉터리를 만들고 지웠으며 데이터베이스에 연결하지 않았다. |
 
 ## 3. 결정
 
@@ -779,7 +806,9 @@ sequenceDiagram
 **S3a: backtest Engine의 선택, preload, 갱신.** 엔진 코드는 바뀌지 않는다. 다른 시간대 경로는 `EMA(period=9)`가 4h에서 이미
 지나는 일반 경로이고, 새 항목이 그 경로에서 지키는 몫은 상태 수준(T8a, T9, T10)이다. 짝 계열(BETA, CORREL)의 경로는 V16에 적었고 새 항목은
 지나지 않지만, 전체 registry의 `all` run에서는 같은 봉에서 함께 돈다(E7). 평가 봉마다의 순서는 `step_open` 뒤 `step_close`이고,
-`step_close` 안에서는 `_update_indicators`, `_mark_grid`, `analyze` 순서다(`engine.py` 574~584행, 689~702행). 거래 특징과 마감은 S3d다.
+`step_close` 안에서는 `_update_indicators`, `_mark_grid`, `analyze` 순서다(`engine.py` 574~584행, 689~702행). `_mark_grid` 안의 다섯 단계
+순서(mark, 포지션이 있으면 `update_price`와 `_track_excursions`, 포지션 가치와 equity, POSITION 행의 보류나 기록, PORTFOLIO_PNL 기록)는 0.4절에
+적은 대로 그렸다(1704~1749행). 거래 특징과 마감은 S3d다.
 
 ```mermaid
 sequenceDiagram
@@ -841,6 +870,9 @@ sequenceDiagram
     loop each evaluation candle
         E->>SO: step_open(candle)
         SO->>SO: fill the pending order from the previous close, settle each funding boundary while a trade is open (feed rate, or the fallback rate on LookupError, E7), check stop and take profit
+        opt observed with a position, the candle's high is 1e20 or more (section 0.4, V50)
+            SO-->>E: raise decimal.InvalidOperation while rounding the high, in the fill (matcher _trigger_reference) on the entry bar or in walk_triggers (resolve_triggers) once the position is open, before _mark_grid
+        end
         E->>SC: step_close(candle)
         SC->>U: first, _update_indicators(candle)
         alt series on the execution timeframe
@@ -865,12 +897,19 @@ sequenceDiagram
         Note over U: paired series (BETA and CORREL in a full-registry all run) advance in the same call (E7)
         U->>EV: INDICATOR_SNAPSHOT per resolved series, snapshot_seq plus one each (B4)
         SC->>MG: second, _mark_grid(candle)
-        MG->>MG: mark = to_decimal(close, quantize_price), decimal.InvalidOperation at or above 1e20 on this candle (observed without a position, section 0.4)
-        MG->>EV: PORTFOLIO_PNL now, and POSITION now unless a position and its active trade are open, Decimal values scaled by 1e8 as each row is written, OverflowError when a written value exceeds about 9.22e10, such as the mark in POSITION or a large position value in PORTFOLIO_PNL (section 0.4)
-        opt a position and its active trade are open
-            MG->>MG: keep this POSITION row in the active trade record, written and scaled only when the trade completes, so a small position passes this candle and fails at that later write (S3d, V50)
-            MG->>MG: on a new extreme, copy the mapping just updated into the excursion features (S3d, the order is caught by the Evidence golden hash test, V48)
+        MG->>MG: 1. mark = to_decimal(candle.close, quantizer=quantize_price) (line 1706)
+        opt a position is open
+            MG->>MG: 2. position.update_price(mark), then _track_excursions(candle, position), which returns at once on the entry bar and otherwise copies the mapping just updated into the excursion features on a new extreme (S3d, the order against _update_indicators is caught by the Evidence golden hash test, V48)
         end
+        MG->>MG: 3. position_value(position), recompute(cash, position) for equity, then peak equity and drawdown (lines 1710 to 1714)
+        MG->>MG: 4. build the POSITION row carrying the mark (_position_record)
+        alt a position and its active trade are open
+            MG->>MG: keep the POSITION row in the active trade record, written and scaled by 1e8 only when the trade completes (S3d, V50)
+        else no position, or no active trade
+            MG->>EV: write the POSITION row now, its Decimal values scaled by 1e8 as it is written
+        end
+        MG->>EV: 5. write the PORTFOLIO_PNL row, its Decimal values scaled by 1e8 as it is written, then append equity to the curve
+        Note over MG,EV: an evaluation close above about 9.22e10 fails the run with an exception, at the latest when the POSITION row carrying that mark is written. The type and the place depend on the close and the open position. Observed (section 0.4, V47, V50) - without a position, OverflowError writing POSITION now (1e11, 1e19) or decimal.InvalidOperation at step 1 (1e20, 1e30). With a position of quantity 10, decimal.InvalidOperation before any scaling at step 2 or 3 (1e19, 9.99e19) or OverflowError writing PORTFOLIO_PNL (1e11, 1e15, 1e18). With quantity 0.01, OverflowError writing PORTFOLIO_PNL (1e15, 1e18, 1e19, 9.99e19), or at 1e11 this candle passes and the held POSITION row fails when the trade completes (S3d)
         SC->>SC: third, strategy.analyze with the whole indicators mapping (B8, E4, E7)
         alt no signal, or a DecisionIntent HOLD
             SC->>SC: no order, a HOLD leaves its decision record
@@ -891,9 +930,12 @@ sequenceDiagram
 ```
 
 **S3d: 거래 특징과 run 마감.** 거래 특징 행은 평가 봉마다 쓰이지 않는다. 진입 체결 때 그 시점의 지표 mapping을 복사해 두고, 봉마다
-excursion이 새 최저와 최고를 만들 때 mapping을 복사하며, 거래가 닫힐 때 네 행을 한꺼번에 쓴다(`engine.py` 1430행, 2413~2440행, 1667~1702행).
+excursion이 새 최저와 최고를 만들 때 mapping을 복사하며, 거래가 닫힐 때 네 행을 한꺼번에 쓴다(`engine.py` 1430행, 2413~2441행, 1667~1702행).
 거래가 열린 봉의 POSITION 행과 funding 행도 거래 기록에 보류했다가 거래가 닫힐 때 `TRADE` 행 다음에 쓴다(1722~1725행, 1871행, 1646~1649행).
-Decimal 값의 `1e8`배 변환은 그때 일어나므로, 보류한 POSITION 행의 mark가 약 `9.22e10`을 넘으면 run은 이 자리에서 실패한다(0.4절, V50).
+한 평가 봉의 `_mark_grid` 안에서는 excursion 갱신(`update_price` 다음의 `_track_excursions`)이 포지션 가치와 equity 계산보다 먼저이고, 그
+다음에 POSITION 행을 보류하며, PORTFOLIO_PNL 행은 맨 마지막에 바로 기록한다(1707~1749행, 0.4절). Decimal 값의 `1e8`배 변환은 행을 기록할 때
+일어나므로, 보류한 POSITION 행의 mark가 약 `9.22e10`을 넘고 그 봉과 그 뒤의 다른 계산과 기록이 먼저 실패하지 않으면 run은 거래가 닫히는
+이 자리에서 실패한다(0.4절, V50).
 거래가 없는 run은 거래 특징 행이 없다(E8). 마감은 열린 포지션을 닫은 뒤 Evidence 해시를 만들고 catalog에 적는다(`Engine.finalize` 759~897행).
 결정성 상태와 통과의 판단은 F6이다.
 
@@ -906,12 +948,14 @@ sequenceDiagram
     opt an entry fills
         E->>TR: entry_features = copy of the current indicators mapping, the entry included (B5)
     end
-    opt each marked bar with an open trade
-        E->>TR: the bar's POSITION row, held until the trade completes (_mark_grid, V50)
-        E->>TR: on a new adverse or favorable extreme, mae_features or mfe_features = copy of the mapping
+    opt each marked bar with an open trade (_mark_grid, in this order)
+        E->>TR: after update_price, on a new adverse or favorable extreme, mae_features or mfe_features = copy of the mapping (_track_excursions, skipped on the entry bar)
+        E->>E: position value and equity
+        E->>TR: the bar's POSITION row, held until the trade completes (V50)
+        E->>EV: the bar's PORTFOLIO_PNL row, written now
     end
     opt the trade closes on a strategy exit, a stop, a take profit or the terminal close
-        E->>EV: TRADE, the held POSITION and funding rows (Decimal values scaled by 1e8 now, so a held mark above about 9.22e10 raises OverflowError here, section 0.4, V50), then TRADE_FEATURE_SNAPSHOT rows entry, exit (current mapping), mae, mfe (B5)
+        E->>EV: TRADE, the held POSITION and funding rows (Decimal values scaled by 1e8 now, so a held mark above about 9.22e10 raises OverflowError here when no earlier step failed first, section 0.4, V50), then TRADE_FEATURE_SNAPSHOT rows entry, exit (current mapping), mae, mfe (B5)
     end
     Note over E,EV: a run without a trade writes no TRADE_FEATURE_SNAPSHOT row, the mapping still reaches every INDICATOR_SNAPSHOT (E8)
     E->>E: finalize closes an open position at the last close, records terminal equity, computes metrics, r_multiples, period_returns
@@ -1875,8 +1919,8 @@ E2 `overflow`, E3~E8, G1 `retry_after_nan`과 그 11.7절 변경, G1 `unchanged`
 | S3a 범위 밖, 비유한 계산 결과(0.4절 b) | E2 `overflow` | working tree | 유한한 종가 `5e306` 규모의 preload가 출처 기록과 preload를 지나 첫 평가 봉의 `_update_indicators`에서 `indicator Bollinger Breakout(multiplier=1.0,period=50) emitted a non-finite value`(V39). |
 | S3a 범위 밖, 유한하지만 틀린 값(0.4절 a) | 없음 | rejected | 지원 수치 범위 밖의 틀린 값을 기대값으로 고정하게 된다. 관찰만 기록한다(V39: `1e155`, `2e155` 교대 preload의 run이 폭 0인 밴드로 끝까지 돈다). |
 | S3a 범위 밖, 맞는 유한값(0.4절 c) | 없음 | rejected | 약속 밖의 입력이라 값을 고정하지 않는다. 관찰만 기록한다(V47: 상수 `2**500` 계열의 밴드가 종가와 같다). |
-| S3a 평가 봉 종가가 약 `9.22e10`을 넘는 경우 | 없음 | rejected | 새 항목과 무관한 기존 Engine 경로이며 지원 수치 범위 밖의 평가 봉이다. 관찰만 기록한다. `1e20` 이상은 포지션이 없는 봉에서 그 봉의 `_mark_grid`가 낸 `quantize_price`의 `decimal.InvalidOperation`이다(포지션이 있는 봉은 확인하지 않았다). `1e20` 미만은 `scale_decimal`의 `OverflowError`이고, 그 자리는 넘치는 값을 담은 행이 기록되는 곳이라 포지션에 따라 다르다: 포지션이 없는 봉과, 거래가 열렸지만 PORTFOLIO_PNL 행이 넘치는 큰 포지션에서는 그 봉의 `_mark_grid`이고, PORTFOLIO_PNL 행이 넘치지 않는 작은 포지션에서는 `_mark_grid`가 끝까지 돌고 run이 이어지다가 보류한 POSITION 행을 기록하는 거래 마감(청산 체결의 `step_open`이나 `finalize`의 END_OF_DATA 청산)이다(0.4절, V36, V47, V50). |
-| S3a 평가 봉의 순서(`step_open`, `_update_indicators`, `_mark_grid`, `analyze`) | `test_hashed_evidence_content_is_pinned_to_its_schema_version`(`test_engine_and_harness.py` 3889행), E1 (4) | existing, new | 바뀌지 않는 일반 순서다. `_mark_grid`를 `_update_indicators`보다 앞으로 옮기면 포지션이 열린 봉에서 `_track_excursions`가 앞 봉의 지표 mapping을 복사해 `TRADE_FEATURE_SNAPSHOT`의 `mae`, `mfe` 행이 바뀌고, backtest-service 시험 가운데 Evidence 해시를 고정한 이 기존 시험 하나만 실패한다(V48). E1 (4)는 새 항목이 POSITION과 PORTFOLIO_PNL을 포함한 해시 표를 바꾸지 않음을 보일 뿐 순서는 보지 않는다. E2 `overflow`는 평가 봉 종가가 평범해 `_mark_grid`가 어느 순서에서도 실패하지 않으므로 이 순서를 잡지 못한다(V48에서 통과). 나머지 순서(`step_open`과 `analyze`의 자리)를 잡는 시험은 이 판이 확인하지 않았다. |
+| S3a 평가 봉 종가가 약 `9.22e10`을 넘는 경우 | 없음 | rejected | 새 항목과 무관한 기존 Engine 경로이며 지원 수치 범위 밖의 평가 봉이다. 관찰만 기록한다. run은 예외로 실패하지만(늦어도 그 mark를 담은 POSITION 행이 기록될 때), 예외의 종류와 자리는 종가의 크기와 열린 포지션에 따라 다르고 관찰한 경우에는 같은 봉의 high에도 따랐다. 관찰한 경우만 적으며 크기 구간의 규칙이 아니다. 포지션이 없는 봉: `1e11`과 `1e19`는 그 봉의 `_mark_grid`가 POSITION 행을 바로 기록할 때의 `scale_decimal` `OverflowError`, `1e20`과 `1e30`은 mark를 만드는 줄의 `quantize_price` `decimal.InvalidOperation`(V36, V47). 포지션이 열린 봉: high가 `1e20` 이상이면 `_mark_grid`에 닿기 전에 `step_open`(진입 체결의 matcher나 `walk_triggers`)의 `decimal.InvalidOperation`이다. high가 그보다 작으면 수량 10에서는 크기 변환 전의 `decimal.InvalidOperation`(종가 `1e19`는 `position_value`나 `_track_excursions`, 종가와 high `9.99e19`는 `update_price`)이거나 PORTFOLIO_PNL 기록의 `OverflowError`(`1e11`, `1e15`, `1e18`)이고, 수량 0.01에서는 PORTFOLIO_PNL 기록의 `OverflowError`(`1e15`, `1e18`, `1e19`, `9.99e19`)이거나, `1e11`에서 `_mark_grid`가 끝까지 돌고 run이 이어지다가 보류한 POSITION 행을 기록하는 거래 마감(청산 체결의 `step_open`이나 `finalize`의 END_OF_DATA 청산)의 `OverflowError`다(0.4절, V50). |
+| S3a 평가 봉의 순서(`step_open`, `_update_indicators`, `_mark_grid`, `analyze`) | `test_hashed_evidence_content_is_pinned_to_its_schema_version`(`test_engine_and_harness.py` 3889행), E1 (4) | existing, new | 바뀌지 않는 일반 순서다. `_mark_grid`를 `_update_indicators`보다 앞으로 옮기면 포지션이 열린 봉에서 `_track_excursions`가 앞 봉의 지표 mapping을 복사해 `TRADE_FEATURE_SNAPSHOT`의 `mae`, `mfe` 행이 바뀌고, backtest-service 시험 가운데 Evidence 해시를 고정한 이 기존 시험 하나만 실패한다(V48). E1 (4)는 새 항목이 POSITION과 PORTFOLIO_PNL을 포함한 해시 표를 바꾸지 않음을 보일 뿐 순서는 보지 않는다. E2 `overflow`는 평가 봉 종가가 평범해 `_mark_grid`가 어느 순서에서도 실패하지 않으므로 이 순서를 잡지 못한다(V48에서 통과). 나머지 순서(`step_open`과 `analyze`의 자리)를 잡는 시험은 이 판이 확인하지 않았다. `_mark_grid` 안의 다섯 단계 순서(S3a 그림, 0.4절)도 이 변경이 바꾸지 않는 기존 코드이며, 그 순서 자체를 잡는 시험은 확인하지 않았다(11.10절). |
 | S3a 다른 시간대 재사용과 전진 | `test_multi_timeframe_series_aligns_without_future_values_and_records_its_source`, T9 | existing, new | 일반 경로는 기존 시험. 재사용되는 dict가 뒤의 `update`로 바뀌지 않음은 T9. |
 | S3a 스냅샷, 정의, 거래 특징 기록 | E1 | new | B3, B4(`snapshot_seq`의 정확한 번호 포함), B5. |
 | S3a Evidence 해시와 카탈로그 기록 | E1 | new | `all`에서는 해시가 바뀌고, 두 run의 결정성 결과가 같은 E1의 조건(run마다 새 시험용 catalog)에서 요약 payload는 `run_id`를 뺀 뒤 `evidence_hash` 키만 다름(그 값은 `backtest_run.evidence_hash`에 저장되고 `backtest_summary`에는 그 열이 없음, B7). `deterministic` 행이 그 해시를 적음(B6). |
@@ -2322,7 +2366,7 @@ import하지 않으며, 데이터베이스에 연결하지 않는다. 기대값�
 c(범위 밖 결과)는 11.8절의 처리를 확인하면서 새 잘못 셋을 적었다. 아래 표의 a~c는 그 셋이며 Codex 항목 기호와 다르다. Codex는 0.2절의
 "요약의 integrity 세 필드" 표, V45, F6, S3d와 11절의 필드 단위 설명이 맞다고 적었다.
 
-**이 판의 처리에 대한 Codex의 판정은 아직 없다.** 다음 단계가 지적 항목 확인을 받는다. 아래 "판정" 이후는 이 판이 코드와 실제 run(`<S>/probes/`,
+**이 판의 처리에 대한 Codex의 판정은 이 절 끝에 적은 confirm9다**(Blocking 0). 아래 "판정" 이후는 이 판이 코드와 실제 run(`<S>/probes/`,
 V48~V50)으로 다시 확인한 결과다. 이 판은 설계 문서만 고쳤고 표준 문서, 제품 코드, 시험 파일은 고치지 않았다. 고친 곳의 다이어그램(S3a, S3d, F6)과
 8.1절의 시험 계획 표는 서로 맞췄으며, 새 시험은 계획하지 않았다.
 
@@ -2342,4 +2386,31 @@ V48~V50)으로 다시 확인한 결과다. 이 판은 설계 문서만 고쳤고
 기준을 읽는 `determinism_reference`(537~641행)가 쓰는 열은 `source_data_hash` 하나다, `catalog_store.py` 556~566행). 요약 payload의 `profile_status` 키는 `_SUMMARY_FIELDS`에도 `backtest_run` UPDATE에도
 없어 저장되지 않는다(V49). 11절의 지난 판정 기록(11.1~11.8절)은 이력이라 고치지 않았다.
 
-**confirm9 판정(Codex `gpt-6.2-sol`, reasoning effort xhigh, 한정 확인 한 번).** Blocking count: 0. confirm8의 Blocking(B7, H4의 저장 행 같음 조건)은 해결로 판정되었다. 남은 Non-blocking 지적은 이 판에서 고치지 않고 알린다: (1) H5의 서술이 필드별로는 더 정확할 수 있다(두 run이 다른 검사에 실패하면 `integrity_passed`와 `integrity_status`는 결정성 결과가 달라도 각각 같을 수 있다. 표, 0.3절, F6, S3d의 필드별 규칙이 맞다). (2) 0.4절과 S3a에 오류 둘이 남아 있다: 기본 크기의 열린 포지션과 `1e19` mark에서는 크기 변환 전에 `position_value`에서 `decimal.InvalidOperation`이 나므로 "`1e20` 아래는 `OverflowError`"라는 일반화에 조건이 필요하고, S3a 그림은 `PORTFOLIO_PNL` 기록을 최대 변동 추적과 POSITION 행 보류보다 앞에 그렸으나 Engine은 그 둘을 먼저 한다(`engine.py` 1704행 부근). 두 가지 모두 실제 동작(run이 멈춘다)과 시험의 단언은 바뀌지 않는다.
+**confirm9 판정(Codex `gpt-6.2-sol`, reasoning effort xhigh, 한정 확인 한 번).** Blocking count: 0. confirm8의 Blocking(B7, H4의 저장 행 같음 조건)은 해결로 판정되었다. 남은 Non-blocking 지적은 이 판(11.9절)에서는 고치지 않고 알렸으며, 11.10절이 처리한다: (1) H5의 서술이 필드별로는 더 정확할 수 있다(두 run이 다른 검사에 실패하면 `integrity_passed`와 `integrity_status`는 결정성 결과가 달라도 각각 같을 수 있다. 표, 0.3절, F6, S3d의 필드별 규칙이 맞다). (2) 0.4절과 S3a에 오류 둘이 남아 있다: 기본 크기의 열린 포지션과 `1e19` mark에서는 크기 변환 전에 `position_value`에서 `decimal.InvalidOperation`이 나므로 "`1e20` 아래는 `OverflowError`"라는 일반화에 조건이 필요하고, S3a 그림은 `PORTFOLIO_PNL` 기록을 최대 변동 추적과 POSITION 행 보류보다 앞에 그렸으나 Engine은 그 둘을 먼저 한다(`engine.py` 1704행 부근). 두 가지 모두 실제 동작(run이 멈춘다)과 시험의 단언은 바뀌지 않는다.
+
+### 11.10 Codex 제한 확인(`confirm9`)의 Non-blocking 지적과 처리(2026-12-16)
+
+검토: Codex `gpt-6.2-sol`, reasoning effort xhigh(출력 머리의 `model:`과 `reasoning effort:` 줄로 확인), 11.9절을 반영한 이 문서에 대한 제한
+확인 한 번. 지시문은 `<S>/codex/confirm9.prompt`, 출력은 `<S>/codex/confirm9.out`이고, 마지막 답의 판정은 **"Blocking count: 0"**이다(11.9절 끝).
+같은 답의 Non-blocking 네 항목 가운데 둘(B7, H4, V49의 확인과 V47, V48, 11.9절의 확인)은 이 문서가 맞음을 확인한 것이고, 나머지 둘이 고칠
+것을 적었다. 아래 표의 a~c는 그 둘에서 나온 지적 셋이며 Codex 항목 기호와 다르다. "판정" 이후는 이 판이 코드와 실제 run
+(`<S>/probes/open_position_mark_scan_probe.py`, V50의 둘째 관찰)으로 다시 확인한 결과다. 이 판은 설계 문서만 고쳤고 표준 문서, 제품 코드, 시험
+파일은 고치지 않았다. 고친 곳의 다이어그램(S3a, S3d)과 8.1절의 시험 계획 표는 서로 맞췄으며, 새 시험은 계획하지 않았다. 이 판의 처리에 대한
+Codex 확인은 이 판을 쓸 때 아직 없었다.
+
+| # | 지적 | 판정 | 누구의 잘못과 맞는 사실 | 바꾼 곳 |
+|---|---|---|---|---|
+| a | H5가 integrity 세 필드를 필드별로 적지 않았다. 결정성 결과가 같아야 하는 것은 integrity 비교 전체이고, 두 run이 다른 검사에서 함께 실패하면 `integrity_passed`와 `integrity_status`는 결정성 결과가 달라도 각각 같을 수 있다. 0.2절의 표, 0.3절, F6, S3d의 필드별 규칙은 맞다 | 맞음 | 11.9절 판의 잘못이다. 그 판의 자체 점검이 H5에 "요약 payload와 `backtest_summary`의 integrity 세 필드, `RunResult.integrity_status`에는 이 조건(결정성 결과가 같음)이 필요하다"와 "결정성 결과가 다르면 이 세 필드는 표대로 다르다"를 더했는데, 두 문장 모두 세 필드를 한 덩어리로 다뤄 필드별 규칙과 어긋났다. 맞는 사실: 세 필드는 최종 감사의 실패 목록 하나로 정해진다(`core_lib/eval/integrity.py` `check` 25~30행, `engine.py` `Engine.finalize` 875~876행, `Engine._summary` 3025~3027행). H5의 전제에서는 결정성 밖의 다섯 검사 결과가 두 run에서 같으므로, `integrity_failed_json`(요약 payload의 키와 `backtest_summary` 열)은 결정성 결과가 같을 때만 같고 다르면 늘 다르다. `integrity_passed`와 `integrity_status`(요약 payload, `backtest_summary` 열, `RunResult`)는 결정성 결과가 같으면 같고, 결정성 결과가 달라도 다섯 검사 가운데 하나 이상에서 두 run이 함께 실패하면 둘 다 `false`와 `diagnostic_only`로 같으며, 다섯 검사가 두 run 모두 통과할 때만 다르다(V40, V45, V49). | H5 |
+| b | 0.4절, S3a 그림, 8.1절의 S3a 큰 종가 행의 "종가가 약 `9.22e10`보다 크고 `1e20`보다 작으면 `scale_decimal`의 `OverflowError`"라는 일반화에 조건이 필요하다(V47과 V50은 11.9절 판에서 이미 구체적인 경우만 적었다). 기본 크기의 열린 포지션과 `1e19` mark에서는 크기 변환 전에 `position_value`에서 `decimal.InvalidOperation`이 난다 | 맞음 | 이 설계 문서의 11.8절과 11.9절 판의 잘못이다. 11.8절 판이 포지션이 없는 봉의 관찰(`1e11`, `1e19`의 `OverflowError`와 `1e20`, `1e30`의 `decimal.InvalidOperation`)을 종가 크기 구간의 규칙으로 적었고, 11.9절 판은 포지션에 따른 하위 목록을 더하면서도 그 구간 규칙을 남겼다. 맞는 사실: 평가 봉 종가가 약 `9.22e10`을 넘으면 run은 예외로 실패하지만(늦어도 그 mark를 담은 POSITION 행이 기록될 때), 예외의 종류와 자리는 종가의 크기와 열린 포지션에 따라 다르고 관찰한 경우에는 같은 봉의 high에도 따랐다. 같은 fixture에서 다시 돌리면 수량 10의 선물 포지션과 종가 `1e19`(high `1e19`, 그리고 진입 봉에서 high `1.5e19`)는 `_mark_grid` 1710행, `position_value`(`accounting.py` 14행), `quantize_amount`에서 `decimal.InvalidOperation`이다(Codex의 재현과 같다). 같은 반올림이 다른 자리에서도 났다: 종가와 high `9.99e19`는 `update_price`(1708행), 진입 뒤의 봉에서 high `1.5e19`는 `_track_excursions`(1709행). 11.9절 판이 "확인하지 않았다"고 적었던 포지션이 열린 봉의 high `1e20` 이상은 `_mark_grid`에 닿기 전에 `step_open`(진입 체결의 matcher 643행, 또는 `walk_triggers` 663행)에서 `decimal.InvalidOperation`이다(V50의 둘째 관찰). 원인은 모두 Decimal 기본 문맥의 28자리 정밀도로는 정수부가 21자리 이상인 값을 소수 8자리로 반올림할 수 없다는 것이다(`core_lib/types/money.py` 15~28행). 이 판은 새 구간 규칙을 세우지 않고 관찰한 경우만 적었다. | 0.4절(평가 봉 문단과 그 아래 관찰 목록을 다시 씀), S3a 그림(`step_open`의 `opt`, `_mark_grid` 메시지와 Note), 8.1절의 "S3a 평가 봉 종가가 약 `9.22e10`을 넘는 경우" 행, V47(포지션이 없는 봉의 관찰이며 구간 규칙이 아님을 적음), V50(둘째 관찰과 코드 인용), 머리말 |
+| c | S3a 그림이 `PORTFOLIO_PNL` 기록을 excursion 갱신과 POSITION 행 보류보다 앞에 그렸다. Engine은 그 둘을 먼저 한다(Codex의 `1e11` 재현에서는 PORTFOLIO_PNL 기록이 실패할 때 보류 행이 하나 있었다) | 맞음 | 11.9절 판의 잘못이다. 그 판이 `_mark_grid` 메시지를 고치면서 PORTFOLIO_PNL 기록을 앞에 두고 보류와 excursion 갱신을 그 뒤의 `opt`로 그렸다. 이 판의 자체 점검으로 S3d 그림의 `opt each marked bar`도 POSITION 행 보류를 excursion 갱신보다 앞에 그린 것을 찾았다. 맞는 사실(`engine.py` `_mark_grid` 1704~1749행): mark(1706행), 포지션이 있으면 `update_price`(1708행)와 `_track_excursions`(1709행, 진입 봉에서는 바로 돌아간다, 2415~2416행), `position_value`와 `recompute`, 최고 equity와 drawdown(1710~1714행), POSITION 행을 만들어 보류하거나 바로 기록(1715~1725행), 마지막으로 PORTFOLIO_PNL 기록(1726~1748행)과 equity 곡선(1749행) 순서다. 이 순서는 이 변경이 바꾸지 않는 기존 코드이고, `_mark_grid` 안의 순서 자체를 잡는 시험은 이 판이 확인하지 않았다. 실제 동작과 시험의 단언은 바뀌지 않는다. | S3a 그림(`_mark_grid`를 다섯 단계로 다시 그림), S3a 머리 문단, 0.4절의 평가 봉 문단(순서 목록), S3d 문단과 그림, 8.1절의 "S3a 평가 봉의 순서" 행 |
+
+**이 판이 더 찾은 것.**
+
+- 머리말의 `<S>/codex/` 목록에 11.10절이 처리한 확인의 `confirm9.out`과 `confirm9.prompt`가 빠져 있었다. 더했다.
+- probe는 저장소의 시험 모듈을 import만 했고, run마다 scratch에 Evidence 디렉터리를 만들고 지웠으며, catalog는 메모리 시험용을 썼고 데이터베이스에 연결하지 않았다(Evidence SQLite만 scratch에 열었다).
+  저장소 안에 이날 새로 쓰인 바이트코드가 없음을 `find services scripts -name '*.pyc' -newermt '2026-12-16 00:00'`(0개)로 확인했다. probe 뒤의
+  `git status --porcelain --untracked-files=all`은 이 문서의 변경 말고는 시작할 때와 같다(`?? .env.bak-m4pro`).
+- 11절의 지난 판정 기록(11.1~11.8절)은 이력이라 고치지 않았다. 11.9절은 판정이 없다는 문장(confirm9가 바로 그 절 끝에 있다)과 confirm9의
+  Non-blocking을 "고치지 않고 알린다"고 적은 문장만 고쳤다.
+
+**confirm10 판정(Codex `gpt-6.2-sol`, reasoning effort xhigh, 한정 확인 한 번).** Blocking count: 0. 11.10절이 고친 a~d는 모두 확인되었다. Non-blocking으로 지적된 세 문장(머리말의 "제품 코드는 `main`과 같다"가 너무 넓음, 11.10절 행 b가 V47과 V50의 옛 서술을 잘못 짚음, probe 문장의 데이터베이스 범위)은 그 문장만 위와 같이 고쳤고 Codex 확인은 다시 받지 않았다.
