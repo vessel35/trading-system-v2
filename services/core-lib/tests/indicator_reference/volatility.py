@@ -9,6 +9,7 @@ IDENTIFIERS: frozenset[str] = frozenset(
         "ATR(period=14)",
         "Acceleration Bands(period=20)",
         "Bollinger Bands(multiplier=2.0,period=20)",
+        "Bollinger Breakout(multiplier=1.0,period=50)",
         "Chaikin Volatility(period=10)",
         "Chandelier Exit(multiplier=3.0,period=22)",
         "Donchian Channel(period=20)",
@@ -26,6 +27,7 @@ NAMES: frozenset[str] = frozenset(
         "ATR",
         "Acceleration Bands",
         "Bollinger Bands",
+        "Bollinger Breakout",
         "Chaikin Volatility",
         "Chandelier Exit",
         "Donchian Channel",
@@ -42,7 +44,9 @@ NAMES: frozenset[str] = frozenset(
 # two more than the number of names because the standard counts Bollinger Bands as
 # three systems: the bands themselves, %B, and BandWidth. NATR is counted on its own
 # line rather than folded into ATR, which §3.11 states explicitly.
-STANDARD_SYSTEMS = 14
+# §3.13's Bollinger Breakout is counted on its own as well: it reuses the §3.10 bands
+# but adds two decisions of its own, which §11 counts as one more system.
+STANDARD_SYSTEMS = 15
 
 # §3.10 writes "분모 0 → 미정의" for %B, so a collapsed band has no relative position
 # to report and the value stays NaN there. The spec declares this and the registry
@@ -259,6 +263,27 @@ REFERENCE: dict[str, dict[int, float]] = {
         200: 78.97262898431636,
         299: 112.94914421818078,
     },
+    # §3.13. Python 3.12's standard library `statistics.fmean` and `statistics.pstdev`
+    # applied to the fifty closes at indices t-49..t of `reference_candles()`, with Upper
+    # and Lower made by §3.13's own formulas. The standard library computes the mean and
+    # the population deviation straight from their definitions, independent of the
+    # rolling sum and the Welford moments behind ours, and the largest relative
+    # difference from our values is 1.0e-15.
+    "Bollinger Breakout(multiplier=1.0,period=50).middle": {
+        100: 115.41794748935249,
+        200: 110.7869428509705,
+        299: 114.03460726505857,
+    },
+    "Bollinger Breakout(multiplier=1.0,period=50).upper": {
+        100: 132.48875350746235,
+        200: 126.49045239203495,
+        299: 130.60130350743046,
+    },
+    "Bollinger Breakout(multiplier=1.0,period=50).lower": {
+        100: 98.34714147124262,
+        200: 95.08343330990606,
+        299: 97.46791102268668,
+    },
 }
 
 # Nothing in this category needs the converging comparison any more. ATR used to sit
@@ -286,9 +311,23 @@ _SUPERTREND_REASON = (
     "library parts without restating the same recursion and comparing it with itself."
 )
 
+# §3.13 defines the trend and breakout rules itself. Applying the same rules again to
+# the bands compared above would compare the rules with themselves and prove nothing.
+# The decisions are held instead by the hand-computed values in
+# `tests/test_indicator_bollinger_breakout.py` and by the comparison with the research
+# code in `scripts/research/tests/test_bollinger_breakout_parity.py`.
+_BOLLINGER_BREAKOUT_REASON = (
+    "§3.13 defines the trend and breakout rules; applying the same rules again to the "
+    "bands compared above would compare the rules with themselves. The decisions are "
+    "held by the hand-computed values in test_indicator_bollinger_breakout.py and by "
+    "the research-code comparison in test_bollinger_breakout_parity.py."
+)
+
 UNCOMPARED: dict[str, str] = {
     "SuperTrend(multiplier=3.0,period=10).supertrend": _SUPERTREND_REASON,
     "SuperTrend(multiplier=3.0,period=10).direction": _SUPERTREND_REASON,
     "SuperTrend(multiplier=3.0,period=10).upper": _SUPERTREND_REASON,
     "SuperTrend(multiplier=3.0,period=10).lower": _SUPERTREND_REASON,
+    "Bollinger Breakout(multiplier=1.0,period=50).trend": _BOLLINGER_BREAKOUT_REASON,
+    "Bollinger Breakout(multiplier=1.0,period=50).breakout": _BOLLINGER_BREAKOUT_REASON,
 }

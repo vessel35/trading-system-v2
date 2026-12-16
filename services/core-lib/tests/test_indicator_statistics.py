@@ -43,7 +43,7 @@ def test_beta_and_correl_are_registered_as_paired_statistics() -> None:
         "CORREL(period=30)": (30, statistics.CorrelState),
     }
 
-    assert len(DEFAULT_REGISTRY.list()) == 93
+    assert len(DEFAULT_REGISTRY.list()) == 94
     for identifier, (min_history, state_type) in expected.items():
         name = identifier.split("(", 1)[0]
         period = 5 if name == "BETA" else 30

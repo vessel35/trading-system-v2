@@ -1,6 +1,6 @@
 # 기술적 분석 지표 계산 명세서 (★4 이상)
 
-> **범위**: 1차 마스터 목록에서 신뢰도 ★★★★ 이상으로 판정된 지표(원 저자 실명 + 문서화된 1차 출처)의 **계산 방법**을 플랫폼 독립적으로 기술한다. 이 수록 기준에는 예외가 하나 있다. APO(§2.28)는 원저자를 세울 수 있는 1차 출처가 없어, 이동평균 종류를 파라미터로 남긴 문서화된 정의를 출처로 삼아 수록했다(§13의 27번). 기준을 넓힌 것이 아니라 이 한 항목만 예외로 못박은 것이다. 계산 원본을 정하는 정책의 별도 예외는 §0.12에 한정해 둔다.
+> **범위**: 1차 마스터 목록에서 신뢰도 ★★★★ 이상으로 판정된 지표(원 저자 실명 + 문서화된 1차 출처)의 **계산 방법**을 플랫폼 독립적으로 기술한다. 이 수록 기준에는 예외가 둘 있다. APO(§2.28)는 원저자를 세울 수 있는 1차 출처가 없어, 이동평균 종류를 파라미터로 남긴 문서화된 정의를 출처로 삼아 수록했다(§13의 27번). 볼린저 밴드 돌파(§3.13)는 원저자 1차 출처 없이 이 저장소의 연구가 고른 정의를 issue #64의 결정으로 수록했고(§13의 28번), 별점을 매기지 않는다. 기준을 넓힌 것이 아니라 이 두 항목만 예외로 못박은 것이다. 계산 원본을 정하는 정책의 별도 예외는 §0.12에 한정해 둔다.
 > **중복 제거 원칙**: 여러 지표가 공유하는 기초 연산(EMA, SMA, WMA, Wilder 평활, True Range, Typical Price, 표준편차, rolling 최고/최저 등)은 **§0 공유 프리미티브**에 단 한 번만 정의하고, 각 지표는 이를 **참조**한다. 지표 본문에는 그 지표 고유의 계산만 기술한다.
 > **표기 규약**: `C`=종가, `O`=시가, `H`=고가, `L`=저가, `V`=거래량, `P`=대상 시계열(문맥상 대개 종가), 아래첨자 `t`=현재 봉, `t-1`=직전 봉. `n`=기간(period).
 
@@ -609,6 +609,33 @@ Lower  = SMA( L · (1 − 4·Ratio), n )
 - `Ratio_t`는 봉 범위를 고가와 저가의 합으로 나눈 값이므로 중간가 `HL2`(§0.1) 대비 범위 비율의 절반이다. 원문이 중간가로 나눈 뒤 2를 곱하는 형태를 쓴 것과 위 계수 `4`가 대응하는 지점이 여기다.
 - 밴드는 중간선과 정확히 등거리가 아니다. 원저자는 상·하단이 20봉 단순이동평균에서 같은 거리에 놓인다고 서술하지만, 위 식은 상단을 고가에서 위로, 하단을 저가에서 아래로 벌리므로 두 거리가 일반적으로 다르다. 이 표준은 서술이 아니라 원문 식을 채택한다.
 
+### 3.13 볼린저 밴드 돌파 (Bollinger Breakout)
+중복 제거: Bollinger Bands(§3.10)의 Middle, Upper, Lower를 그대로 쓰고 판정 출력 둘을 더한다.
+```
+Middle_t = SMA(C, n)_t                                  (n=50)
+σ_t      = StDev(C, n)_t                                (모표준편차, 분모 n)
+Upper_t  = Middle_t + k·σ_t                             (k=1)
+Lower_t  = Middle_t − k·σ_t
+Trend_0  = 0
+Trend_t  = +1          Middle_t > Middle_{t-1}
+           −1          Middle_t < Middle_{t-1}
+           Trend_{t-1} 그 밖(같은 값, 또는 둘 중 하나가 미정의)
+Breakout_0 = 0
+Breakout_t = +1   C_{t-1} ≤ Upper_{t-1} 이고 C_t > Upper_t
+             −1   C_{t-1} ≥ Lower_{t-1} 이고 C_t < Lower_t
+              0   그 밖(비교에 쓰는 값 중 하나라도 미정의인 경우 포함)
+```
+- 출력 이름: `middle`, `upper`, `lower`, `trend`, `breakout`. `trend`와 `breakout`은 `+1`, `−1`, `0` 셋 중 하나다. 2배 밴드, %B, BandWidth는 내지 않는다.
+- 같은 값 규칙: 중심선이 앞 봉과 같으면 추세는 앞 값을 유지하고, 한 번도 정해지지 않았으면 0을 유지한다. 돌파의 앞 봉 조건은 등호를 포함하고 판단 봉 조건은 엄격하다. `σ ≥ 0`, `k > 0`이므로 `Upper ≥ Lower`이고 `+1`과 `−1`의 조건이 함께 참일 수 없다.
+- 평탄 창: 종가가 모두 같은 창에서는 수학적으로 `σ = 0`이고 `Upper = Lower = Middle = C`라 돌파가 아니다. 그러나 이동합과 Welford 모멘트로 계산한 값은 그 창 앞의 이력이 남긴 반올림 잔차를 가진다. 예를 들어 종가 99 50개 뒤 100 120개에서 130번째 봉의 계산값은 Middle 100, Upper 100.00000031449571, Lower 99.99999968550429, Trend +1이다. 같은 봉을 평탄 구간 시작부터 새로 계산하면 세 값이 모두 100이고 Trend는 0이다.
+- 시작부터 평탄한 계열의 반올림 잔차: 앞선 가격 움직임이 없어도 이동합의 반올림은 잔차를 남길 수 있다. 종가가 처음부터 모두 5.119인 51봉에서 `t = 49`의 세 값은 모두 5.119이고 `t = 50`의 세 값은 모두 5.118999999999999다. 밴드 폭은 두 봉 모두 0이지만 Middle이 한 ulp 내려가 Trend가 −1이 되고, `C_{49} = 5.119 ≤ Upper_{49} = 5.119`이고 `C_{50} = 5.119 > Upper_{50} = 5.118999999999999`이라 Breakout이 +1이다. 그 뒤 같은 종가가 이어지는 동안 Breakout은 0이고 Trend는 −1을 유지한다. 따라서 종가가 바뀌지 않는 계열에서도 계산값으로는 추세와 돌파가 나올 수 있다.
+- 판정은 계산값으로 한다. 위 두 경우처럼 반올림 잔차가 만드는 추세와 돌파를 따로 걸러 내지 않는다. 이 정의를 고른 연구 코드가 같은 산술로 같은 값을 내므로, 이 표준은 연구 코드와의 일치를 위해 그 동작을 그대로 둔다. 평탄 창에서 밴드 폭을 0으로 만들거나 잔차를 무시하는 규칙을 더하면 연구 코드와 값이 달라진다.
+- warm-up: Middle, Upper, Lower는 처음 `n − 1`봉이 미정의다. Trend와 Breakout은 미정의 대신 0이다. 0은 "아직 정해지지 않음"과 "돌파 없음"이라는 정의의 값이므로 §0.11의 NaN 유지 권장의 예외다. 판정에 필요한 값이 모두 있는 첫 봉은 `t = n`이고 최소 이력은 `n + 1`봉(n=50에서 51봉)이다.
+- 미정의 종가: 종가가 미정의인 봉이 있으면 그 봉부터 `n`봉 동안 Middle, Upper, Lower가 미정의다. 그동안 Trend는 앞 값을 유지하고, Breakout은 그 `n`봉과 바로 다음 한 봉(앞 봉 밴드가 미정의인 봉)에서 0이다. 입력 종가는 유한해야 하며 무한대 종가에 대한 값은 정의하지 않는다.
+- 이력 의존: Trend는 같은 값에서 앞 값을 유지하므로 계산을 시작한 봉에 따라 달라질 수 있다. 시작 뒤 중심선이 한 번도 움직이지 않았으면 0이다. 이동합과 모멘트가 시작 봉부터 반올림 잔차를 나르며 그 잔차는 앞 이력의 크기에 따라 커질 수 있으므로, 시작 봉이 다른 두 계산의 값 사이에는 오차 한계가 없다. 예를 들어 종가 `1e8` 하나 뒤 `1e-8` 52개의 마지막 봉 Upper는 처음부터 계산하면 약 `0.2828`, 첫 `1e-8`부터 계산하면 약 `1e-8`이다. 같은 값이 보장되는 것은 같은 순서의 같은 입력을 같은 첫 봉부터 계산할 때뿐이다. 시작 봉이 다른 두 계산도 종가가 바뀌지 않는 계열처럼 같은 값을 낼 수 있지만 보장되지 않는다.
+- 입력과 매개변수의 범위: 종가는 유한한 양수여야 한다. 계산이 float 범위 안에 머무는 충분 조건은, 이 절의 배수 `k = 1`에서 모든 종가가 `1e150` 이하인 것이다. 다른 `k`에서는 `k·σ`가 float 범위를 넘을 수 있어 이 조건만으로는 충분하지 않다. 배수 `k`는 유한한 양수여야 한다. 이 범위 밖의 종가에 대해서는 값을 정의하지 않는다. 계산값은 밴드가 Middle에 붙은 유한한 값일 수도, 비유한일 수도 있다.
+- 출처: 원저자 1차 출처가 없다. 이 저장소의 근사안 비교 연구가 고른 정의를 issue #64의 결정(2026-12-08)으로 채택한 것이다(§13의 28번). 그 연구의 표본 외 판정은 "양수이나 불확실"이다.
+
 ## §4. Volume 계열 (★4↑)
 
 ### 4.1 OBV — On-Balance Volume (Joseph Granville, 1963) ★★★★★
@@ -1153,6 +1180,7 @@ graph LR
 
     STD --> RVIvol
     STD --> Bollinger
+    Bollinger --> BollingerBreakout["Bollinger Breakout"]
 
     HHLL --> Stochastic --> SchaffTC
     MACD --> SchaffTC
@@ -1183,7 +1211,7 @@ graph LR
 |---|---|---|
 | §1 Trend / MA | DEMA, TEMA, T3, HMA, ZLEMA, ALMA, KAMA, VIDYA, McGinley, Guppy, TRIMA | 11 |
 | §2 Momentum / Oscillator | RSI, Stochastic Fast, Stochastic Slow, StochRSI, MACD(+Hist), PPO, APO, TRIX, TSI, SMI, CMO, Williams %R, CCI, Ultimate Osc, AO, AC, Fisher, ConnorsRSI, QStick, Chande Forecast, DeMarker, DPO, Schaff TC, RVI(Ehlers), Laguerre RSI, PGO, KST, Coppock, Special K, BOP, IMI | 31 |
-| §3 Volatility | ATR, NATR, Bollinger Bands, %B, BandWidth, Keltner, Donchian, SuperTrend, Chandelier, Ulcer, RVI(Dorsey), Chaikin Vol, Mass Index, Acceleration Bands | 14 |
+| §3 Volatility | ATR, NATR, Bollinger Bands, %B, BandWidth, Keltner, Donchian, SuperTrend, Chandelier, Ulcer, RVI(Dorsey), Chaikin Vol, Mass Index, Acceleration Bands, Bollinger Breakout | 15 |
 | §4 Volume | OBV, A/D Line, Chaikin Osc, CMF, MFI, Force Index, EMV, Klinger, NVI, PVI | 10 |
 | §5 Trend Strength | DMI/ADX 시스템, Vortex, Aroon, Choppiness, QQE, RWI | 6 |
 | §6 Bill Williams | Alligator, Fractals, Gator, Market Facilitation Index | 4 |
@@ -1191,16 +1219,18 @@ graph LR
 | §8 Cycle / Ehlers | MAMA/FAMA, Center of Gravity, Roofing Filter, Sinewave/ITrend, HT_DCPERIOD, HT_DCPHASE, HT_PHASOR, HT_TRENDMODE | 8 |
 | §9 기타 시스템 | Parabolic SAR, Ichimoku, Elder Ray, Elder Impulse, TD Sequential, Woodies CCI | 6 |
 | §9.7 Statistics / Regression | BETA, CORREL | 2 |
-| **합계** | | **95** |
+| **합계** | | **96** |
 
-> 세는 규칙 명시: 위 표는 "시스템/지표 단위"로 **95개**(11+31+14+10+6+4+3+8+6+2=95)를 수록한다.
+> 세는 규칙 명시: 위 표는 "시스템/지표 단위"로 **96개**(11+31+15+10+6+4+3+8+6+2=96)를 수록한다.
 > 이번에 §8에서 확정하거나 신설한 제목은 §8.1과 §8.4부터 §8.9까지 일곱이지만 **집계가 늘어난 것은 넷**이다. MAMA/FAMA(§8.1)와 Sinewave/ITrend(§8.4)는 이전부터 집계에 있던 항목이고 이번에 계산 원본만 확정했으므로 다시 세지 않는다. §8.5 공통 Hilbert 전단은 여러 지표가 공유하는 계산 단계이지 독립 지표가 아니므로 세지 않는다. §8.4의 `HT_SINE`과 `HT_TRENDLINE`은 함수가 둘이지만 Sinewave/ITrend 한 항목으로 센다. 따라서 새로 더해진 넷은 HT_DCPERIOD, HT_DCPHASE, HT_PHASOR, HT_TRENDMODE다.
-> - DMI/ADX를 구성요소(+DI, −DI, ADX, ADXR) 4개로 펼치면 3개가 늘어 98개다.
-> - Bollinger를 밴드 1개로 묶고 %B·BandWidth를 파생으로 빼면 2개가 줄어 93개다.
-> - Stochastic의 Fast와 Slow를 한 시스템으로 묶으면 1개가 줄어 94개다. §2.2는 둘을 별개로 세고 별개로 등록한다.
-> - ATR과 NATR을 한 항목으로 묶으면 1개가 줄어 94개다. §3.11은 NATR을 독립 지표로 센다.
-> - `HT_SINE`과 `HT_TRENDLINE`을 별개로 세면 1개가 늘어 96개다. §8.4는 둘을 한 항목으로 센다.
-> - MACD와 MACD Histogram을 분리하면 1개가 늘어 96개다.
+> - DMI/ADX를 구성요소(+DI, −DI, ADX, ADXR) 4개로 펼치면 3개가 늘어 99개다.
+> - Bollinger를 밴드 1개로 묶고 %B·BandWidth를 파생으로 빼면 2개가 줄어 94개다.
+> - Stochastic의 Fast와 Slow를 한 시스템으로 묶으면 1개가 줄어 95개다. §2.2는 둘을 별개로 세고 별개로 등록한다.
+> - ATR과 NATR을 한 항목으로 묶으면 1개가 줄어 95개다. §3.11은 NATR을 독립 지표로 센다.
+> - `HT_SINE`과 `HT_TRENDLINE`을 별개로 세면 1개가 늘어 97개다. §8.4는 둘을 한 항목으로 센다.
+> - MACD와 MACD Histogram을 분리하면 1개가 늘어 97개다.
+>
+> §3.13 볼린저 밴드 돌파는 §3.10의 밴드를 그대로 쓰지만 판정 출력 둘을 더한 별개 지표로 1개로 센다.
 >
 > **crypto 미수록(의도적 제외)**: Wilder의 Swing Index / ASI / CSI / Volatility Stop은 ★5이나 암호화폐 적용성이 낮아 제외했다. Swing Index·ASI는 "limit move" 파라미터가 무기한 시장에 정의되지 않고, Volatility Stop은 §3.5 Chandelier Exit(ATR 스톱)로 사실상 대체된다. 필요 시 별도 추가 가능.
 
@@ -1249,7 +1279,8 @@ QQE, Roofing Filter, Special K는 TA-Lib v0.7.1에 대응 계산 함수가 없�
 24. J. J. Payne, "A Better Way to Smooth Data", *Technical Analysis of Stocks & Commodities*, 1989년 10월. — 삼각가중(TRIMA, §1.11). 위 5번 Kaufman의 "Triangular Weighting" 절이 이 글을 1차 출처로 인용한다.
 25. John Forman, "Cross-Market Evaluations With Normalized Average True Range", *Technical Analysis of Stocks & Commodities* V.24:5, 2006년 5월, 60–63쪽. — NATR(§3.11)
 26. Price Headley, *Big Trends in Trading: Strategies to Master Major Market Moves*, Wiley, 2002, 7장. — Acceleration Bands(§3.12)
-27. Trading Technologies, X_STUDY "Absolute Price Oscillator" 정의 문서. — APO(§2.28). 원저자를 세울 수 있는 1차 출처가 아니라, 이동평균 종류를 사용자 파라미터로 남긴 문서화된 정의로서 인용한다. APO는 이 명세서에서 1차 출처가 없는 유일한 항목이다.
+27. Trading Technologies, X_STUDY "Absolute Price Oscillator" 정의 문서. — APO(§2.28). 원저자를 세울 수 있는 1차 출처가 아니라, 이동평균 종류를 사용자 파라미터로 남긴 문서화된 정의로서 인용한다. APO와 §3.13 볼린저 밴드 돌파는 이 명세서에서 원저자 1차 출처가 없는 두 항목이다.
+28. issue #64 결정 기록(2026-12-08)과 PR #98의 근사안 비교 연구 보고서 `docs/research/orange-approximation-report.md`(main `1165f11`). — 볼린저 밴드 돌파(§3.13). 원저자 1차 출처가 아니라 이 저장소의 연구가 고른 근사 정의이며 표본 외 효과는 '불확실'로 판정되었다.
 
 ## §14. 부록 A — 추가 참조 프리미티브
 

@@ -1210,3 +1210,305 @@ def test_live_session_keeps_a_caller_supplied_protection_over_the_declaration() 
 
     assert service._money_management is not None
     assert service._money_management.resolved_config()["atr_stop_multiple"] == 2.5
+
+
+# Issue #65 registers Bollinger Breakout(multiplier=1.0,period=50). The live service
+# always resolves in `auto` mode, so the entry reaches it only through a strategy that
+# declares it. The probes below declare it and record what they receive; nothing in
+# them decides anything.
+_BREAKOUT_DESCRIPTOR: dict[str, object] = {
+    "name": "Bollinger Breakout",
+    "params": {"period": 50, "multiplier": 1.0},
+}
+_BREAKOUT_KEY_1H = "bollinger_breakout:multiplier=1,period=50@1h"
+
+
+class _BreakoutProbeStrategy(_ProbeStrategy):
+    observed_indicators: ClassVar[list[dict[str, object]]] = []
+    DECLARED_TIMEFRAME: ClassVar[str | None] = None
+    MIN_HISTORY: ClassVar[int] = 1
+
+    @classmethod
+    def get_metadata(cls) -> StrategyMetadata:
+        metadata = super().get_metadata()
+        descriptor = dict(_BREAKOUT_DESCRIPTOR)
+        if cls.DECLARED_TIMEFRAME is not None:
+            descriptor["timeframe"] = cls.DECLARED_TIMEFRAME
+        metadata.required_indicators = [descriptor]
+        metadata.min_history = cls.MIN_HISTORY
+        return metadata
+
+    def analyze(
+        self,
+        market_data: dict[str, object],
+        current_position: Position | None,
+    ) -> None:
+        del current_position
+        indicators = market_data["indicators"]
+        assert isinstance(indicators, Mapping)
+        type(self).observed_indicators.append(dict(indicators))
+        return None
+
+
+class _AgedBreakoutProbeStrategy(_BreakoutProbeStrategy):
+    observed_indicators: ClassVar[list[dict[str, object]]] = []
+    MIN_HISTORY: ClassVar[int] = 60
+
+
+class _UpperBreakoutProbeStrategy(_BreakoutProbeStrategy):
+    observed_indicators: ClassVar[list[dict[str, object]]] = []
+    DECLARED_TIMEFRAME: ClassVar[str | None] = "4h"
+
+
+def _breakout_batch(candles: list[Candle]) -> dict[str, float]:
+    spec = DEFAULT_REGISTRY.get("Bollinger Breakout", {"period": 50, "multiplier": 1.0})
+    return cast(list[dict[str, float]], spec.compute_vectorized(candles))[-1]
+
+
+def _with_nan_close(candles: list[Candle], index: int) -> list[Candle]:
+    changed = list(candles)
+    original = changed[index]
+    changed[index] = Candle(
+        symbol=original.symbol,
+        exchange=original.exchange,
+        timeframe=original.timeframe,
+        open_time=original.open_time,
+        close_time=original.close_time,
+        open=original.open,
+        high=original.high,
+        low=original.low,
+        close=float("nan"),
+        volume=original.volume,
+        quote_volume=original.quote_volume,
+        trade_count=original.trade_count,
+    )
+    return changed
+
+
+def _upper_breakout_candles(nan_index: int | None) -> list[Candle]:
+    upper = [
+        Candle(
+            symbol="BTCUSDT",
+            exchange="binance",
+            timeframe="4h",
+            open_time=_BASE + timedelta(hours=4 * index),
+            close_time=_BASE + timedelta(hours=4 * (index + 1)),
+            open=200.5 + (index % 7),
+            high=210.5 + (index % 7),
+            low=190.5 + (index % 7),
+            close=200.5 + (index % 7),
+            volume=40.0,
+            quote_volume=None,
+            trade_count=None,
+        )
+        for index in range(60)
+    ]
+    return upper if nan_index is None else _with_nan_close(upper, nan_index)
+
+
+def _crossing_candles() -> list[Candle]:
+    """Fifty-one closes of 100.0, then 200.0 and 50.0: an upward then a downward break."""
+    closes = [100.0] * 51 + [200.0, 50.0]
+    return [
+        Candle(
+            symbol="BTCUSDT",
+            exchange="binance",
+            timeframe="1h",
+            open_time=_BASE + timedelta(hours=index),
+            close_time=_BASE + timedelta(hours=index + 1),
+            open=close,
+            high=close + 1.0,
+            low=close - 1.0,
+            close=close,
+            volume=10.0,
+            quote_volume=1_000.0,
+            trade_count=5,
+        )
+        for index, close in enumerate(closes)
+    ]
+
+
+class _EmittingBreakoutProbeStrategy(_ProbeStrategy):
+    """Declare EMA(9) and the new entry, and emit a signal at every decision."""
+
+    @classmethod
+    def get_metadata(cls) -> StrategyMetadata:
+        metadata = super().get_metadata()
+        metadata.required_indicators = [
+            {"name": "EMA", "params": {"period": 9}},
+            dict(_BREAKOUT_DESCRIPTOR),
+        ]
+        return metadata
+
+
+def _persisted_signals(
+    indicators: IndicatorRegistry,
+) -> tuple[list[PersistedSignal], list[PersistedSignal]]:
+    """Return what one start and one poll stored and what they published."""
+    values = _candles(11)
+    feed = _Feed(values[:10])
+    sink = _Sink()
+    queue = _Queue()
+    service = SignalGenerationService(feed, _manager(), sink, indicators=indicators, queue=queue)
+    service.start(_config(), values[9].close_time)
+    feed.values.append(values[10])
+    service.poll(values[10].close_time)
+    return list(sink.values), list(queue.values)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "ok",
+        "seed_nan",
+        "poll_nan",
+        "other_nan",
+        "other_old_nan",
+        "short",
+        "aged_nan",
+        "unchanged",
+        "crossing",
+        "retry_after_nan",
+    ],
+)
+def test_live_bollinger_breakout_start_and_poll_paths(case: str) -> None:
+    for probe in (_BreakoutProbeStrategy, _AgedBreakoutProbeStrategy, _UpperBreakoutProbeStrategy):
+        probe.observed_indicators.clear()
+
+    if case == "unchanged":
+        breakout = DEFAULT_REGISTRY.get("Bollinger Breakout", {"period": 50, "multiplier": 1.0})
+        without_entry = IndicatorRegistry()
+        for spec in DEFAULT_REGISTRY.list():
+            if spec.identifier != breakout.identifier:
+                without_entry.register(spec)
+        stored, published = _persisted_signals(DEFAULT_REGISTRY)
+        assert len(stored) == 2
+        assert len(published) == 2
+        assert (stored, published) == _persisted_signals(without_entry)
+        return
+
+    if case == "retry_after_nan":
+        # A failed poll leaves the service retrying the same candle and failing again,
+        # and the next candle asks for a rewarm; nothing is stored or published in
+        # between. A rewarm whose 51 seeded candles still hold the NaN candle fails, and
+        # the first explicit rewarm whose seed has left it behind succeeds. A feed that
+        # corrects the bad candle in place, and the runner that stops rewarming after a
+        # failed rewarm, are service defects recorded separately and are not pinned here.
+        #
+        # Two steps depend on the new entry. `auto` resolves it before EMA(period=9), so
+        # the poll message names it; with EMA(9) alone the message names EMA(period=9).
+        # And EMA(9) alone warms up again at the 103rd candle boundary, so that rewarm
+        # would already succeed instead of failing.
+        values = _candles(105)
+        bad = _with_nan_close(values, 52)
+        feed = _Feed(values[:52])
+        sink = _Sink()
+        queue = _Queue()
+        service = SignalGenerationService(
+            feed, _manager(_EmittingBreakoutProbeStrategy), sink, queue=queue
+        )
+        service.start(_config(), values[51].close_time)
+        assert (len(sink.values), len(queue.values)) == (1, 1)
+        feed.values.append(bad[52])
+        for _ in range(2):
+            with pytest.raises(
+                ValueError,
+                match=(
+                    r"indicator Bollinger Breakout\(multiplier=1\.0,period=50\) "
+                    r"emitted a non-finite value"
+                ),
+            ):
+                service.poll(values[52].close_time)
+            assert (len(sink.values), len(queue.values)) == (1, 1)
+        feed.values.append(values[53])
+        with pytest.raises(SignalStateRecoveryRequired):
+            service.poll(values[53].close_time)
+        assert (len(sink.values), len(queue.values)) == (1, 1)
+
+        with pytest.raises(ValueError, match="did not warm up"):
+            service.rewarm(values[53].close_time)
+        assert (len(sink.values), len(queue.values)) == (1, 1)
+
+        feed.values.extend(values[54:105])
+        # At the 103rd candle boundary the NaN candle sits 51 candles before the last
+        # seeded candle, so the middle band before it is still NaN.
+        with pytest.raises(ValueError, match="did not warm up"):
+            service.rewarm(values[103].close_time)
+        assert (len(sink.values), len(queue.values)) == (1, 1)
+        service.rewarm(values[104].close_time)
+        assert (len(sink.values), len(queue.values)) == (2, 2)
+        return
+
+    if case in {"other_nan", "other_old_nan"}:
+        execution = _candles(240)
+        upper = _upper_breakout_candles(59 if case == "other_nan" else 9)
+        service = SignalGenerationService(
+            _MultiTimeframeFeed(execution, upper),
+            _manager(_UpperBreakoutProbeStrategy),
+            _Sink(),
+        )
+        message = "non-finite" if case == "other_nan" else "did not warm up"
+        with pytest.raises(ValueError, match=message):
+            service.start(_config(), execution[-1].close_time)
+        return
+
+    if case == "aged_nan":
+        values = _with_nan_close(_candles(61), 0)
+        service = SignalGenerationService(
+            _Feed(values), _manager(_AgedBreakoutProbeStrategy), _Sink()
+        )
+        service.start(_config(), values[-1].close_time)
+        received = _AgedBreakoutProbeStrategy.observed_indicators[-1][_BREAKOUT_KEY_1H]
+        assert received == _breakout_batch(values)
+        return
+
+    if case == "crossing":
+        # The start decides index 51, whose close 200 breaks above the upper band
+        # (the previous 50 closes were flat at 100), and the poll decides index 52,
+        # whose close 50 breaks below the lower band of the window that holds the 200.
+        values = _crossing_candles()
+        feed = _Feed(values[:52])
+        service = SignalGenerationService(feed, _manager(_BreakoutProbeStrategy), _Sink())
+        service.start(_config(), values[51].close_time)
+        started = _BreakoutProbeStrategy.observed_indicators[-1][_BREAKOUT_KEY_1H]
+        assert started == _breakout_batch(values[:52])
+        assert cast(dict[str, float], started)["breakout"] == 1.0
+        feed.values.append(values[52])
+        service.poll(values[52].close_time)
+        polled = _BreakoutProbeStrategy.observed_indicators[-1][_BREAKOUT_KEY_1H]
+        assert polled == _breakout_batch(values)
+        assert cast(dict[str, float], polled)["breakout"] == -1.0
+        return
+
+    values = _candles(53)
+    history = values[:51] if case == "short" else values[:52]
+    if case == "seed_nan":
+        history = _with_nan_close(history, 50)
+    feed = _Feed(history)
+    service = SignalGenerationService(feed, _manager(_BreakoutProbeStrategy), _Sink())
+
+    if case == "short":
+        with pytest.raises(
+            ValueError,
+            match=r"insufficient finalized history: requires 52, got 51",
+        ):
+            service.start(_config(), history[-1].close_time)
+        return
+    if case == "seed_nan":
+        with pytest.raises(ValueError, match="did not warm up"):
+            service.start(_config(), history[-1].close_time)
+        return
+
+    service.start(_config(), history[-1].close_time)
+    started = _BreakoutProbeStrategy.observed_indicators[-1][_BREAKOUT_KEY_1H]
+    assert started == _breakout_batch(history)
+    if case == "poll_nan":
+        feed.values.extend(_with_nan_close(values, 52)[52:])
+        with pytest.raises(ValueError, match="non-finite"):
+            service.poll(values[52].close_time)
+        return
+
+    feed.values.append(values[52])
+    service.poll(values[52].close_time)
+    polled = _BreakoutProbeStrategy.observed_indicators[-1][_BREAKOUT_KEY_1H]
+    assert polled == _breakout_batch(values)

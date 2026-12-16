@@ -157,14 +157,14 @@ def test_follow_up_catalog_preserves_all_6_not_yet_registered_items() -> None:
         + systems.FOLLOW_UP_INDICATORS
         + donchian.FOLLOW_UP_INDICATORS
     )
-    # The standard carries 95 systems, and the registered ones plus this catalog must
-    # account for all of them. How many of the 95 a category has taken is stated in
+    # The standard carries 96 systems, and the registered ones plus this catalog must
+    # account for all of them. How many of the 96 a category has taken is stated in
     # that category's own module, so implementing an indicator moves one number in one
     # owner's file instead of a shared constant here. The counts differ from the
     # number of registered names where the standard says they should: EMA and Volume
-    # SMA are §0 primitives outside the 95, and Bollinger Bands is counted there as
+    # SMA are §0 primitives outside the 96, and Bollinger Bands is counted there as
     # three systems rather than one.
-    assert len(follow_up) == 95 - REGISTERED_STANDARD_SYSTEMS
+    assert len(follow_up) == 96 - REGISTERED_STANDARD_SYSTEMS
     assert len(set(follow_up)) == len(follow_up)
     assert set(follow_up) == {
         "McClellan Oscillator",
