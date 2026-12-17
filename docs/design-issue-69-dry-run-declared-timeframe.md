@@ -1103,6 +1103,314 @@ M14~M21은 제품 코드를 잠시 바꾸는 파괴이며 7단계에서만 하�
 - Codex 설계 검토와 코드 리뷰가 Blocking 0이다.
 - 7단계 인수 시험 기록이 8.2절의 파괴마다 결과와 판정을 적고, 모든 파괴를 되돌렸다.
 
+## 11. 추가 능력 항목: series는 그 계열에서 가장 긴 warm-up만큼만 데운다
+
+### 11.0 근거, 분류, 기준
+
+- 근거: `.claude/OBJECTIVE.md`의 "Decisions (user, 2026-12-17, after rerun 2)" 3("indicator series are warmed only for the longest warm-up"라는
+  능력 항목을 행동 시험과 함께 더한다, 엔진, 체결, 자금관리, Evidence 제품 코드는 바꾸지 않는다). 같은 결정 1이 승인 행 ROW B(지표 warm-up
+  51봉)를 이번 회차에 승인했고 플랫폼 동작은 바꾸지 않는다. 이 절은 그 동작을 기록할 뿐이다.
+- 기준 커밋: HEAD `1773945`. 이 절의 줄 번호는 모두 이 커밋 기준이다. 앞 절(0~10절)의 줄 번호는 `86fe3c4` 기준이며 이 절은 그것을 고치지
+  않는다.
+- 분류: **money-path 아님.** 바뀌는 파일은 서술 목록 `services/core-lib/core_lib/capabilities.py`(항목 하나)와 시험 파일
+  `services/backtest-service/tests/test_engine_and_harness.py`(끝에 시험 하나와 fixture)뿐이다. `capabilities.py`는 런타임에 아무도 import하지
+  않는다(`capabilities.py` 모듈 docstring 24행). 0.1절의 판정과 같은 근거다. 설계 Opus 5.5 high, Codex 설계 검토와 코드 리뷰 `gpt-6.2-sol`
+  high, 구현 Sonnet 5.5 high, QA Haiku 5.5 low, 인수 시험 Opus 5.5 high.
+- **멈춤 조건 검사 결과: 해당 없음.** Engine, 체결, 자금관리, Evidence 코드를 바꾸지 않는다.
+- probe(모두 `<S>/probes/`, 저장소 파일을 바꾸지 않음, Evidence는 임시 디렉터리, 데이터베이스 연결 없음). probe는 시험 파일을
+  `importlib`로 읽어 그 도우미(`_probe_candles`, `_run_liquidation_probe`, `_run_paired_fixture`, `_TurtleDailyFeed`, `_vessel_manager`,
+  `_assert_six_checks_pass`)를 그대로 썼다. 결과는 관찰이고 보장은 11.6절의 시험이 만든다.
+
+| 파일 | 하는 일 |
+|---|---|
+| `warmup_probe.py` | 물결 모양 1h fixture(warm-up 후보 120봉, 평가 6봉)에서 실제 Engine을 세 번 돌린다: Bollinger Breakout(50, 1.0)과 RSI(14)를 선언하고 `min_history` 1, 같은 선언에 `min_history` 120, RSI(14)만 선언하고 `min_history` 1. 셋 다 정책은 `signal-exit-atr`(ATR(14)). 전략이 받은 `candles` 길이와 series 값을, 등록된 state를 앞 봉 14, 15, 51, 120개로 seed한 값과 비교한다 |
+| `warmup_probe2.py` | (1) 오르다 평평해지는 fixture에서 이어지는 추세 출력, (2) paired fixture에 4h EMA(9)를 더한 실행, (3) 일봉 40개의 Turtle N |
+| `warmup_probe3.py` | (2)에서 `Engine._load_histories`가 받은 계열별 warm-up 수 |
+| `warmup_probe4.py` | 인공 4h 경로(`synthetic_candles("4h")`)에서 RSI(14)와 ATR(14)를 51봉과 320봉으로 seed했을 때의 차이와 줄어드는 속도 |
+| `warmup_probe5.py` | Evidence `INDICATOR_DEFINITION.min_history`, series 선언에 키를 더한 경우와 실행 설정에 warm-up 필드를 넣은 경우의 거부, 한 실행의 시간 |
+
+### 11.1 지금 잘못된 것
+
+| # | 내용 | 근거 |
+|---|---|---|
+| P4 | 능력 목록에 warm-up 길이의 규칙이 없다. Engine은 계열마다 가장 긴 요구만큼의 봉만 남겨 모든 series를 그 봉으로 seed하고, 더 긴 이력을 요청할 series 단위의 선언이 없다. 그래서 Wilder 평활 RSI와 ATR처럼 앞 값을 이어 가는 series는 연구가 계속 계산한 값과 실행 첫머리에서 다를 수 있다. Agent 산출물의 차이 기록표는 이 행을 "[근사함] ... series마다 길게 데우는 선언이 없고 이 제약을 적은 능력 항목도 없다(막힘으로 보고)"로 적었다. | `capabilities.py` 123~656행(어느 id도 warm-up 길이를 다루지 않음, `grep -n "warm" capabilities.py` 결과 없음), `bollinger_band_breakout.py` 27~31행 |
+
+### 11.2 확인한 사실
+
+| # | 종류 | 확인 내용 | 근거 | 결과 |
+|---|---|---|---|---|
+| V33 | 코드 | 계열별 warm-up 수 | `engine.py` `Engine.run` 445~460행(`required_indicators`가 전략 선언과 `_strategy_timeframe_policy_indicators()`를 합침), 486행, `_warmups_by_stream` 1930~1952행, `_strategy_timeframe_policy_indicators` 2093~2105행 | 키는 `(symbol, timeframe)`이다. 값은 다음 가운데 가장 큰 것이다. (1) 실행 계열 `(symbol, config.timeframe)`에 전략의 `metadata.min_history`. 다른 계열에는 들어가지 않는다. (2) 해석된 series spec 각각의 `resolved.min_history`(등록부 spec의 `min_history`)를 그 spec의 계열에. paired series는 참조 심볼 계열에도 같은 값을 둔다. (3) 정책의 `required_indicators()` 각각의 `requirement.min_history`를 그 계열에(`"strategy"`는 실행 시간대로 바꿈). 해석된 spec에는 정책이 실행 시간대로 요구하는 series(예: `signal-exit-atr`과 `manual`의 ATR)가 들어 있다(445~460행). 그러니 정책의 ATR은 (2)와 (3) 두 번 셈해지고, 일봉 Turtle 요구(`timeframe="1d"`)는 spec이 아니어서 (3)으로만 셈해진다. 해석된 spec은 `indicator_mode`에 따라 전략 선언(`auto`), 실행 설정의 `explicit_indicators`(`explicit`), 등록부 전체 지표와 선언된 패턴(`all`)이다(`core_lib/series_resolution.py` `resolve_series_specs` 192~253행). |
+| V34 | 코드 | 이력 읽기와 잘라내기 | `engine.py` `_load_histories` 1954~1980행, `_short_warmups` 1982~2006행, `_warmup_span` 2008~2014행, `_read_histories` 2016~2040행, `Engine.run` 487~495행 | `_read_histories`는 키마다 `feed.candles(symbol, timeframe, config.end)`를 한 번 읽고, `close_time <= config.start`인 봉을 warm-up 후보로 둔다. 후보가 V33의 수보다 적은 계열이 있으면 `ValueError("insufficient warm-up history: ...")`로 실행을 거부한다. 그다음 `Engine.run` 489~492행이 계열마다 후보의 **마지막 V33 수만큼만** `_series_preloads`로 남긴다(`preload[-self._required_warmups[stream]:]`). 피드가 더 오랜 이력을 주어도 그 앞 봉은 warm-up에 쓰이지 않는다. 전체 이력은 `_series_histories`에 남고 평가 구간의 봉과 다른 시간대 series의 다음 봉을 고르는 데 쓰인다(`_series_positions` 496~499행, `_update_indicators` 2280~2318행). |
+| V35 | 코드 | series를 seed하는 봉 | `engine.py` `preload` 587~623행, `step_close` 683~700행, `_prepare_indicator_states` 2083~2091행; `core_lib/indicators/momentum.py` `RSIState.seed` 149~152행, `core_lib/indicators/volatility.py` `ATRState.seed` 80~84행, `BollingerBreakoutState.seed` 1194~1207행 | paired가 아닌 series는 모두 자기 계열의 `_series_preloads`로 seed한다. 실행 시간대 series는 `seed(preload)`, 다른 시간대 series는 `seed(preload[:-1])` 뒤 `update(preload[-1])`이다(같은 봉들). 각 state의 `seed`는 상태를 비우고 받은 봉을 처음부터 넣는다. 그러니 계열 안의 series는 자기 등록 warm-up과 무관하게 **같은 수의 봉**으로 seed된다. 전략이 받는 `candles`는 `self._confirmed = list(self._preload)`(589행)에서 시작해 봉마다 하나씩 늘어난다(689행, 694행). |
+| V36 | 코드 | 두 예외 | `engine.py` `_prepare_paired_histories` 2054~2081행(2080행 `preloads[-resolved.min_history:]`), `_prepare_money_management_sources` 2122~2146행, `_turtle_n_from_daily` 2148~2159행; `core_lib/money_management/policies.py` `turtle_n_series` 95~130행 | paired series는 두 심볼의 봉을 마감 시각으로 짝지은 뒤 **자기** `min_history`만큼의 짝으로 seed한다. 계열의 가장 긴 warm-up을 쓰지 않는다. Turtle 일봉 N은 `_series_histories[(symbol, "1d")]`, 곧 피드가 이 실행에 돌려준 **모든** 일봉(잘라내지 않은 이력)에서 `turtle_n_series`로 계산한다. 그 계산은 처음 `period`개 TR의 평균에서 시작하는 Wilder 평활이므로, 이력의 시작이 바뀌면 N이 바뀐다. |
+| V37 | 코드 | 플랫폼 피드의 읽기 하한 | `engine.py` `_WARMUP_SPAN_FACTOR` 202~206행, `_load_histories` 1965~1973행, `_prepare_money_management_sources` 2138~2144행; `backtest_service/adapters/data_feed.py` `BacktestDataFeed.limit_history` 149~162행, `candles` 180~199행 | 피드가 `limit_history`를 가지면 Engine은 읽기 전에 하한을 `config.start − 4 × max(시간대 길이 × warm-up 수)`로 둔다. 그 하한으로 warm-up이 모자라거나 Turtle N이 시작 시각까지 없으면 하한을 풀고 다시 읽는다. 하한은 읽기 비용을 줄일 뿐이고 warm-up의 봉 수를 바꾸지 않는다(V34의 잘라내기가 그 뒤에 온다). Turtle N에서만 하한이 결과에 닿는다: 하한 뒤의 일봉만 읽히므로 N의 평활이 그 하한에서 시작한다. 이 하한을 단위 시험으로 고정한 시험은 없다(`grep -rn limit_history services/backtest-service/tests`는 `conftest.py`의 위임 하나뿐). |
+| V38 | 코드 | 더 긴 이력을 요청하는 다른 방법 | `core_lib/series/__init__.py` `series_descriptor_parts` 18~40행, `backtest_service/config/run_config.py` `RunConfig` 365~393행(368행 `extra="forbid"`), V33 | series 선언은 키가 정확히 `name`, `params`, 그리고 선택 `timeframe`이어야 한다. 다른 키는 `ValueError("series descriptor must contain exactly name, params, and optional timeframe")`이다. 실행 설정에는 warm-up이나 이력 길이 필드가 없고(`RunConfig.model_fields`에 `warm`이나 `history`가 든 이름이 없음) 알 수 없는 필드는 거부된다. 그러니 warm-up을 늘리는 방법은 V33의 세 원천뿐이다: 전략의 `min_history`(실행 계열의 모든 series에 함께 적용), 등록 warm-up이 더 긴 series를 그 계열에 선언하거나 실행 설정으로 더하기, 정책 요구의 `min_history`(정책 작성자의 몫). |
+| V39 | 코드 | Evidence가 적는 것 | `engine.py` `Engine.run` 542~543행(`warmup_start`, `warmup_candles`는 실행 계열의 `_preload`), `_record_indicator_definitions` 2247~2278행(`INDICATOR_DEFINITION.min_history`는 `spec.min_history`), `_record_source_snapshots` 2501~2509행(원천 스냅샷의 시작은 잘라낸 preload의 첫 봉) | Evidence는 series마다 **등록** warm-up을 적고, 실제로 seed한 봉 수는 실행 계열에 대해서만(`warmup_candles`) 적는다. 원천 스냅샷은 잘라낸 warm-up의 첫 봉에서 시작한다. |
+| V40 | 관찰 | V33~V35의 실제 Engine 동작 | `warmup_probe.py` | Bollinger Breakout(50, 1.0)과 RSI(14), `min_history` 1, `signal-exit-atr`: `warmup_candles` 51, `warmup_start` `_BASE − 51h`(1767045600000), 첫 평가 봉에서 `candles` 52개. 첫 평가 봉 RSI 82.0588951570698, ATR 2.826422870750471로 앞 51봉으로 seed한 state의 값과 같다. 120봉 seed라면 RSI 80.48287525139675, ATR 2.8167551487071165다. ATR 차이는 첫 봉 0.00967에서 여섯째 봉 0.00667로 줄어든다(2.798011340790955 대 2.791337117400695). 같은 선언에 `min_history` 120: `warmup_candles` 120, `candles` 121, RSI와 ATR이 120봉 seed 값과 같다. RSI(14)만 선언: `warmup_candles` 15, RSI 93.77051374710219, ATR 2.690116581632654로 둘 다 15봉 seed 값이다(정책의 ATR이 자기 14가 아니라 계열의 15로 seed됨; 14봉 seed라면 2.7659443877551024). 모두 `passed`. Bollinger Breakout의 중심선은 51봉, 52봉, 60봉 seed에서 100.51417800000002, 120봉 seed에서 100.51417800000003으로 부동소수점 끝자리만 다르다. 한 실행 약 0.1초. |
+| V41 | 관찰 | 이어지는 추세 출력 | `warmup_probe2.py` (1) | 후보 120봉이 오르는 60봉(`(100+i, 101+i, 99+i, 100.5+i)`) 뒤 평평한 60봉(`(159.5, 160, 159, 159.5)`), 평가 4봉도 평평. `min_history` 1(seed 51봉, 모두 평평): Bollinger Breakout `trend`가 네 평가 봉 모두 0.0(처음 값 그대로), ATR 1.0. `min_history` 120: `trend` 네 봉 모두 1.0(오르던 중심선이 남긴 값을 같은 중심선에서 이어 감), ATR 1.010883에서 1.008713으로 줄어듦. RSI는 둘 다 100.0. 둘 다 `passed`. |
+| V42 | 관찰 | paired 예외 | `warmup_probe2.py` (2), `warmup_probe3.py` | `_run_paired_fixture`에 `_PairedStrategy.get_metadata`가 4h EMA(9)를 더하게 하면 `_load_histories`가 받은 warm-up 수는 `{("BTCUSDT", "1h"): 1, ("BTCUSDT", "4h"): 9, ("ETHUSDT", "4h"): 2}`이고, `paired_probe@4h`의 `samples`는 처음 네 평가 봉에서 2.0, 2.0, 2.0, 3.0으로 EMA(9)를 더하지 않은 실행과 같다. `passed`. |
+| V43 | 관찰 | Turtle N은 모든 일봉에서 | `warmup_probe2.py` (3) | 일봉 40개(2025-11-22부터, 앞 20개는 폭 `1.0 + (i mod 7) × 1.5`, 뒤 20개는 폭 2.0, 시가와 종가 100, 고가와 저가는 100 ± 폭/2, 마지막 마감 2026-01-01 00:00)를 `_TurtleDailyFeed`로 주고 기존 `test_vessel_turtle_uses_only_prior_finalized_daily_n_and_records_plan`의 설정(`turtle`, `n_period` 20)으로 돌리면 진입 SIGNAL의 `money_management.volatility`가 3.174041395887976(`volatility_timestamp` 2026-01-01 00:00)이고, `turtle_n_series(일봉 40개, period=20)`의 그 시각 값과 같다. 시작 전 마지막 20개만으로 계산하면 2.0이다. `passed`. |
+| V44 | 관찰 | 이번 회차의 크기 | `warmup_probe4.py` | 인공 4h 경로에서 RSI(14)는 51봉 seed와 320봉 seed의 차이가 첫 평가 봉 0.00684, 스무째 봉 0.00459이고 160째 봉에서 1e-6 아래로 내려간다. ATR(14)는 0.00475, 0.00108, 115째 봉. 실제 BTC 4h 자료에서의 크기는 자료에 달려 있고 이 probe는 재지 않았다. |
+| V45 | 관찰 | 선언과 설정의 거부 | `warmup_probe5.py` | `series_descriptor_parts({"name": "RSI", "params": {"period": 14}, "min_history": 120})`는 V38의 `ValueError`. `RunConfig.model_validate({**_config().model_dump(), "warmup_candles": 120})`은 `ValidationError`(`extra_forbidden`, 위치 `("warmup_candles",)`). `INDICATOR_DEFINITION.min_history`는 `atr:period=14@1h` 14, `bollinger_breakout:multiplier=1,period=50@1h` 51, `rsi:period=14@1h` 15. |
+
+인공 경로 실행(단계 6)은 warm-up 후보가 320봉이므로(V3) 어떤 계열이든 warm-up 수가 320을 넘으면 V34의 `insufficient warm-up history`로
+`dry-run-error`가 된다. 전략 작성자가 `min_history`를 크게 잡을 때 알아야 하지만 진단 하네스의 성질이라 능력 문장에 넣지 않는다.
+
+### 11.3 결정
+
+| # | 결정 | 이유 | 버린 선택지 |
+|---|---|---|---|
+| D14 | 항목 id `series.warmup_is_the_longest_requirement`, 값 `"longest_requirement_per_stream"`, `BEHAVIOR`. 자리는 series 절의 `series.history_depth` 뒤, `candles.kinds` 앞. | series가 받는 입력의 성질이라 `series` 접두가 맞고, warm-up은 V33의 세 원천 가운데 가장 큰 값이 계열마다 정해진다는 것이 핵심이다. 값은 불변 문자열이고 배포된 정책 mode, 지표 이름, 패턴 이름이 아니다. | `run.` 접두(실행 범위가 아니라 series 입력). 값에 숫자나 지표 이름(재고 시험이 거부하거나 다른 전략에 틀림). |
+| D15 | 문장은 규칙, 그 결과(seed 길이가 같음, 더 긴 이력을 쓰지 않음, 모자라면 거부), 늘리는 방법이 셋뿐이라는 것, 창 series와 앞 값을 이어 가는 series의 차이, 두 예외(paired, Turtle N), Evidence가 적는 것을 적는다. | 제목만으로는 paired와 Turtle N에서 거짓이 된다(V36). 작성자가 연구와의 차이를 차이 기록표에 쓰려면 어느 series가 다를 수 있는지가 필요하다. Evidence의 `INDICATOR_DEFINITION.min_history`는 실제 seed 길이가 아니어서(V39) 검증하는 쪽이 오해할 수 있다. 모두 시험 T16이 관찰한다. | 제목 한 문장(예외에서 거짓). 지표마다 다른 정도를 적기(자료에 달림, V44). |
+| D16 | 플랫폼 피드의 읽기 하한(V37)과 인공 경로의 320봉 상한은 문장에 넣지 않고 이 절에만 적는다. | 하한은 warm-up의 봉 수를 바꾸지 않고 Turtle N의 평활 시작만 바꾸는데, 단위 시험이 없고 자료 저장소가 있어야 관찰된다. 시험이 지키지 못하는 문장은 두지 않는다(N8과 같은 이유). 320봉은 진단 하네스의 성질이다. 문장의 Turtle 구절은 "피드가 이 실행에 돌려준 모든 일봉"으로 적어 하한이 있어도 참이다. | 하한을 문장에 적기(시험 없음). |
+| D17 | 시험은 `test_engine_and_harness.py` 끝(T13 뒤)에 T16 하나로 더하고, 기존 두 시험(`test_warmup_counts_are_kept_per_timeframe_and_policy_minimum_wins`, `test_indicator_mode_changes_selection_and_longest_history_owns_warmup`)을 `verified_by`에 함께 둔다. | 도우미가 이 파일에 있고 다른 파일에서 import할 수 없다(D11). 기존 두 시험이 이미 계열별 최댓값, 정책 요구가 이기는 경우, `explicit` mode가 더한 series의 warm-up, 이력이 모자랄 때의 거부를 본다. T16은 그 위에 seed 길이와 그 결과 값을 본다. | 새 시험 파일(도우미를 다시 만들어야 함). |
+| D18 | T16은 기대값을 글자 그대로의 숫자가 아니라 **같은 등록 state를 정해진 봉 조각으로 seed한 값**과의 정확한 같음으로 단언하고, 다른 길이의 seed와는 정해진 여유 이상 다름을 단언한다. 관찰된 숫자는 11.2절과 11.6절에 기록으로 둔다. | Engine은 `resolved.make_state()`로 같은 state 클래스를 만들고 같은 순서로 `seed`와 `update`를 부르므로 같은 조각이면 비트까지 같다. 숫자를 박으면 지표 구현의 부동소수점 순서 변경 같은 무관한 변경에 깨진다. 창 series(Bollinger Breakout의 중심선과 밴드)는 seed 길이에 따라 끝자리가 다를 수 있으므로(V40) 다른 길이와의 같음을 단언하지 않는다. | 숫자를 박기. 창 series도 다른 길이와 같다고 단언하기(부동소수점 끝자리에서 실패). |
+| D19 | author-strategy skill, 작성 규범, Agent 산출물을 고치지 않는다. | N5, N7과 같다. facts 명령이 새 항목을 그대로 내므로 Agent 재실행이 이 id를 차이 기록표에 인용한다. | 고치기. |
+
+### 11.4 다이어그램
+
+**클래스 다이어그램: 필요 없다.** 더하거나 바꾸는 타입, 필드, 메서드가 없다. 바뀌는 것은 4.1절에 이미 `<<changed>>`로 그린
+`PLATFORM_CAPABILITIES` mapping에 항목 하나가 더해지는 것뿐이며 4.1절은 고치지 않는다. 아래 두 다이어그램의 참여자와 노드는 모두
+`<<existing>>`이다(4절의 범례).
+
+S7. warm-up을 정하고 series를 seed하는 경로(existing, 능력 항목 `series.warmup_is_the_longest_requirement`가 기록함).
+
+```mermaid
+sequenceDiagram
+    participant R as Engine.run (existing)
+    participant RS as resolve_series_specs (existing)
+    participant W as Engine._warmups_by_stream (existing)
+    participant L as Engine._load_histories, _read_histories, _short_warmups (existing)
+    participant F as DataFeed.candles (existing)
+    participant PP as Engine._prepare_paired_histories (existing)
+    participant MM as Engine._prepare_money_management_sources, _turtle_n_from_daily (existing)
+    participant P as Engine.preload (existing)
+    participant SC as Engine.step_close, _update_indicators (existing)
+    R->>RS: strategy series + policy series on "strategy", by indicator_mode (auto, explicit, all)
+    RS-->>R: _indicator_specs
+    R->>W: _warmups_by_stream(metadata.min_history)
+    W-->>R: per (symbol, timeframe): max(strategy min_history on the run's timeframe, each spec min_history, each policy requirement min_history)
+    R->>L: _load_histories(config, required_warmups)
+    opt the feed has limit_history
+        L->>F: limit_history(start - 4 x longest calendar span)
+    end
+    loop each (symbol, timeframe) key once
+        L->>F: candles(symbol, timeframe, end)
+        F-->>L: history, and the candidates are the bars with close_time <= start
+    end
+    alt some key has fewer candidates than its count, and the read was bounded
+        L->>F: limit_history(None), read every key again
+    end
+    alt still short
+        L--xR: ValueError insufficient warm-up history, the run does not start
+    else
+        L-->>R: histories, candidates
+    end
+    R->>R: _series_preloads[stream] = the last count candidates (earlier bars are dropped), _preload = the run's own stream
+    R->>PP: matched pairs per paired spec
+    PP->>PP: paired preload = the last spec.min_history pairs (not the stream count)
+    R->>MM: Turtle only
+    MM->>MM: N = turtle_n_series(every daily bar in _series_histories), not the trimmed preload
+    R->>P: preload()
+    P->>P: _confirmed = _preload (the strategy's candle list starts here)
+    loop each resolved spec
+        alt paired
+            P->>P: seed(paired preload minus last), update(last pair)
+        else on the run's timeframe
+            P->>P: seed(_series_preloads[stream])
+        else on another timeframe
+            P->>P: seed(_series_preloads[stream] minus last), update(last)
+        end
+    end
+    loop each evaluated bar
+        SC->>SC: append the bar to _confirmed, update every state with the new bars, call analyze(candles, indicators)
+    end
+```
+
+F7. 계열의 warm-up 수와 seed하는 봉(existing).
+
+```mermaid
+flowchart TD
+    A["(symbol, timeframe) stream (existing)"] --> B["count = max of three: strategy min_history if this is the run's timeframe, min_history of each resolved spec on it, min_history of each policy requirement on it (F7-a)"]
+    B --> C{"candidates (close_time <= start) >= count?"}
+    C -- no --> D{"read was bounded by limit_history?"}
+    D -- yes --> E["release the bound, read again"] --> C2{"enough now?"}
+    D -- no --> X["ValueError insufficient warm-up history (F7-b)"]
+    C2 -- no --> X
+    C2 -- yes --> T
+    C -- yes --> T["keep the last count candidates, earlier bars never seed (F7-c)"]
+    T --> S{"which input?"}
+    S -- "series on the run's timeframe" --> S1["seed(all count bars) (F7-d)"]
+    S -- "series on another timeframe" --> S2["seed(count - 1 bars), update(last) (F7-e)"]
+    S -- "paired series" --> S3["seed from its own min_history matched pairs, not count (F7-f)"]
+    S -- "Turtle daily N" --> S4["Wilder N over every daily bar the feed returned (F7-g)"]
+    S -- "strategy candles" --> S5["start with the count bars of the run's own stream (F7-h)"]
+    S1 --> K{"state carries values forward?"}
+    S2 --> K
+    K -- "windowed (SMA, bands)" --> K1["same as a longer history up to floating-point rounding (F7-i)"]
+    K -- "smoothed (Wilder RSI, ATR)" --> K2["differs from a longer history, the difference fades bar by bar (F7-j)"]
+    K -- "keeps a previous output (trend)" --> K3["differs until the series next changes it (F7-k)"]
+```
+
+### 11.5 `capabilities.py`에 더할 항목
+
+`verified_by`의 `_ENGINE_TESTS`는 기존 상수다. 새 상수는 없다.
+
+```python
+    # (series section, after series.history_depth and before candles.kinds)
+    Capability(
+        id="series.warmup_is_the_longest_requirement",
+        statement=(
+            "Before the first bar the Engine reads each candle stream a run needs, one per "
+            "symbol and timeframe, and keeps as warm-up only the last bars of that stream "
+            "that closed at or before the run start. How many is the largest of three "
+            "requirements on that stream: the strategy's min_history, which counts on the "
+            "run's own timeframe only; the registered warm-up of every resolved series on it, "
+            "whether the strategy declared it, the run's indicator_mode added it, or a policy "
+            "reads it on the run's timeframe, as the ATR behind an ATR stop is read; and the "
+            "min_history of each policy requirement on it. Every series on the stream is "
+            "seeded from those same bars and the strategy's candle list starts with them, so a "
+            "series whose own warm-up is shorter is still seeded from all of them, and none is "
+            "seeded from an earlier bar even when the data feed holds one. A stream with fewer "
+            "such bars fails the run for insufficient warm-up history. A series declaration "
+            "carries only name, params, and timeframe, and the run configuration has no "
+            "warm-up field, so the only ways to seed from more bars are a larger strategy "
+            "min_history, which lengthens the warm-up of every series on the run's own "
+            "timeframe, or a series with a longer registered warm-up on that stream. A "
+            "windowed series, such as a moving average or bands over a fixed period, comes out "
+            "the same as from a longer history up to floating-point rounding. A series that "
+            "carries state forward, such as Wilder-smoothed RSI and ATR, or an output that "
+            "keeps its previous value, such as a trend direction, starts from these bars and "
+            "can differ from what a longer continuous history gives: a smoothed difference "
+            "fades over later bars, while a kept value stays different until the series next "
+            "changes it. Evidence records each series' registered warm-up, and records how "
+            "many bars were kept only for the run's own timeframe, as warmup_candles. Two "
+            "inputs are prepared differently: a paired series is seeded from its own "
+            "registered warm-up in matched pairs, not from the stream's count, and the Turtle "
+            "daily N is computed over every daily bar the data feed returned for the run, not "
+            "only the bars kept as warm-up."
+        ),
+        value="longest_requirement_per_stream",
+        proof=CapabilityProof.BEHAVIOR,
+        verified_by=(
+            f"{_ENGINE_TESTS}::test_series_are_seeded_from_the_longest_warmup_on_their_stream",
+            f"{_ENGINE_TESTS}::test_warmup_counts_are_kept_per_timeframe_and_policy_minimum_wins",
+            f"{_ENGINE_TESTS}"
+            "::test_indicator_mode_changes_selection_and_longest_history_owns_warmup",
+        ),
+    ),
+```
+
+문장의 `min_history`, `indicator_mode`, `warmup_candles`는 코드 이름이고, ATR, RSI, Turtle은 예로 든 이름이다. 값 문자열
+`longest_requirement_per_stream`은 배포된 정책 mode, 지표 이름, 패턴 이름이 아니다(`test_no_capability_value_records_inventory`가 확인한다).
+`python -m trading_plugins.facts capabilities series.warmup_is_the_longest_requirement`로 이 항목 하나를 읽을 수 있고 facts 코드는 바뀌지 않는다
+(`facts.py` `capabilities` 100~107행).
+
+### 11.6 바뀌는 것과 새 시험
+
+| # | 파일 | 바뀌는 것 |
+|---|---|---|
+| C9 | `services/core-lib/core_lib/capabilities.py` | 11.5절의 항목 하나. |
+| C10 | `services/backtest-service/tests/test_engine_and_harness.py` | 파일 끝(T13 `test_end_of_data_and_a_data_gap_close_at_the_last_confirmed_close` 뒤)에 T16과 그 fixture. 기존 줄을 지우지 않는다. 필요한 import는 `from core_lib.series import series_descriptor_parts`와 `pydantic.ValidationError` 둘이다(이미 있으면 더하지 않는다). |
+
+다른 파일, Engine, 정책, Agent 산출물은 바뀌지 않는다.
+
+**fixture.**
+
+- `_WARMUP_PRELOAD = 120`, `_WARMUP_EVALUATION = 6`.
+- `_warmup_wave_rows()`: `i = 0..125`에 대해 `close = round(100 + 8 × sin(i / 6) + 3 × sin(i / 2.3), 4)`, `open`은 `i = 0`이면 `close`,
+  아니면 앞 봉의 `close`, `high = round(max(open, close) + 0.5 + (i mod 4) × 0.25, 4)`, `low = round(min(open, close) − 0.5 − (i mod 3) × 0.25, 4)`.
+- `_warmup_trend_rows()`: `i = 0..59`는 `(100 + i, 101 + i, 99 + i, 100.5 + i)`, 그 뒤 64개는 `(159.5, 160.0, 159.0, 159.5)`(후보 120봉,
+  평가 4봉).
+- `_warmup_candles(rows)`: 봉 `i`의 `open_time`은 `_BASE − 120h + i시간`, 1h, `BTCUSDT`, `binance`, 거래량 100.0, `quote_volume` 10,000.0,
+  `trade_count` 10(`_probe_candles`와 같은 필드). 첫 평가 봉은 `_BASE`에 열린다.
+- `_warmup_strategy(series, min_history)`: `_ManagedLiquidationStrategy`처럼 `DecisionIntent` 계약, 정책 지원은 `signal-exit-atr`만(기본값도
+  같음, `_managed_entry_for`의 `MoneyManagementSupport` 꼴), `required_indicators`는 `series`, `min_history`는 인자. `analyze`는 받은
+  `len(market_data["candles"])`과 `dict(market_data["indicators"])`를 클래스 목록에 더하고 `None`을 돌려준다.
+- 실행: `_run_liquidation_probe(tmp_path / <이름>, 전략, 봉, money_management=<signal-exit-atr>, end=_BASE + 평가 봉 수 시간)`. `signal-exit-atr`
+  설정은 T11처럼 `RunConfig.model_validate({**_config().model_dump(), "money_management": {"mode": "signal-exit-atr"}}).money_management`.
+- `_seeded(name, params, candles, kept, through)`: `DEFAULT_REGISTRY.get(name, params).make_state()`를 `candles[120 − kept : 120]`로 seed하고
+  `candles[120 : through + 1]`을 차례로 `update`한 마지막 값.
+- 키: `BB = "bollinger_breakout:multiplier=1,period=50@1h"`, `RSI = "rsi:period=14@1h"`, `ATR = "atr:period=14@1h"`.
+
+| # | 파일과 이름 | 단언 |
+|---|---|---|
+| T16 | `test_engine_and_harness.py::test_series_are_seeded_from_the_longest_warmup_on_their_stream` | **(가) 가장 긴 등록 warm-up.** 물결 fixture, 선언 Bollinger Breakout(`period` 50, `multiplier` 1.0)과 RSI(`period` 14), `min_history` 1. `BACKTEST_RUN_LOCAL`의 `warmup_candles` 51, `warmup_start` `_ms(_BASE − 51h)`. `INDICATOR_DEFINITION`의 `(indicator_key, min_history)`가 `[(ATR, 14), (BB, 51), (RSI, 15)]`(키 순서). 전략이 받은 `candles` 길이가 평가 봉마다 52, 53, ..., 57. 평가 봉 `k`(0~5)마다 RSI와 ATR 값이 `_seeded(..., kept=51, through=120 + k)`와 `==`(정책의 ATR도 계열의 51봉으로 seed됨). 첫 평가 봉에서 `abs(RSI − _seeded(RSI, kept=120)) > 1.0`(관찰 82.0589 대 80.4829), `abs(ATR − _seeded(ATR, kept=120)) > 0.005`(관찰 2.826423 대 2.816755), 그리고 ATR 차이가 여섯째 평가 봉에서 첫 봉보다 작다(관찰 0.00967에서 0.00667). **(나) 전략 `min_history`가 늘린다.** 같은 선언, `min_history` 120: `warmup_candles` 120, `warmup_start` `_ms(_BASE − 120h)`, `candles` 121~126, RSI와 ATR이 평가 봉마다 `_seeded(..., kept=120, ...)`와 `==`. **(다) 짧은 요구는 계열의 수를 따른다.** RSI만 선언, `min_history` 1: `warmup_candles` 15, RSI와 ATR이 평가 봉마다 `kept=15` 값과 `==`이고, 첫 평가 봉 ATR이 `kept=14` 값과 0.05 넘게 다르다(관찰 2.690117 대 2.765944). **(라) 이어지는 값.** 추세 fixture, (가)의 선언: `min_history` 1에서 네 평가 봉의 `BB["trend"]`가 모두 0.0, `min_history` 120에서 모두 1.0. **(마) paired 예외.** `_run_paired_fixture(tmp_path / "paired", monkeypatch, changed_unfinished_tail=False)` 전에 `monkeypatch.setattr(_PairedStrategy, "get_metadata", ...)`로 선언에 `{"name": "EMA", "params": {"period": 9}, "timeframe": "4h"}`를 더하고, `Engine._load_histories`를 받은 `required_warmups`를 기록한 뒤 원래 메서드를 부르는 함수로 바꿔 끼운다. 기록이 `{("BTCUSDT", "1h"): 1, ("BTCUSDT", "4h"): 9, ("ETHUSDT", "4h"): 2}`, 처음 네 평가 봉의 `paired_probe@4h` `samples`가 `[2.0, 2.0, 2.0, 3.0]`, `integrity_status` `passed`. **(바) Turtle N은 모든 일봉에서.** V43의 일봉 40개로 `_TurtleDailyFeed`, `test_vessel_turtle_uses_only_prior_finalized_daily_n_and_records_plan`과 같은 설정과 엔진 구성: 진입 SIGNAL 하나의 `money_management.volatility`가 `dict(turtle_n_series(일봉 40개, period=20))[2026-01-01 00:00]`과 `==`(관찰 3.174041395887976), `volatility_timestamp` 2026-01-01 00:00, 시작 전 마지막 20개만의 `turtle_n_series(...)[-1][1]`(2.0)과 다름, `passed`. **(사) 다른 방법이 없음.** `series_descriptor_parts({"name": "RSI", "params": {"period": 14}, "min_history": 120})`이 `ValueError`(메시지 `series descriptor must contain exactly name, params, and optional timeframe`). `[name for name in RunConfig.model_fields if "warm" in name or "history" in name] == []`. `RunConfig.model_validate({**_config().model_dump(), "warmup_candles": 120})`이 `ValidationError`. (가)~(라)의 네 run 모두 `_assert_six_checks_pass`. 끝에 `capability("series.warmup_is_the_longest_requirement").value == "longest_requirement_per_stream"`. 관찰 시간: (가)~(라) 다섯 run 합 약 0.5초, (마)와 (바)는 기존 시험과 같은 크기. |
+
+(라)는 `min_history` 120 run의 ATR과 RSI를 단언하지 않는다. (가)와 (나)가 같은 규칙을 이미 정확한 같음으로 본다. 창 series(`BB`의 중심선과
+밴드)의 다른 길이 seed와의 같음은 단언하지 않는다(D18).
+
+### 11.7 하지 않는 것
+
+| # | 하지 않는 것 | 이유 |
+|---|---|---|
+| N9 | series 단위의 warm-up 선언, 실행 설정의 warm-up 필드, 하한의 변경 등 Engine 동작을 바꾸지 않는다. | 사용자 결정 3(능력 항목과 행동 시험만, 제품 코드 변경 없음). 승인 행 ROW B가 이번 회차의 차이를 승인했다. |
+| N10 | 플랫폼 피드의 읽기 하한(V37)을 단위 시험으로 고정하지 않고 능력 문장에 적지 않는다. | D16. 자료 저장소가 있어야 관찰되며 warm-up 수를 바꾸지 않는다. |
+| N11 | 실제 BTC 4h 자료에서 51봉 seed와 긴 seed의 차이를 재지 않는다. | 이 회차의 결정 4가 등록과 실행을 #104 병합 뒤로 미뤘다. 크기는 자료에 달려 있고 능력 문장은 크기를 주장하지 않는다(V44는 인공 경로의 관찰일 뿐이다). |
+| N12 | Agent 산출물(`bollinger_band_breakout.py`의 차이 기록표 등)과 author-strategy skill, 작성 규범을 고치지 않는다. | D19, N5, N7. |
+
+### 11.8 시험 계획
+
+| 경로나 분기 | 시험 | 기대 |
+|---|---|---|
+| S7, spec 해석에 정책 series가 들어감 | T16 (가), (다) | ATR이 계열의 수로 seed됨 |
+| S7, `indicator_mode` `explicit`가 더한 series의 warm-up | 기존 `test_indicator_mode_changes_selection_and_longest_history_owns_warmup` | `warmup_candles` 21 |
+| S7, `_warmups_by_stream`의 계열별 최댓값과 정책 요구 | 기존 `test_warmup_counts_are_kept_per_timeframe_and_policy_minimum_wins`, T16 (가), (나), (마) | `{5m: 50, 4h: 55}`, 51, 120, `{1h: 1, 4h: 9, ETH 4h: 2}` |
+| S7, 하한을 둔 읽기와 다시 읽기 | 시험 없음(N10) | 단위 시험의 피드는 `limit_history`가 없다 |
+| S7, 모자라면 거부 | 기존 `test_indicator_mode_changes_selection_and_longest_history_owns_warmup`(`requires 21`), `test_paired_warmups_are_counted_per_symbol_and_timeframe_and_report_short_reference` | `ValueError` |
+| S7, 잘라내기 | T16 (가)(`warmup_candles` 51, 값이 51봉 seed), (나) | 마지막 수만큼만 |
+| S7, paired preload | T16 (마) | 자기 `min_history` 2 |
+| S7, Turtle N | T16 (바) | 모든 일봉에서 |
+| S7, 전략의 `candles` | T16 (가), (나) | 52~57, 121~126 |
+| S7, 다른 시간대 series의 seed | 기존 `test_multi_timeframe_series_aligns_without_future_values_and_records_its_source`(4h EMA 값과 원천) | 같은 봉들 |
+| S7, 평가 봉의 갱신 | T16 (가), (나)(평가 봉마다 seed 값에서 이어진 값) | `==` |
+| F7-a | T16 (가), (나), (다), (마), 기존 두 시험 | 최댓값 |
+| F7-b | 기존 `requires 21` 시험 | 거부 |
+| F7-c | T16 (가), (나) | 앞 봉은 seed하지 않음 |
+| F7-d | T16 (가), (나), (다) | 수만큼 seed |
+| F7-e | 기존 다중 시간대 시험 | 수 − 1 seed 뒤 갱신 |
+| F7-f | T16 (마) | 자기 수 |
+| F7-g | T16 (바) | 모든 일봉 |
+| F7-h | T16 (가), (나) | `candles` 길이 |
+| F7-i | 시험 없음(D18) | 부동소수점 끝자리까지 같다고 보장하지 않음. 문장은 "rounding까지"만 주장 |
+| F7-j | T16 (가)(다름과 줄어듦) | 차이 > 여유, 줄어듦 |
+| F7-k | T16 (라) | `trend` 0.0 대 1.0 |
+| 선언과 설정으로 늘릴 수 없음 | T16 (사) | `ValueError`, 필드 없음, `ValidationError` |
+| Evidence가 적는 것 | T16 (가)(`INDICATOR_DEFINITION.min_history`, `warmup_candles`, `warmup_start`) | 등록 warm-up과 실행 계열의 수 |
+| 능력 목록 형식, 시험 이름, 재고 없음, facts 일치 | 기존 `test_every_capability_names_a_test_that_exists`, `test_every_capability_is_stated_and_proved_one_of_two_ways`, `test_no_capability_value_records_inventory`, `test_capabilities_match_the_source_entry_for_entry` | 새 항목에서도 통과 |
+
+### 11.9 인수 시험(7단계)용 파괴와 검출
+
+8.2절과 같은 방식이다. 제품 코드를 바꾸는 파괴는 7단계에서만 하고 반드시 되돌린다.
+
+| # | 파괴 | 잡아야 할 시험 |
+|---|---|---|
+| M29 | (Engine, 되돌릴 것) `Engine.run` 489~492행에서 잘라내지 않고 후보 전체를 `_series_preloads`로 둠 | T16 (가)(`warmup_candles` 120, 값이 120봉 seed), (라)(`trend` 1.0) |
+| M30 | (Engine, 되돌릴 것) `preload`가 실행 시간대 series를 자기 `resolved.min_history`만큼만 seed함(`seed(preload[-resolved.min_history:])`) | T16 (가)(RSI가 15봉 seed), (다)(ATR이 14봉 seed) |
+| M31 | (Engine, 되돌릴 것) `_warmups_by_stream`이 전략 `min_history`를 무시함 | T16 (나)(`warmup_candles` 51) |
+| M32 | (Engine, 되돌릴 것) `_warmups_by_stream`이 정책 요구를 무시함 | 기존 `test_warmup_counts_are_kept_per_timeframe_and_policy_minimum_wins`. T16은 정책 요구(14)가 다른 요구보다 길지 않아 이 파괴를 가르지 못하는 것이 정상이다 |
+| M33 | (Engine, 되돌릴 것) `_prepare_paired_histories`가 계열의 수(`self._required_warmups[(config.symbol, resolved.timeframe)]`)만큼 짝을 남김 | T16 (마)(`samples` 9.0) |
+| M34 | (Engine, 되돌릴 것) `_turtle_n_from_daily`가 일봉 이력을 잘라낸 preload의 첫 봉 이후로만 씀 | T16 (바)(N 2.0) |
+| M35 | (Engine, 되돌릴 것) `preload`가 `_confirmed`를 잘라내지 않은 이력 전체로 시작함 | T16 (가)(`candles` 길이 121) |
+| M36 | (core-lib, 되돌릴 것) `series_descriptor_parts`가 `min_history` 키를 받아 들임 | T16 (사) |
+| M37a | 능력 항목의 값을 틀리게 함 | T16 끝의 값 단언 |
+| M37b | `verified_by`의 함수 이름을 없는 이름으로 | `test_every_capability_names_a_test_that_exists` |
+| M37c | `verified_by`를 있지만 관련 없는 시험으로 | 자동 시험은 잡지 못한다(M28c와 같은 한계, 기록에 "시험 없음, 참조 검사의 한계"로 적음) |
+
+### 11.10 검증 명령과 닫는 조건
+
+| # | 명령(저장소 루트) | 기대 |
+|---|---|---|
+| Q9 | `.venv/bin/python -m pytest services -q` | exit 0. T16이 통과하고 기존 시험의 단언은 바뀌지 않았다. |
+| Q10 | `.venv/bin/ruff check services scripts/research`, `.venv/bin/ruff format --check services scripts/research` | 둘 다 exit 0. |
+| Q11 | `cd services/backtest-service && ../../.venv/bin/mypy`, `cd services/core-lib && ../../.venv/bin/mypy` | 둘 다 exit 0. |
+| Q12 | `.venv/bin/python -m trading_plugins.facts capabilities series.warmup_is_the_longest_requirement` | 11.5절의 항목 하나, exit 0. |
+| Q13 | `git status --porcelain --untracked-files=all`(구현 뒤, 커밋 전) | 항목이 C9, C10의 두 파일, 이 설계 문서, 그 시점의 기준선에 이미 있던 항목(`.env.bak-m4pro` 등)뿐이다. `engine/`, `adapters/`, `core_lib/execution/`, `core_lib/costs/`, `core_lib/money_management/`, `core_lib/indicators/`, `trading_plugins/` 아래 항목이 없다. |
+| Q14 | `git diff --numstat HEAD -- services/backtest-service/tests/test_engine_and_harness.py` | 삭제 줄 0. |
+
+닫는 조건: Q9~Q12가 exit 0, Q13에 금지된 경로가 없음, Codex 설계 검토와 코드 리뷰가 Blocking 0, 7단계 기록이 M29~M37c마다 결과와 판정을
+적고 모든 파괴를 되돌림.
+
 ## Design review (Codex)
 
 검토: Codex `gpt-6.2-sol`, 첫 판 대상, Blocking 9건과 Non-blocking 정정, N5 판단(`<S>/codex-design-final.txt`). 각 지적을 인용된 코드와
