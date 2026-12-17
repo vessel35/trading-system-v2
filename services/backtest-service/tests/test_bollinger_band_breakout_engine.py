@@ -8,6 +8,12 @@ the deployed registry, fill a run submitted with only the mode from that declara
 fresh band breakouts, leave only by its middle-line exit or the stop, and leave complete
 Evidence without touching a database.
 
+The synthetic path opens every bar away from the previous close, so the deciding close and the
+next open differ and some stops are passed at the open. The run charges the source's fee and
+slippage and settles funding from a feed that measures some boundaries and leaves the rest to
+the fallback rate. The strategy is loaded by discovery and checked against a catalog row that
+carries the registration script's timeframe, history, and series declarations.
+
 The fixture is self-contained. This service runs pytest with ``--import-mode=importlib``,
 under which test modules cannot import each other, so the synthetic path and the in-memory
 ports are written here rather than shared with the earlier acceptance modules.
@@ -22,19 +28,22 @@ import sqlite3
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import Path
 
 from backtest_service.adapters.broker import BacktestBroker
 from backtest_service.adapters.catalog_store import DeterminismReference
 from backtest_service.adapters.clock import BacktestClock
 from backtest_service.adapters.cost_model import BacktestCostModel
+from backtest_service.adapters.evidence_schema import restore_decimal
 from backtest_service.adapters.evidence_sink import BacktestEvidenceSink
 from backtest_service.config import RunConfig
 from backtest_service.engine import Engine, RunResult
+from core_lib.costs import funding_boundaries_between
 from core_lib.ports import CatalogStore, DataFeed, StrategyRegistry
-from core_lib.strategy import AdapterManager, InProcessStrategyRegistry
-from core_lib.types import Candle
-from trading_plugins import registered_money_management
+from core_lib.strategy import AdapterManager
+from core_lib.types import Candle, quantize_price
+from trading_plugins import build_strategy_registry, registered_money_management
 from trading_plugins.strategies.bollinger_band_breakout import STRATEGY_ID, BollingerBandBreakout
 
 _BAR = timedelta(hours=4)
@@ -52,19 +61,44 @@ _EXPECTED_WARMUP = 51
 # from the strategy's own declaration, not from this test.
 _SUBMITTED_MONEY_MANAGEMENT: dict[str, object] = {"mode": "signal-exit-atr"}
 _ENTRY_REASONS = {"bb-breakout-up-long": "LONG", "bb-breakout-down-short": "SHORT"}
+# The source's costs (section 3): fee 0.05 percent each way, entry slippage 0.05 percent, exit
+# slippage 0.01 percent, doubled when a stop fills at an open that already passed it.
+_FEE = Decimal("0.0005")
+_ENTRY_SLIPPAGE = Decimal("0.0005")
+_EXIT_SLIPPAGE = Decimal("0.0001")
+_GAP_MULTIPLIER = Decimal("2")
+# The feed measures the 08:00 boundary at a negative rate; every other boundary has no
+# measurement and settles at the run's fallback rate.
+_MEASURED_FUNDING = Decimal("-0.0002")
+_FALLBACK_FUNDING = Decimal("0.0001")
+_ONE_MS = timedelta(milliseconds=1)
 
 
-def synthetic_candles(seed: int = 20261216) -> list[Candle]:
-    """Return a deterministic 4h path with alternating trend regimes and volatility shocks."""
+def synthetic_candles(seed: int = 20261308) -> list[Candle]:
+    """Return a deterministic 4h path with trend regimes, volatility shocks, and open gaps.
+
+    Every bar opens away from the previous close, and about one bar in twenty opens with a
+    two percent jump, so a stop can be passed at the open. The default seed gives a run with
+    both directions, middle-line exits, a stop passed at the open, a stop on a bar that closes
+    on a funding boundary, and an entry decided on the bar a stop closed.
+
+    The price level is a Bitcoin-like one, which keeps every quantity below one unit. The
+    Evidence audit recomputes slippage as the eight-decimal execution price difference times
+    the quantity and allows one scaled unit, so a quantity of several units fails the audit
+    on rounding alone.
+    """
     rng = random.Random(seed)
     first_open = _BASE - _WARMUP_BARS * _BAR
     candles: list[Candle] = []
-    price = 100.0
+    price = 20_000.0
     for index in range(_WARMUP_BARS + _EVALUATION_BARS):
         drift = 0.006 * math.sin(2.0 * math.pi * index / 90.0)
         shock = rng.gauss(0.0, 0.015)
-        open_price = price
-        price = price * math.exp(drift + shock)
+        gap = rng.gauss(0.0, 0.003)
+        if rng.random() < 0.05:
+            gap += rng.choice((-0.02, 0.02))
+        open_price = price * math.exp(gap)
+        price = open_price * math.exp(drift + shock)
         high = max(open_price, price) * (1.0 + abs(rng.gauss(0.0, 0.004)))
         low = min(open_price, price) * (1.0 - abs(rng.gauss(0.0, 0.004)))
         opened = first_open + index * _BAR
@@ -136,8 +170,10 @@ class SyntheticFeed(DataFeed):
         )
 
     def funding(self, symbol: str, at: datetime) -> Decimal:
-        del symbol, at
-        raise LookupError("no boundary funding in this fixture")
+        assert symbol == _SYMBOL
+        if at.hour == 8:
+            return _MEASURED_FUNDING
+        raise LookupError("this fixture measures only the 08:00 boundary")
 
     def mark_price(self, symbol: str, at: datetime) -> Decimal:
         assert symbol == _SYMBOL
@@ -195,15 +231,26 @@ class MemoryCatalog(CatalogStore):
 
 
 class DeployedRow(StrategyRegistry):
-    """Return the registration row the 20261216/01 script would insert, minus lifecycle."""
+    """Return the registration row the 20261216/01 script would insert, minus lifecycle.
+
+    The timeframe, history, and series columns carry the script's values, so the Manager's
+    comparison of the catalog row with the class declaration runs in this Engine test.
+    """
 
     def get(self, strategy_id: str) -> dict[str, object]:
         if strategy_id != STRATEGY_ID:
             raise KeyError(strategy_id)
         return {
             "strategy_id": STRATEGY_ID,
-            "class_name": BollingerBandBreakout.__name__,
-            "module_path": BollingerBandBreakout.__module__,
+            "class_name": "BollingerBandBreakout",
+            "module_path": "trading_plugins.strategies.bollinger_band_breakout",
+            "supported_timeframes": ["4h"],
+            "required_indicators_json": [
+                {"name": "Bollinger Breakout", "params": {"multiplier": 1.0, "period": 50}},
+                {"name": "RSI", "params": {"period": 14}},
+            ],
+            "min_history": 1,
+            "default_params_json": {},
             "is_active": True,
             "is_deprecated": False,
         }
@@ -217,8 +264,8 @@ class DeployedRow(StrategyRegistry):
 
 
 def _manager() -> AdapterManager:
-    plugins = InProcessStrategyRegistry()
-    plugins.register(STRATEGY_ID, BollingerBandBreakout)
+    # Discovery, not a hand registration: the class must load from the deployment package.
+    plugins = build_strategy_registry()
     return AdapterManager(
         DeployedRow(), plugins, money_management_policies=registered_money_management()
     )
@@ -241,10 +288,11 @@ def run_config(*, run_name: str) -> RunConfig:
             "risk_per_trade": 0.01,
             "money_management": _SUBMITTED_MONEY_MANAGEMENT,
             "cost_values": {
-                "futures_taker_fee_rate": Decimal("0.0005"),
-                "futures_entry_slippage_rate": Decimal("0"),
-                "exit_slippage_rate": Decimal("0"),
-                "funding_fallback_rate": Decimal("0"),
+                "futures_taker_fee_rate": _FEE,
+                "futures_entry_slippage_rate": _ENTRY_SLIPPAGE,
+                "exit_slippage_rate": _EXIT_SLIPPAGE,
+                "gap_multiplier": _GAP_MULTIPLIER,
+                "funding_fallback_rate": _FALLBACK_FUNDING,
             },
             "profile_ref": BollingerBandBreakout.get_metadata().profile.id,
             "seed": 7,
@@ -429,3 +477,154 @@ def test_every_entry_carries_a_two_atr_stop_from_the_deciding_close(tmp_path: Pa
         assert isinstance(atr, float)
         direction = 1.0 if side == "LONG" else -1.0
         assert math.isclose(stop_loss, price - direction * 2.0 * atr, rel_tol=1e-9)
+
+
+def _price(value: float) -> Decimal:
+    return quantize_price(Decimal(str(value)))
+
+
+def _touches(side: str, candle: Candle, stop: Decimal) -> bool:
+    return _price(candle.low) <= stop if side == "LONG" else _price(candle.high) >= stop
+
+
+def _scaled(value: object) -> Decimal:
+    # The sink stores prices, quantities, and amounts as integers scaled by 10**8.
+    assert isinstance(value, int)
+    return restore_decimal(value)
+
+
+def _settlements(path: str) -> dict[int, list[tuple[datetime, float, str, int]]]:
+    by_trade: dict[int, list[tuple[datetime, float, str, int]]] = {}
+    for trade_id, settled_at, rate, source, payment in _rows(
+        path,
+        "SELECT trade_id, settled_at, funding_rate, rate_source, payment_amount "
+        "FROM FUNDING_SETTLEMENT ORDER BY settled_at",
+    ):
+        assert isinstance(trade_id, int) and isinstance(rate, float)
+        assert isinstance(source, str) and isinstance(payment, int)
+        by_trade.setdefault(trade_id, []).append(
+            (_epoch_ms_to_datetime(settled_at), rate, source, payment)
+        )
+    return by_trade
+
+
+def test_stops_costs_and_funding_follow_the_recorded_rules_on_a_gapped_path(
+    tmp_path: Path,
+) -> None:
+    """Reconcile every trade with the candles: fills, retained stop, slippage, and funding.
+
+    This pins the rows of the source document's sections 6.3 and 7 that a flat synthetic path
+    cannot reach: the stop planned from the deciding close is kept after a fill at a different
+    open and is checked from the bar after the fill; a stop passed at the open fills at the
+    open with doubled exit slippage; a bar a stop closed can decide a new entry; and funding
+    settles every UTC boundary after the entry fill up to the exit, including the close of the
+    bar a stop closed.
+    """
+    candles = synthetic_candles()
+    assert all(previous.close != current.open for previous, current in pairwise(candles))
+    by_open = {candle.open_time: candle for candle in candles}
+    result = run_strategy(tmp_path / "gapped", run_name="gapped-bollinger-band-breakout")
+    assert result.integrity_status == "passed"
+
+    trades = _rows(
+        result.evidence_path,
+        """
+        SELECT t.trade_id, t.side, t.entry_time, t.exit_time, t.exit_reason, t.funding_cost,
+               s.decision_ts, s.price, s.stop_loss,
+               en.reference_price, en.quantity, en.slippage,
+               ex.reference_price, ex.slippage, ex.gap_filled
+        FROM TRADE t
+        JOIN EXECUTION en ON en.execution_id = t.entry_execution_id
+        JOIN EXECUTION ex ON ex.execution_id = t.exit_execution_id
+        JOIN DECISION d ON d.decision_id = en.decision_id
+        JOIN SIGNAL s ON s.signal_id = d.signal_id
+        ORDER BY t.entry_time
+        """,
+    )
+    settlements = _settlements(result.evidence_path)
+    entry_decisions = {
+        _epoch_ms_to_datetime(row[0])
+        for row in _rows(
+            result.evidence_path,
+            "SELECT decision_ts FROM SIGNAL WHERE derived_intent = 'enter' AND is_warmup = 0",
+        )
+    }
+    entries_filled = {_epoch_ms_to_datetime(row[2]) - _ONE_MS for row in trades}
+    # Every entry decision fills at the next open, the bar a stop closed included; only a
+    # decision on the last bar has no next bar.
+    assert entry_decisions - entries_filled <= {candles[-1].close_time}
+
+    stop_exits = 0
+    gap_stops = 0
+    stop_bar_reentries = 0
+    stop_bar_boundaries = 0
+    gapped_fills = 0
+    for row in trades:
+        (trade_id, side, entry_raw, exit_raw, exit_reason, funding_cost) = row[:6]
+        (decision_raw, decision_price, planned_stop) = row[6:9]
+        (entry_reference, quantity, entry_slippage) = row[9:12]
+        (exit_reference, exit_slippage, gap_filled) = row[12:]
+        assert isinstance(side, str) and isinstance(planned_stop, float)
+        assert isinstance(decision_price, float) and isinstance(funding_cost, int)
+        assert isinstance(trade_id, int)
+        decided = _epoch_ms_to_datetime(decision_raw)
+        entered = _epoch_ms_to_datetime(entry_raw)
+        exited = _epoch_ms_to_datetime(exit_raw)
+        fill_bar = by_open[decided]
+        qty = _scaled(quantity)
+
+        # The entry fills at the next bar's open plus entry slippage, 1 ms after the decision.
+        assert entered == decided + _ONE_MS
+        assert _scaled(entry_reference) == _price(fill_bar.open)
+        expected_entry_slippage = _scaled(entry_reference) * qty * _ENTRY_SLIPPAGE
+        assert abs(_scaled(entry_slippage) - expected_entry_slippage) <= Decimal("1e-8")
+        if _price(fill_bar.open) != _price(decision_price):
+            gapped_fills += 1
+
+        # The stop planned from the deciding close is the protection after the fill, and the
+        # first bar checked against it is the one after the fill bar.
+        stop = _price(planned_stop)
+        later = [candle for candle in candles if candle.open_time >= fill_bar.close_time]
+        first_touch = next((candle for candle in later if _touches(side, candle, stop)), None)
+        if exit_reason == "STOP_LOSS":
+            stop_exits += 1
+            assert first_touch is not None
+            assert exited == first_touch.close_time
+            opened = _price(first_touch.open)
+            passed_at_open = opened < stop if side == "LONG" else opened > stop
+            assert _scaled(exit_reference) == (opened if passed_at_open else stop)
+            assert gap_filled == int(passed_at_open)
+            gap_stops += int(passed_at_open)
+            rate = _EXIT_SLIPPAGE * (_GAP_MULTIPLIER if passed_at_open else Decimal("1"))
+            expected_exit_slippage = _scaled(exit_reference) * qty * rate
+            assert abs(_scaled(exit_slippage) - expected_exit_slippage) <= Decimal("1e-8")
+            stop_bar_reentries += int(exited in entry_decisions)
+        elif exit_reason == "SIGNAL_EXIT":
+            exit_bar = by_open[exited - _ONE_MS]
+            assert first_touch is None or first_touch.open_time >= exit_bar.open_time
+            assert _scaled(exit_reference) == _price(exit_bar.open)
+        else:
+            assert exit_reason == "END_OF_DATA"
+            assert first_touch is None
+
+        # Funding settles each UTC boundary after the entry fill up to the exit fill: the
+        # measured 08:00 rate, the fallback elsewhere, and the stop bar's closing boundary.
+        recorded = settlements.get(trade_id, [])
+        assert [entry[0] for entry in recorded] == list(funding_boundaries_between(entered, exited))
+        for settled_at, rate_value, source, _ in recorded:
+            if settled_at.hour == 8:
+                assert (source, Decimal(str(rate_value))) == ("measured", _MEASURED_FUNDING)
+            else:
+                assert (source, Decimal(str(rate_value))) == ("fallback", _FALLBACK_FUNDING)
+        assert funding_cost == -sum(entry[3] for entry in recorded)
+        if exit_reason == "STOP_LOSS" and exited in {entry[0] for entry in recorded}:
+            stop_bar_boundaries += 1
+
+    assert {row[1] for row in trades} == {"LONG", "SHORT"}
+    assert stop_exits > 0, "the path must close a trade at its stop"
+    assert gap_stops > 0, "the path must pass a stop at the open"
+    assert stop_bar_reentries > 0, "the path must decide an entry on a bar a stop closed"
+    assert stop_bar_boundaries > 0, "a stop bar must close on a funding boundary"
+    assert gapped_fills > 0, "an entry must fill at an open away from the deciding close"
+    sources = {entry[2] for recorded in settlements.values() for entry in recorded}
+    assert sources == {"measured", "fallback"}

@@ -24,9 +24,16 @@ source document:
   방식을 적지 않았고 연구가 같은 함수를 썼다.
 - [값은 원문대로이나 정의는 채움] ATR(14): signal-exit-atr 정책의 atr_period 14, 등록된
   ATR(period 14), Wilder 평활. 원문은 평활 방식을 적지 않았고 연구가 같은 함수를 썼다.
+- [근사함] 연구가 지표를 계산한 이력(2021-07-01부터 계속 계산해 두 창에 이어 씀): Engine이 실행
+  구간 앞 51봉(Bollinger Breakout의 warm-up이 가장 길다)으로 모든 series를 데운다. 중심선과
+  밴드는 같고, Wilder 평활인 RSI(14)와 ATR(14)는 실행 첫머리에서 다르다. series마다 길게
+  데우는 선언이 없고 이 제약을 적은 능력 항목도 없다(막힘으로 보고). 승인 대기(지시에 따라
+  진행).
 - [차이 없음] 확정된 4시간봉(1분봉을 UTC 4시간 격자로 묶음): supported_timeframes ["4h"].
   플랫폼이 확정 1분봉을 묶는다(candles.resampled_timeframes).
 - [차이 없음] 봉 확정 뒤 판단, 다음 봉 시가 체결: 플랫폼의 유일한 체결 시점(run.fill_timing).
+  다음 봉 시가는 기준 가격이고 체결가는 슬리피지를 반영한 값이며, 체결 시각은 판단 봉 마감
+  1ms 뒤로 기록한다.
 - [차이 없음] 롱 조건 1과 2(앞 봉 종가 <= 앞 봉 위쪽 밴드, 판단 봉 종가 > 위쪽 밴드): breakout
   == +1. series가 앞 봉 비교를 스스로 계산하므로 series.history_depth에 걸리지 않는다.
 - [차이 없음] 롱 조건 3(추세 상승): trend == +1.
@@ -40,7 +47,9 @@ source document:
 - [차이 없음] 신호 청산(롱 종가 < 중심선, 숏 종가 > 중심선, 다음 봉 시가, 진입한 봉부터):
   EXIT. 체결 봉의 마감에서도 포지션을 가진 채 불린다.
 - [차이 없음] 손절 거리 = 신호 봉 ATR(14) x 2: signal-exit-atr, default_settings atr_period 14,
-  atr_stop_multiple 2.0. 정책은 판단 봉의 ATR을 받는다.
+  atr_stop_multiple 2.0. 정책은 판단 봉의 ATR을 받는다. 기본값이므로 money_management에 mode만
+  적은 실행이 이 값을 쓰고, 실행 설정이 적은 값이 이긴다. money_management를 빼면 manual로
+  풀려 실행이 거부된다.
 - [능력 부재로 강제됨, money_management.protection_anchored_at_decision_price] 손절가 =
   진입가(신호 다음 봉 시가) -/+ 거리: 판단 봉 종가 -/+ 거리. 정책은 판단 봉 마감에
   DecisionIntent.reference_price(판단 봉 종가)로 계획하고 Engine은 그 손절을 체결 뒤에도 그대로
@@ -69,14 +78,19 @@ source document:
   futures 포지션을 UTC 00, 08, 16시 경계에서만 경계마다 많아야 한 번 정산하고, 경계의 측정값이
   없으면 funding_fallback_rate(기본 0.0001)를 쓴다. 앞 회차의 종류는 근사함이었고 능력 항목이
   생겨 고쳤다. 승인: 2026-12-17, 사용자.
+- [능력 부재로 강제됨, costs.funding_settlement, exit.forced_close_at_last_close] funding을
+  넣는 경계(연구는 시가 손절 뒤, 봉 안 손절의 봉 마감, 창 끝 시각의 경계를 넣지 않음): Engine은
+  봉 안이나 봉 마감의 경계를 봉 시작에서 시가 체결 뒤, 손절 검사 전에 정산하므로 손절된 봉의
+  마감 경계와 실행 끝 시각의 경계도 정산한다. 승인 대기(지시에 따라 진행).
 - [빈 값을 정함] 거래당 위험(5절 미정, 참고 분석 1%): 실행 설정 risk_per_trade, 상한 1%
   (risk.max_risk_per_trade), sizing_method 기본값 risk_based. 위험 예산의 거리는 판단 봉
   종가에서 잰다.
 - [빈 값을 정함] 레버리지 상한(5절 미정): signal-exit-atr의 leverage_cap 5(정책 기본값, 전략은
   선언하지 않음). 요청 leverage는 명목금액을 가용 현금으로 나눈 값의 올림이다.
 - [플랫폼 고정, risk.account_limits, money_management.protection_anchored_at_decision_price]
-  수량 반올림과 강제청산을 모델링하지 않음: 플랫폼은 수량을 거래소 단위로 자르고, 체결가에서
-  손절보다 먼저 강제청산될 진입을 거부하며, 체결 다음 봉부터 매 봉 강제청산을 검사한다.
+  수량 반올림과 강제청산을 모델링하지 않음: 플랫폼은 수량을 소수 8자리로 버리고(가격과 금액은
+  소수 8자리로 반올림, 거래소나 종목별 단위는 쓰지 않음), 체결가에서 손절보다 먼저
+  강제청산될 진입을 거부하며, 체결 다음 봉부터 매 봉 강제청산을 검사한다.
 - [플랫폼 고정, run.traded_symbols] 네 종목 동시 보유의 계좌 참고 분석: 한 실행은 한 종목이라
   네 종목 합산 계좌 결과는 한 실행으로 재현되지 않는다.
 - [플랫폼 고정, exit.forced_close_at_last_close] 연구의 창 끝 청산: 자료 끝에서는 END_OF_DATA로,
@@ -85,6 +99,9 @@ source document:
   Bollinger Breakout은 (50, 1.0) 한 조합만 등록되어 있다.
 - [빈 값을 정함] StrategyProfile 열두 값: 문서 6.2절. 승률과 payoff 범위는 4절 결과가
   뒷받침한다.
+- [플랫폼 고정, money_management.live_signal_requirements] 실거래 사용 여부(5절 미정): 백테스트
+  경로에서만 돈다. signal-exit-atr은 leverage를 가용 현금으로 정하므로 signal-service가 진입을
+  거부한다.
 """
 
 from __future__ import annotations
@@ -165,8 +182,9 @@ class BollingerBandBreakout(StrategyBase):
             money_management=MoneyManagementSupport(
                 supported=("signal-exit-atr",),
                 default="signal-exit-atr",
-                # The document fixes the stop at 2 x ATR(14) with no target. A run submitted
-                # without settings and the screen's first values use these.
+                # The document fixes the stop at 2 x ATR(14) with no target. A run that names
+                # only the mode and the screen's first values use these; a run's own settings
+                # override them.
                 default_settings={"signal-exit-atr": {"atr_period": 14, "atr_stop_multiple": 2.0}},
                 supports_external_stop=True,
                 supports_external_take_profit=False,
