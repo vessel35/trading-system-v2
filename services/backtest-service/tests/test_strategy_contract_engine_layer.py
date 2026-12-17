@@ -85,6 +85,7 @@ _ENGINE_CASES: Mapping[str, EngineCase] = {
     "donchian-breakout-atr": EngineCase("donchian-breakout-atr", {}, "futures"),
     "three-bar-reversion": EngineCase("three-bar-reversion", {}, "futures"),
     "bollinger-band-bounce": EngineCase("bollinger-band-bounce", {}, "futures"),
+    "bollinger-band-breakout": EngineCase("bollinger-band-breakout", {}, "futures"),
 }
 
 

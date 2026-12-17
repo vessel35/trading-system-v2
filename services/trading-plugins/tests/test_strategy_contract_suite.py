@@ -330,6 +330,19 @@ def _emas(fast: float, slow: float) -> dict[str, object]:
     return {"ema:period=9": fast, "ema:period=21": slow}
 
 
+def _band_breakout(breakout: float, trend: float, rsi: float) -> dict[str, object]:
+    return {
+        "bollinger_breakout:multiplier=1,period=50": {
+            "middle": 100.0,
+            "upper": 104.0,
+            "lower": 96.0,
+            "trend": trend,
+            "breakout": breakout,
+        },
+        "rsi:period=14": rsi,
+    }
+
+
 def _channel_breakout(close: float) -> Inputs:
     """Twenty-one bars ranging 90..110, then a close beyond that channel."""
     channel: tuple[Bar, ...] = tuple((100.0, 110.0, 90.0, 100.0) for _ in range(21))
@@ -478,6 +491,26 @@ _CASES: dict[str, Case] = {
             DecisionAction.ENTER_SHORT,
             entry=_one(105.0, _bands()),
             exit=_one(95.0, _bands()),
+        ),
+    ),
+    "bollinger-band-breakout": Case(
+        strategy_id="bollinger-band-breakout",
+        params={},
+        timeframes=("4h",),
+        market_type="futures",
+        supported=("signal-exit-atr",),
+        default="signal-exit-atr",
+        signal_exit=True,
+        default_settings={"signal-exit-atr": {"atr_period": 14, "atr_stop_multiple": 2.0}},
+        long=Direction(
+            DecisionAction.ENTER_LONG,
+            entry=_one(105.0, _band_breakout(1.0, 1.0, 60.0)),
+            exit=_one(99.0, _band_breakout(0.0, 1.0, 45.0)),
+        ),
+        short=Direction(
+            DecisionAction.ENTER_SHORT,
+            entry=_one(95.0, _band_breakout(-1.0, -1.0, 40.0)),
+            exit=_one(101.0, _band_breakout(0.0, -1.0, 55.0)),
         ),
     ),
 }

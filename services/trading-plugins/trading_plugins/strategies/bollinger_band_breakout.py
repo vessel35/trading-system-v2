@@ -1,0 +1,245 @@
+"""Deploy the Bollinger band breakout (50, 1 sigma) trend-following strategy on 4h bars.
+
+Source document: docs/samples_for_strategy_agent/08.Bollinger_Band_Breakout_4h.md.
+
+The document enters long on the bar whose close newly breaks above the 50-bar, 1-sigma upper
+band (the previous close was at or below the previous upper band) while the middle line is
+rising and RSI(14) is at least 50, and short on the mirror below the lower band. It leaves on
+the bar whose close crosses back over the middle line, and a 2 x ATR(14) stop with no target
+protects the position. The breakout, the trend direction, and the bands are the outputs of the
+registered ``Bollinger Breakout`` series (period 50, multiplier 1.0), which computes the
+previous bar's comparison itself; the strategy reads only the deciding bar's values. The stop
+belongs to the ``signal-exit-atr`` policy, declared with the document's ATR period and
+multiple.
+
+Difference table (contract section 6.6), the same rows in the same order as section 7 of the
+source document:
+
+- [차이 없음] 중심선 SMA(종가, 50), 밴드 = 중심선 ± 1 x 모표준편차(분모 n): 등록된 Bollinger
+  Breakout(period 50, multiplier 1.0)의 middle, upper, lower. 지표 표준 3.13절과 3.10절이며
+  연구가 쓴 함수와 같다.
+- [값은 원문대로이나 정의는 채움] 추세 방향(같으면 앞 봉의 방향 유지): 같은 series의 trend
+  출력(+1 상승, -1 하락). 중심선이 한 번도 움직이지 않은 처음 값 0은 어느 방향도 아니므로 HOLD.
+- [값은 원문대로이나 정의는 채움] RSI(14): 등록된 RSI(period 14), Wilder 평활. 원문은 평활
+  방식을 적지 않았고 연구가 같은 함수를 썼다.
+- [값은 원문대로이나 정의는 채움] ATR(14): signal-exit-atr 정책의 atr_period 14, 등록된
+  ATR(period 14), Wilder 평활. 원문은 평활 방식을 적지 않았고 연구가 같은 함수를 썼다.
+- [차이 없음] 확정된 4시간봉(1분봉을 UTC 4시간 격자로 묶음): supported_timeframes ["4h"].
+  플랫폼이 확정 1분봉을 묶는다(candles.resampled_timeframes).
+- [차이 없음] 봉 확정 뒤 판단, 다음 봉 시가 체결: 플랫폼의 유일한 체결 시점(run.fill_timing).
+- [차이 없음] 롱 조건 1과 2(앞 봉 종가 <= 앞 봉 위쪽 밴드, 판단 봉 종가 > 위쪽 밴드): breakout
+  == +1. series가 앞 봉 비교를 스스로 계산하므로 series.history_depth에 걸리지 않는다.
+- [차이 없음] 롱 조건 3(추세 상승): trend == +1.
+- [차이 없음] 롱 조건 4(RSI(14) >= 50): rsi >= 50.
+- [차이 없음] 숏 조건 넷(대칭): breakout == -1, trend == -1, rsi < 50.
+- [차이 없음] 보유 중 진입 신호는 버린다: 보유 중에는 EXIT 또는 HOLD만 낸다.
+- [차이 없음] 신호 청산 봉의 반대 방향 신호도 버린다: 그 봉은 EXIT만 낸다. 다음 봉은 새로
+  평가하며 돌파는 앞 봉이 밴드 안이어야 성립하므로 버린 신호가 되살아나지 않는다.
+- [차이 없음] 손절로 닫힌 봉의 진입 신호는 다음 봉 시가에 진입: Engine이 봉 시작에서 보호
+  청산을 처리한 뒤 봉 마감에 무포지션으로 전략을 부른다.
+- [차이 없음] 신호 청산(롱 종가 < 중심선, 숏 종가 > 중심선, 다음 봉 시가, 진입한 봉부터):
+  EXIT. 체결 봉의 마감에서도 포지션을 가진 채 불린다.
+- [차이 없음] 손절 거리 = 신호 봉 ATR(14) x 2: signal-exit-atr, default_settings atr_period 14,
+  atr_stop_multiple 2.0. 정책은 판단 봉의 ATR을 받는다.
+- [능력 부재로 강제됨, 능력 목록에 항목 없음] 손절가 = 진입가(신호 다음 봉 시가) -/+ 거리: 판단
+  봉 종가 -/+ 거리. 정책은 판단 시점에 DecisionIntent.reference_price(판단 봉 종가)로 계획하고
+  Engine은 그 손절을 그대로 보호 가격으로 쓴다. 승인 대기(지시에 따라 진행).
+- [차이 없음] 손절은 진입 뒤 움직이지 않는다: money_management.protection_fixed_at_entry.
+- [차이 없음] 저가(숏 고가)가 손절가에 닿으면 손절가, 시가가 이미 넘었으면 시가에서 청산:
+  플랫폼의 보호 체결 기준가가 같다.
+- [능력 부재로 강제됨, execution.protection_checked_from_bar_after_fill] 손절은 진입한 봉부터
+  확인: 체결 봉에서는 검사하지 않고 다음 봉부터 검사한다. 승인 대기(지시에 따라 진행).
+- [차이 없음] 한 봉에서 손절과 신호 청산이 함께 걸리면 손절이 먼저: 보호 청산이 봉 안에서
+  먼저 닫고 전략은 그 봉 마감에 무포지션으로 불린다.
+- [차이 없음] 목표가 없음, 분할 청산 없음: 정책이 목표가를 두지 않는다(take_profit None,
+  supports_external_take_profit 거짓). 청산은 전량이다(exit.partial).
+- [차이 없음] 쓰지 않는 것(리테스트 진입, 2 sigma 밴드, 분할 청산, 중심선 손절, 목표가): 구현하지
+  않는다.
+- [빈 값을 정함] 암호화폐 무기한 선물, 롱과 숏 대칭: futures 실행. spot 실행에서는 모든 진입을
+  HOLD(bb-breakout-spot-not-in-scope)로 낸다.
+- [빈 값을 정함] 종목(5절 미정): 전략은 종목을 제한하지 않고 실행 설정이 고른다. 한 실행은 한
+  종목(run.traded_symbols).
+- [빈 값을 정함] 기간(5절 미정): 실행 설정이 고른다.
+- [차이 없음] 수수료 진입과 청산 각 0.05%: 실행 설정 futures_taker_fee_rate 기본값 0.0005.
+- [차이 없음] 슬리피지 진입 0.05%, 청산 0.01%, 시가 갭 손절 2배: 실행 설정 기본값
+  futures_entry_slippage_rate 0.0005, exit_slippage_rate 0.0001, gap_multiplier 2.
+- [근사함, 능력 목록에 항목 없음] 실제 funding을 보유 구간에 적용: Engine은 UTC 00, 08, 16시
+  경계에서만 정산하고 경계 행이 없으면 대체값 0.0001을 쓴다. 승인 대기(지시에 따라 진행).
+- [빈 값을 정함] 거래당 위험(5절 미정, 참고 분석 1%): 실행 설정 risk_per_trade, 상한 1%
+  (risk.max_risk_per_trade).
+- [빈 값을 정함] 레버리지 상한(5절 미정): signal-exit-atr의 leverage_cap 5(정책 기본값, 전략은
+  선언하지 않음). 요청 leverage는 명목금액을 가용 현금으로 나눈 값의 올림이다.
+- [플랫폼 고정, risk.account_limits] 수량 반올림과 강제청산을 모델링하지 않음: 플랫폼은 수량을
+  거래소 단위로 자르고 진입 체결마다 청산가와 손절을 비교하며 매 봉 강제청산을 검사한다.
+- [플랫폼 고정, run.traded_symbols] 네 종목 동시 보유의 계좌 참고 분석: 한 실행은 한 종목이라
+  네 종목 합산 계좌 결과는 한 실행으로 재현되지 않는다.
+- [플랫폼 고정, 능력 목록에 항목 없음] 연구의 창 끝 청산: 자료 끝에서 마지막 종가로, 자료
+  공백에서 공백 직전 종가로 청산한다.
+- [차이 없음] 기간 50, 1 sigma, RSI 14, RSI 기준 50: 코드에 고정하고 전략 parameter를 두지 않는다.
+  Bollinger Breakout은 (50, 1.0) 한 조합만 등록되어 있다.
+- [빈 값을 정함] StrategyProfile 열두 값: 문서 6.2절. 승률과 payoff 범위는 4절 결과가
+  뒷받침한다.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import ClassVar
+
+from core_lib.series import series_key_of
+from core_lib.strategy import (
+    MoneyManagementSupport,
+    ParameterSchema,
+    ResolvedConfig,
+    StrategyBase,
+    StrategyDecisionContract,
+    StrategyMetadata,
+    StrategyProfile,
+)
+from core_lib.types import (
+    Candle,
+    DecisionAction,
+    DecisionIntent,
+    MarketType,
+    Position,
+    PositionSide,
+)
+
+STRATEGY_ID = "bollinger-band-breakout"
+
+_BREAKOUT_NAME = "Bollinger Breakout"
+_BREAKOUT_PARAMS = {"period": 50, "multiplier": 1.0}
+_RSI_NAME = "RSI"
+_RSI_PARAMS = {"period": 14}
+_RSI_THRESHOLD = 50.0
+# The registered series encodes its two decisions as +1.0, -1.0, and 0.0 (indicator standard
+# section 3.13): breakout above / below / neither, and trend rising / falling / not yet known.
+_UP = 1.0
+_DOWN = -1.0
+
+
+class BollingerBandBreakout(StrategyBase):
+    """Enter on a fresh 1-sigma band breakout with the trend and RSI; exit at the middle line."""
+
+    STRATEGY_ID: ClassVar[str] = STRATEGY_ID
+    VERSION: ClassVar[str] = "1.0.0"
+
+    def __init__(self, config: ResolvedConfig) -> None:
+        if config.strategy_id != STRATEGY_ID:
+            raise ValueError(f"config is for {config.strategy_id!r}, not {STRATEGY_ID!r}")
+        self.config = config
+
+    @classmethod
+    def get_metadata(cls) -> StrategyMetadata:
+        return StrategyMetadata(
+            # [series 1] the series this strategy declares; the registry owns each warm-up
+            required_indicators=[
+                {"name": "Bollinger Breakout", "params": {"period": 50, "multiplier": 1.0}},
+                {"name": "RSI", "params": {"period": 14}},
+            ],
+            # Only the deciding bar's values are read; the previous bar's comparison is the
+            # registered series' own output.
+            min_history=1,
+            # The source tested 4h bars only.
+            supported_timeframes=["4h"],
+            profile=StrategyProfile(
+                id="bollinger-band-breakout-v1",
+                family="trend",
+                bar="4h",
+                expected_win_rate=(0.24, 0.36),
+                expected_payoff=(2.6, 5.1),
+                tail_shape="right_fat",
+                holding_horizon="multi_day",
+                primary_metric="pf",
+                risk_adjusted_pref="calmar",
+                profit_structure_to_preserve="band-breakout-trend-with-middle-exit",
+                envelope_tolerance=0.2,
+                envelope_status="provisional",
+            ),
+            money_management=MoneyManagementSupport(
+                supported=("signal-exit-atr",),
+                default="signal-exit-atr",
+                # The document fixes the stop at 2 x ATR(14) with no target. A run submitted
+                # without settings and the screen's first values use these.
+                default_settings={"signal-exit-atr": {"atr_period": 14, "atr_stop_multiple": 2.0}},
+                supports_external_stop=True,
+                supports_external_take_profit=False,
+                supports_signal_exit=True,
+                supports_pyramiding=False,
+            ),
+            decision_contract=StrategyDecisionContract.DECISION_INTENT,
+        )
+
+    @classmethod
+    def get_parameter_schema(cls) -> ParameterSchema:
+        """Declare no strategy-owned parameters; the document fixes every value."""
+        return ParameterSchema(fields={})
+
+    def analyze(
+        self,
+        market_data: dict[str, object],
+        current_position: Position | None,
+    ) -> DecisionIntent | None:
+        candle, indicators, timeframe, market_type = _inputs(market_data)
+        # [series 2 and 3] the declared series at the deciding bar, keyed for this run
+        band = self.outputs(
+            indicators[series_key_of(_BREAKOUT_NAME, _BREAKOUT_PARAMS, timeframe)],
+            _BREAKOUT_NAME,
+        )
+        middle = band["middle"]
+        close = float(candle.close)
+
+        if current_position is not None:
+            if current_position.side is PositionSide.LONG:
+                if close < middle:
+                    return _decide(candle, DecisionAction.EXIT, "bb-breakout-long-below-middle")
+                return _decide(candle, DecisionAction.HOLD, "bb-breakout-long-holding")
+            if close > middle:
+                return _decide(candle, DecisionAction.EXIT, "bb-breakout-short-above-middle")
+            return _decide(candle, DecisionAction.HOLD, "bb-breakout-short-holding")
+
+        breakout = band["breakout"]
+        if breakout not in (_UP, _DOWN):
+            return _decide(candle, DecisionAction.HOLD, "bb-breakout-none")
+        trend = band["trend"]
+        rsi = self.number(indicators[series_key_of(_RSI_NAME, _RSI_PARAMS, timeframe)], _RSI_NAME)
+
+        if breakout == _UP:
+            if trend != _UP:
+                return _decide(candle, DecisionAction.HOLD, "bb-breakout-up-trend-not-rising")
+            if rsi < _RSI_THRESHOLD:
+                return _decide(candle, DecisionAction.HOLD, "bb-breakout-up-rsi-below-50")
+            if market_type is MarketType.SPOT:
+                return _decide(candle, DecisionAction.HOLD, "bb-breakout-spot-not-in-scope")
+            return _decide(candle, DecisionAction.ENTER_LONG, "bb-breakout-up-long")
+
+        if trend != _DOWN:
+            return _decide(candle, DecisionAction.HOLD, "bb-breakout-down-trend-not-falling")
+        if rsi >= _RSI_THRESHOLD:
+            return _decide(candle, DecisionAction.HOLD, "bb-breakout-down-rsi-not-below-50")
+        if market_type is MarketType.SPOT:
+            return _decide(candle, DecisionAction.HOLD, "bb-breakout-spot-not-in-scope")
+        return _decide(candle, DecisionAction.ENTER_SHORT, "bb-breakout-down-short")
+
+
+def _inputs(
+    market_data: Mapping[str, object],
+) -> tuple[Candle, Mapping[str, object], str, MarketType]:
+    """Read the four inputs the decision uses without enumerating the series mapping."""
+    candle = market_data.get("candle")
+    indicators = market_data.get("indicators")
+    timeframe = market_data.get("timeframe")
+    market_type_value = market_data.get("market_type")
+    if not isinstance(candle, Candle):
+        raise TypeError("market_data.candle must be Candle")
+    if not isinstance(indicators, Mapping):
+        raise TypeError("market_data.indicators must be a mapping")
+    if not isinstance(timeframe, str):
+        raise TypeError("market_data.timeframe must be a string")
+    if not isinstance(market_type_value, str | MarketType):
+        raise TypeError("market_data.market_type must be a market type or its name")
+    return candle, indicators, timeframe, MarketType(market_type_value)
+
+
+def _decide(candle: Candle, action: DecisionAction, reason: str) -> DecisionIntent:
+    return StrategyBase.decide(candle, action, reason, adaptee=STRATEGY_ID)
