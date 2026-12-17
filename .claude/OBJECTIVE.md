@@ -16,6 +16,17 @@
 **방식:** 구간 1에서 (1) 기록을 정의에 맞추는 안과 (2) 허용 오차를 수량에 맞추는 안을 실험으로 비교하고, 사용자가 고른다.
 `ask`에 대한 자동 답("직접 결정하라")은 선택도 승인도 아니다.
 
+**Decisions (user, 2026-12-17, 구간 2):**
+
+1. 방식 1. `Fill.slippage = quantize_amount(abs(price - reference_price) * quantity)`, `_slippage_failures`의 허용치는 0(정확히 일치).
+   `EVIDENCE_SCHEMA_VERSION`을 1.13.0으로 올리고 새 판의 고정 해시 네 개를 더한다(계획된 변경). paper 지갑의 슬리피지 기록이 같은
+   식으로 바뀌는 것은 사용자에게 알렸다. 그 밖의 골든 값이나 기존 시험 결과가 바뀌면 멈추고 보고한다.
+2. 지원 대상에서 빼는 종목을 두 설계서에 적는다(한 곳에 전체, 다른 곳은 참조 가능). (a) 실행 구간 1분봉 저가의 최솟값이 0.001 USDT
+   이하인 종목, (b) 체결 하나의 수량이 67,108,864개(2^26)를 넘는 실행. 근거를 함께 적고, 프로그램이 자동으로 막지 않는다고 적는다.
+   코드 장치와 새 이슈는 만들지 않는다.
+
+push는 코드 리뷰와 인수 시험 뒤 push 승인 요청 단계에서 멈춘다.
+
 **Fixed conditions:** 설계에 없는 골든 값이나 기존 시험 결과가 바뀌면 멈추고 `ask`한다. 기존 시험
 `test_integrity_audit_is_fail_closed_for_grid_indicator_source_and_slippage`는 약하게 바꾸지 않는다. DB 쓰기는 없다(저장소 루트
 pytest의 시험 fixture만 예외). `ohlcv_futures`에 `count(*)`·`group by`를 쓰지 않고, backtest-service 시험을 `-m integration`이나
