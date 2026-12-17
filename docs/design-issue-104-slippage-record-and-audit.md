@@ -149,8 +149,8 @@ EVIDENCE_SCHEMA_VERSION: Final = "1.13.0"     # 변경: "1.12.0"
 ```
 
 판 문자열은 해시 대상(`BACKTEST_RUN_LOCAL.evidence_schema_version`)이라 판을 올리면 모든 run의 해시가 바뀐다. 해시 대상
-내용은 체결가가 정하는 금액이 모형 금액과 다른 체결이 하나라도 있거나 검사 결과가 달라지는 run에서만 바뀐다. 수량 1개 이상은
-그런 체결이 생길 수 있는 조건일 뿐이다(`services/backtest-service/tests/test_trade_money_golden.py`는 50개를 거래하지만 두 식
+내용은 체결가가 정하는 금액이 모형 금액과 다른 체결이 하나라도 있거나 검사 결과가 달라지는 run에서만 바뀐다. 기준가가 소수
+8자리인 체결(내장 Engine의 체결)에서 수량 1개 이상은 그런 체결이 생길 수 있는 조건일 뿐이다(`services/backtest-service/tests/test_trade_money_golden.py`는 50개를 거래하지만 두 식
 모두 3.02다). 판을 올리지 않으면 내용이 바뀐 설정을 다시 돌릴 때 옛 run과 비교되어 `deterministic`이 실패한다.
 
 ### 3.4 불변식과 증명
@@ -166,8 +166,11 @@ EVIDENCE_SCHEMA_VERSION: Final = "1.13.0"     # 변경: "1.12.0"
   `abs(p − r) × q`는 2^63 × 10^8(약 9.2 × 10^26)보다 작아 27자리 이하다. 곱은 반올림 없이 정확하고, 어떤 코드도 Decimal 문맥을
   바꾸지 않는다(2절의 사실 7). 그러므로 Evidence에 기록되는 모든 체결에서 차이는 0이고, 이 일치는 가격대나 지원 범위와
   상관없다. 매도 체결은 체결가가 정하는 금액이 체결 금액보다 클 수 있으므로 증명의 한도는 체결 금액이 아니라 기록된 슬리피지다.
-- **수량 1개 미만인 체결.** 모형 금액과 체결가가 정하는 금액의 차이는 `⌊(Q + 10^8) / (2·10^8)⌋` 단위 이하이고(구간 1 판
-  3.3절), `Q < 10^8`(1개 미만)이면 0이다. BTC 가격대의 기록이 바뀌지 않는 까닭이다.
+- **기준가가 소수 8자리인 체결의 차이 한도.** 내장 Engine은 모든 기준가를 소수 8자리로 넣는다(2절의 사실 9). 이때 모형 금액과
+  체결가가 정하는 금액의 차이는 `⌊(Q + 10^8) / (2·10^8)⌋` 단위 이하이고(구간 1 판 3.3절), `Q < 10^8`(1개 미만)이면 0이다.
+  BTC 가격대 Engine 실행의 기록이 바뀌지 않는 까닭이다. 이 한도는 8자리가 아닌 기준가를 내보낸 matcher 함수에 직접 넣는 경우에는
+  성립하지 않는다(`liquidation_fill`에 롱 수량 0.8개, 기준가 0.001062516, 청산 비율 0.0001을 주면 모형 9단위, 기록 10단위,
+  `<R2>/sub_one_offgrid.txt`).
 - **방향.** `Fill.slippage`는 지금처럼 0 이상의 크기다. 검사는 지금처럼 방향을 보지 않는다.
 
 ### 3.5 판과 규칙을 말하는 곳의 전체 목록(4단계에서)
@@ -184,7 +187,7 @@ EVIDENCE_SCHEMA_VERSION: Final = "1.13.0"     # 변경: "1.12.0"
 | `docs/fullspec/backtest_v2_detailed_design.md` 4885행, 4904행 | `1.5.0` | 고치지 않는다(변경 이력) |
 | `services/core-lib/core_lib/execution/matcher.py` `_fill` | 규칙 주석 없음 | 3.1절의 주석 |
 | `services/backtest-service/backtest_service/adapters/evidence_sink.py` `_slippage_failures` | docstring 없음 | 3.2절의 docstring |
-| `apps/web/src/lib/summary-help.ts` 312행(Slippage 도움말 `reading`) | "값이 0이면 비용을 0으로 설정하고 돌린 것이므로, 실전 성적을 낙관적으로 보고 있다는 뜻입니다." | 이 한 문장을 "값이 0이면 기록된 슬리피지 비용이 없다는 뜻이며, 비율을 0으로 두고 돌렸는지는 실행 설정에 저장된 적용 비율로 확인해야 합니다."로 바꾼다. 비율이 0이 아니어도 거래 금액이 아주 작으면 기록이 0이 될 수 있다(2절의 사실 10). 이 문장을 고정하는 web 시험은 없다(`apps/web/src/pages/run-summary-help.test.tsx`는 길이만 본다). |
+| `apps/web/src/lib/summary-help.ts` 312행(Slippage 도움말 `reading`) | "값이 0이면 비용을 0으로 설정하고 돌린 것이므로, 실전 성적을 낙관적으로 보고 있다는 뜻입니다." | 이 한 문장을 "값이 0이면 기록된 슬리피지 비용이 없다는 뜻입니다."로 바꾼다. 비율이 0이 아니어도 거래 금액이 아주 작으면 기록이 0이 될 수 있다(2절의 사실 10). 이 문장을 고정하는 web 시험은 없다(`apps/web/src/pages/run-summary-help.test.tsx`는 길이만 본다). |
 | `docs/research/orange-approximation-plan.md` 32행 | "체결: 슬리피지 금액은 기준가 명목금액 × 비율이고 …" | 끝에 한 문장을 더한다: "장부(`Fill.slippage`)에는 이 금액이 아니라 확정된 체결가에서 다시 구한 `quantize_amount(abs(price − reference_price) × quantity)`가 남는다(#104). 연구 시뮬레이터의 근사는 모형 금액을 쓴다." |
 | 두 fullspec의 `Fill`, `cost_once`, §5.3.1, "무엇이 1차값인가" | 8절 | 8절 |
 | `services/core-lib/core_lib/costs/slippage.py` `apply` docstring | 모형 금액을 낸다는 설명 | 고치지 않는다(여전히 맞다) |
@@ -430,8 +433,14 @@ sequenceDiagram
     alt 저장했다
         RE-->>WS: true
         WS->>WS: 현금, 포지션, 위험을 확정한다
-    else 거부했거나 되돌렸다
+    else 삽입이 행을 돌려주지 않았다
+        RE->>RE: rollback
         RE-->>WS: false
+        WS-->>WS: None을 돌려주고 상태를 바꾸지 않는다
+    else 저장 중 예외
+        RE->>RE: rollback 후 같은 예외를 다시 던진다
+        RE-->>WS: 예외
+        Note over WS: process는 예외를 잡지 않으므로 호출자에게 그대로 나간다
     end
 ```
 
@@ -463,25 +472,14 @@ sequenceDiagram
     else 수량이 늘었다
         EN->>PB: apply(fill)
         PB-->>EN: ValueError, cannot reduce more than the position quantity
-        Note over EN: 실행이 멈춘다 (PositionBook 수준에서 확인)
+        Note over EN: PositionBook 수준에서 확인함, 2절의 사실 13
     else 수량이 줄었다
-        EN->>PB: apply(fill), 잔량이 남아 _complete_trade가 불리지 않는다
-        alt 반전이라 반대 진입이 이어진다
-            EN->>PB: apply(반대 진입 Fill)
-            Note over EN: _current_position이 ValueError(one directional position at a time)를 낸다 (코드로 읽음)
-        else 잔량의 다음 체결 금액이 0으로 반올림된다
-            EN->>SK: record(EXECUTION, notional 0)
-            SK-->>EN: sqlite3.IntegrityError, CHECK notional > 0 (재현함)
-        else 잔량의 다음 체결 금액이 1단위 이상이다
-            EN->>SK: record(EXECUTION)
-            EN->>EN: _complete_trade, gross는 잔량으로, 거래의 slippage와 fee는 앞선 부분 청산을 포함한다
-            Note over EN,SK: cost_once의 거래 합 대조는 진입과 마지막 청산만 더하므로 실패한다 (코드로 읽음)
-        end
+        EN->>PB: apply(fill), 잔량이 남고 _complete_trade가 불리지 않는다
+        Note over EN,SK: 확인한 귀결은 하나다. 잔량을 닫는 다음 체결(STOP_LOSS)의 금액이 0으로 반올림되어 record가 sqlite3.IntegrityError(CHECK notional > 0)로 멈췄다, 2절의 사실 11. 다른 귀결은 확인하지 않았다.
     end
 ```
 
-잔량의 "다음 체결"은 손절, 익절, 강제청산, 신호 청산, 구간 종료 정리 가운데 먼저 오는 것이다. 실행이 끝날 때도 구간 종료
-정리가 잔량을 청산하므로, 다음 체결 없이 실행이 끝나는 경우는 없다.
+구간 종료 정리도 `_exit_request`를 쓰므로(`engine.py` 759~793행, 청산 주문 하나), 잔량에 다음 체결이 온다는 보장은 없다.
 
 ### 4.5 순서도: 체결에 기록할 슬리피지(`Matcher._fill`)
 
@@ -572,14 +570,14 @@ flowchart TD
 | 대상 | 방식 1에서 | 근거 |
 |---|---|---|
 | 체결가, 수량, 기준가, 수수료, 현금, 증거금, 평가액, 뒤의 체결 | 바뀌지 않는다. | 2절의 사실 8 |
-| `Fill.slippage`, `EXECUTION.slippage` | 체결가가 정하는 금액이 모형 금액과 다른 체결에서만 바뀐다. 수량 1개 미만이면 같고, 1개 이상이면 최대 `⌊(Q + 10^8) / (2·10^8)⌋` 단위 바뀔 수 있다. | 3.4절 |
+| `Fill.slippage`, `EXECUTION.slippage` | 체결가가 정하는 금액이 모형 금액과 다른 체결에서만 바뀐다. 기준가가 소수 8자리인 체결(내장 Engine)에서는 수량 1개 미만이면 같고, 1개 이상이면 최대 `⌊(Q + 10^8) / (2·10^8)⌋` 단위 바뀔 수 있다. | 3.4절 |
 | `TRADE.slippage`, `TRADE.net_pnl`, `PORTFOLIO_PNL.slippage_cum` | 체결 차이의 합만큼 바뀐다(합성 XRP 실행에서 약 0.00004 USDT). | 구간 1 판 7.2절 |
 | `TRADE.r_multiple`(`net_pnl ÷ r0`, `engine.py` 1607행) | 순손익과 같은 비율로 아주 조금 바뀐다. | 코드 |
 | `TRADE.return_pct` | 순손익 ÷ 진입 기준 금액 × 100을 소수 둘째 자리로 반올림한 값이라(`engine.py` 1572행), 그 반올림 경계를 넘을 때만 바뀐다. | 코드 |
-| `OUTCOME_BUCKET`(`evidence_sink.py` `_derive_outcome_buckets` 1205행) | 총손익과 순손익의 부호로 거래를 나누므로, 순손익이 0에서 몇 단위 안인 거래는 분류가 바뀔 수 있다. | 코드 |
+| `OUTCOME_BUCKET`(`evidence_sink.py` `_derive_outcome_buckets` 1205행) | 행이 `r_multiple`을 저장하므로 `r_multiple`이 바뀐 거래의 행은 바뀐다. 분류는 손익의 부호와 `r_multiple`의 기준값(2.0, −1.0)으로 정하므로 그 경계 근처의 거래는 분류도 바뀔 수 있다. | 코드 |
 | 실행 요약, 성과 지표(PF, 승률, 기대 R 등) | 같은 크기로 바뀐다. 순손익이 0 근처인 거래는 승패가 뒤집힐 수 있다. | `engine.py` 2980~2987행, `core_lib/eval/metrics.py` |
 | 예비 무결성, Hard Gate, 판정, `BACKTEST_RUN_LOCAL.eval_decision_json` | 지금 `cost_once` 하나 때문에 `diagnostic_only`이던 실행(합성 SOL, XRP 등)은 예비 무결성을 통과해 Gate와 판정을 받는다. 이것이 의도한 효과다. 다른 실행은 순손익에서 나온 지표가 기준값 근처일 때만 판정이 바뀔 수 있다. | `engine.py` 796~849행 |
-| harness(walk-forward, IS/OOS, Monte Carlo) | 각 실행의 지표와 R 배수를 쓰므로 같은 작은 차이를 받고, 위처럼 통과하게 된 fold는 평가 대상이 된다. | `harness/harness.py` |
+| harness(walk-forward, IS/OOS, Monte Carlo) | 실행 상태와 상관없이 돌려받은 모든 실행의 PF와 마지막 fold의 R 배수를 쓰므로, 입력이 위의 작은 차이만큼 바뀐다. 어느 실행을 쓰는지는 바뀌지 않는다. | `harness/harness.py` 73~74행, 155행, 200행 |
 | `최종 평가액 − (초기 자본 + 순손익 합)` | 거래 하나에 2단위 이하로 줄어든다(아래). 측정 최대 4단위(거래 14~21건). 지금 코드에서는 합성 XRP 실행에서 3,601~4,209단위다. | 6.1절, 구간 1 판 7.2절 |
 | Evidence 해시 | 판 문자열 때문에 모든 run의 해시가 바뀐다. 내용은 위 행들이 바뀐 run에서만 바뀐다. | 3.3절 |
 | 저장된 run과의 결정성 비교 | 같은 설정의 옛 판 run은 비교 대상에서 빠지고, 첫 재실행은 `evidence_schema_changed`로 설명된다(4.7절). | `catalog_store.py` |
@@ -758,7 +756,7 @@ def _model_amount(row, costs=_COSTS) -> int:                            # 시험
 | 4.2절 예비 검사, 판정, `finalize`, 최종 상태 | (2)의 9건(`passed`), 주입 시험(`diagnostic_only`와 저장된 상세) | 7건 실패, 주입 2건 실패 | 통과 |
 | 4.3절 페이퍼 청산과 진입, 스냅샷 합, 저장 인자 | (4) | 실패 | 통과 |
 | 4.4절 수량 그대로 | 2^26 이하의 모든 기존 시험 | 통과 | 통과 |
-| 4.4절 수량이 늘었다, 줄었다(잔량, 반전, 금액 0, 거래 합) | 자동 시험 없음. 코드를 바꾸지 않는 문서 규칙의 근거다. 재현 기록은 `<S2>/repro_2p26.json`, `<S2>/round_up.txt`이고, 반전과 거래 합 경로는 코드로 읽은 귀결이다. | 해당 없음 | 해당 없음 |
+| 4.4절 수량이 늘었다, 줄었다(잔량과 금액 0) | 자동 시험 없음. 코드를 바꾸지 않는 문서 규칙의 근거다. 재현 기록은 `<S2>/repro_2p26.json`, `<S2>/round_up.txt`이다. 확인하지 않은 귀결은 그리지 않았다. | 해당 없음 | 해당 없음 |
 | 4.5절 `P ≠ R8`, 가장 가까운 단위 | (1)~(4) | 실패 | 통과 |
 | 4.5절 `P = R8`, 기록 0 | (1) 너무 낮은 가격 | 실패 | 통과 |
 | 4.5절 금액 반올림의 동점 | (1) 반 단위 | 통과 | 통과 |
@@ -842,9 +840,8 @@ def _model_amount(row, costs=_COSTS) -> int:                            # 시험
   >       0.001이면 약 67,109 USDT어치다). 신호 청산, 반전, 결측 직전 정리, 구간 종료 정리의 주문은 `Engine._exit_request`가 포지션
   >       수량을 float로 바꿔 만들고 `normalizer`가 소수 8자리로 되돌린다. 2^26 이상 2^27 미만에서 float 간격은 2^−26(약
   >       0.0000000149)이라 0.00000001보다 크고, 그 위로 갈수록 커지므로 소수 8자리 수량이 그대로 돌아오지 않을 수 있다. 수량이
-  >       줄면 포지션에 잔량이 남아 다음 체결에서 Evidence의 `notional > 0` 제약에 걸리거나(시작가 0.00001의 합성 실행에서 이렇게
-  >       멈췄다), 반전이면 두 방향 포지션이 함께 남거나, 거래 비용 대조가 실패할 수 있다. 수량이 늘면 포지션보다 큰 청산이 되어
-  >       실행이 멈춘다.
+  >       줄면 포지션에 잔량이 남는다(시작가 0.00001의 합성 실행에서는 그 잔량의 다음 체결이 Evidence의 `notional > 0` 제약에
+  >       걸려 멈췄다). 수량이 늘면 포지션보다 큰 청산이 되어 `PositionBook`이 거부한다.
 
 - 4172행의 판을 `1.13.0`으로, 4132~4136행 `EvidenceSQLite` 다이어그램의 판과 기본 테이블 수를 `1.13.0`과 `15`로 바꾼다.
 
@@ -859,6 +856,18 @@ def _model_amount(row, costs=_COSTS) -> int:                            # 시험
 - §5.3.3 `BACKTEST_RUN_LOCAL`의 `evidence_schema_version` 열(1496행)을 3.5절대로 고친다.
 - §5.3.3 `EXECUTION`의 `slippage` 열(1757행)의 "확정된 체결가와 기준가의 차이에 절대값을 취해 수량을 곱한 값"을
   "확정된 체결가와 기준가의 차이에 절대값을 취해 수량을 곱하고 소수부 8자리로 짝수 반올림한 값"으로 바꾼다.
+- §5.3.3 기준가 규약 표(1783~1790행)에서 1786~1788행의 세 행(갭 체결, 트리거 체결, 강제청산)을 아래 네 행으로 바꾼다. 갭은 네
+  행이 각각 다룬다. 1785행(신호 체결), 1789행(`DATA_GAP`), 1790행(`END_OF_DATA`)은 코드와 맞으므로 그대로 둔다(`engine.py`
+  1085~1110행과 759~793행이 만드는 청산용 캔들의 시가는 마지막 확정 캔들의 종가다). 근거는 `matcher.py`
+  `_protection_reference`(379~400행)와 `engine.py` `_funding_price`(1915~1928행)다. 트레일링은 `matcher.py` 93행에서 예약만 되어
+  있으므로(`NotImplementedError`) 표에서 뺀다.
+
+  > | 체결 종류 | 기준가 |
+  > |---|---|
+  > | 손절 체결 | 손절가와 발동한 하위 캔들 시가 중 **불리한 쪽**(롱이면 더 낮은 쪽, 숏이면 더 높은 쪽). 시가가 손절가 너머로 열렸으면 그 시가이고, 갭 여부는 별도 플래그로 남긴다 |
+  > | 익절 체결 | 목표가. 시가가 목표가 너머로 열렸으면 그 시가(**유리한 쪽**, 롱이면 더 높은 쪽, 숏이면 더 낮은 쪽)이고, 갭 여부는 별도 플래그로 남긴다 |
+  > | 봉 안 강제청산 | 청산 가격. 시가가 청산 가격 너머로 열렸어도 청산 가격이며, 갭 여부는 별도 플래그로 남긴다 |
+  > | 펀딩 소진 강제청산 | 그 정산 시각의 가격: 그 시각에 열린 캔들의 시가, 없으면 그 앞의 마지막 확정 캔들 종가 |
 - "무엇이 1차값인가"(1792~1796행)의 "그 확정된 체결가와 기준가의 차이에 수량을 곱해 장부에 달 슬리피지를 낸다"를
   "그 확정된 체결가와 기준가(둘 다 소수부 8자리)의 차이의 절대값에 수량을 곱하고 소수부 8자리로 짝수 반올림해 장부에 달
   슬리피지를 낸다"로 바꾼다.
@@ -907,9 +916,9 @@ def _model_amount(row, costs=_COSTS) -> int:                            # 시험
 
 **둘째, 청산 주문의 수량.** `Engine._exit_request`(`engine.py` 1290~1303행)는 청산 주문의 수량을 `float(position.quantity)`
 (1295행)로 만들고, `normalize_order`가 `to_decimal`로 `str`을 거쳐 소수 8자리로 되돌린다(`normalizer.py` 13~21행). 2^26을 넘으면
-소수 8자리 수량이 그대로 돌아오지 않을 수 있다(2절의 사실 12). 줄어든 경우는 잔량을 남겨 실제로 실행이 멈췄고(사실 11), 늘어난
-경우는 `ValueError`로 멈춘다(사실 13). 그 밖의 귀결은 4.4절에 있다. 그래서 (b) 체결 하나의 수량이 67,108,864개를 넘는 실행을
-가격과 상관없이 지원 대상에서 뺀다.
+소수 8자리 수량이 그대로 돌아오지 않을 수 있다(2절의 사실 12). 줄어든 경우는 잔량이 남고, 합성 실행 하나에서 그 잔량 때문에
+실행이 멈췄다(사실 11). 늘어난 경우는 `PositionBook`에서 `ValueError`가 된다(사실 13). 다른 귀결은 확인하지 않았다(4.4절).
+그래서 (b) 체결 하나의 수량이 67,108,864개를 넘는 실행을 가격과 상관없이 지원 대상에서 뺀다.
 
 **페이퍼.** 페이퍼 청산도 `float(position.quantity)`를 거친다(`services/wallet-service/wallet_service/application/service.py`
 324행). 결정 2는 백테스트 규칙이므로 이 설계는 페이퍼에 넓히지 않는다. 페이퍼에도 같은 한도를 적을지는 남은 결정이다.
@@ -964,12 +973,15 @@ def _model_amount(row, costs=_COSTS) -> int:                            # 시험
 | `<R2>/test_matcher_r2.py`, `<R2>/test_paper_r2.py`, `<R2>/test_slippage_record_engine_r2.py`, `<R2>/test_engine_and_harness_r2.py` | 6.1절 시험 34건의 원형(마지막 파일은 기존 시험 파일의 사본에 4건을 더한 것) |
 | `<R2>/run_protos.sh`, `<R2>/out_*.txt`, `<R2>/matcher_m5.py`, `<R2>/sink_m3.py`, `<R2>/sink_m4.py` | HEAD, 변경 뒤, 변이에서의 실행과 출력(6.4절) |
 | `<R2>/identity_count.py`, `<R2>/grid_examples_annotated.txt`, `<R2>/paper_explore.py` | 2절의 사실 5와 10, 페이퍼 fixture 탐색 |
+| `<R2>/sub_one_offgrid.py`, `<R2>/sub_one_offgrid.txt` | 3.4절의 8자리가 아닌 기준가 반례(HEAD에서 실행, 제품 코드 변경 없음) |
 | `<S2>/proto2_planned.txt`, `<R2>/proto2_planned_matcher2.txt` | 6.1절 (2)의 측정 표 |
 | `<S2>/plugin/pinprobe.py` | 새 판의 실제 해시를 읽는 pytest plugin |
 | `<S2>/identity.py`, `<S2>/low_price.json`, `<S2>/repro_2p26.json`, `<S2>/float_bound.json`, `<S2>/round_up.txt`, `<S2>/eth_recount.txt` | 2절의 사실들 |
 | `<S2>/orig/` | 되돌림에 쓴 원본 사본과 SHA-256 |
 
 ## 14. Codex 설계 검토
+
+### 14.1 1차 검토
 
 Codex(`gpt-6.2-sol`, reasoning xhigh)의 검토는 20건, 그중 Blocking 17건이었다. 각 지적을 코드와 실행으로 다시 확인했고 모두
 받아들였다. 거부한 지적은 없다. 판 전달 시험(16번의 마지막 부분)과 페이퍼 한도(13번)는 받아들이되 처리 방식을 아래처럼 정했다.
@@ -978,12 +990,12 @@ Codex(`gpt-6.2-sol`, reasoning xhigh)의 검토는 20건, 그중 Blocking 17건�
 |---|---|---|---|---|
 | 1 | Blocking | 판 목록이 데이터베이스 설계서 1496행(`1.3.0`)과 본 설계서 4132~4136행 다이어그램(`1.5.0`, 기본 14개)을 빠뜨렸다. | 3.5절, 8.1절, 8.2절에 더했다. 4885행과 4904행은 이력이라 둔다. | 예 |
 | 2 | Blocking | "수량 1개 이상이면 내용이 바뀐다"고 썼다. 수량은 조건일 뿐이다(돈 골든은 50개인데 두 식 모두 3.02). `return_pct`의 성격도 구분하지 않았다. | 3.3절, 5절 | 예 |
-| 3 | Blocking | web 도움말이 지원 범위 안에서 맞다고 썼다. 기준가 100, 수량 0.00000001개에서 비율이 0이 아니어도 기록이 0이다. | 3.5절에서 한 문장을 고치고 6.3절에 `npm test`와 `npm run typecheck`를 더했다. 그 문장을 고정한 web 시험은 없다. | 예 |
+| 3 | Blocking | web 도움말이 지원 범위 안에서 맞다고 썼다. 기준가 100, 수량 0.00000001개에서 비율이 0이 아니어도 기록이 0이다. | 3.5절에서 한 문장을 고치고 6.3절에 `npm test`와 `npm run typecheck`를 더했다. 그 문장을 고정한 web 시험은 없다. 고친 문장에 들어간 실행 설정 주장은 2차에서 지웠다(14.2절의 3번). | 예 |
 | 4 | Blocking | "데이터베이스를 쓰지 않는다"고 썼지만 Engine 시험은 SQLite Evidence 파일을 만든다. | 0절, 6.1절: PostgreSQL 연결 없음, 일회용 SQLite | 예 |
 | 5 | Non-blocking | 일치 실험은 299,614쌍을 비교했고 26자리는 관찰 최댓값이었다. | 2절의 사실 5, 증명은 3.4절 | 예 |
 | 6 | Non-blocking | 클래스 다이어그램의 nullable, 키워드 전용 인자, `normalize_order` 인자, `PaperExecutionBroker` 의존, 직접 `fee` 호출이 틀리거나 빠졌다. | 4.1절 | 예 |
 | 7 | Blocking | sequence의 순서가 틀렸다(브로커 반환, 진입 거부, EXECUTION 기록 뒤 장부와 현금, 평평할 때만 거래 완료, 예비 검사). | 4.2절 | 예 |
-| 8 | Blocking | 2^26 sequence가 재현 하나를 일반 흐름처럼 그렸다. 수량 그대로, 반전, 다음 체결, 거래 합 실패 경로가 빠졌다. | 4.4절. 반전과 거래 합 경로는 코드로 읽은 귀결이라고 표시했다. | 예 |
+| 8 | Blocking | 2^26 sequence가 재현 하나를 일반 흐름처럼 그렸다. 수량 그대로, 반전, 다음 체결, 거래 합 실패 경로가 빠졌다. | 4.4절. 1차에서 더한 반전과 거래 합 경로는 2차 검토에서 틀린 것으로 확인되어 지웠다(14.2절의 1번). | 예 |
 | 9 | Blocking | `P = R`의 조건을 "1개당 모형 금액이 반 단위보다 작을 때"로 썼다. 모형 금액 0과 체결가 반올림 동점도 있다. | 4.5절. 금액 동점과 체결가 동점을 나눴다. | 예 |
 | 10 | Blocking | 순서도가 한 행만 보고 `cost_once`를 참으로 만들었고 상태를 audit가 정하는 것처럼 그렸다. | 4.6절. 모든 행 반복과 0행, 상태는 Engine이 정한다. | 예 |
 | 11 | Blocking | status를 판정처럼 그렸다. 판정은 네 조건의 논리곱이고 적격 조건이 빠졌다. 해시 제외도 부정확했다. | 4.7절 | 예 |
@@ -994,7 +1006,23 @@ Codex(`gpt-6.2-sol`, reasoning xhigh)의 검토는 20건, 그중 Blocking 17건�
 | 16 | Blocking | 검사 시험이 실행 뒤 `audit()`만 불러 저장된 결과와 실행 상태를 보지 않았고, 거래 합만 어긋나는 경우가 없었다. 판 전달은 `MemoryCatalog`로 증명되지 않는다. | 6.1절 (2)의 주입 시험(종료 전 1단위, 저장된 상세와 상태)과 거래 합 시험. 판 전달은 기존 1756행 시험이 덮는다고 적고 새 시험은 두지 않았다. | 예 |
 | 17 | Blocking | 기록 식을 저장 전 기준가로 계산하면 격자 밖 기준가에서 검사와 어긋난다(0.00040002와 0.00040000). 3.4절 증명은 체결 금액을 한도로 써서 틀렸다. | 3.1절(저장 피연산자), 3.4절(기록된 슬리피지 한도), 6.1절 (1)의 격자 밖 기준가 시험(변이 M1이 잡는다). 조정자가 결정 1 안이라고 확인했다. | 예 |
 | 18 | Blocking | 가격 하한이 "모형과 5% 이내"를 보장하고 경계 아래 체결은 모두 움직이지 않는다고 썼다. 반례가 있다(9.09%, 경계 아래 한 단위). | 4.8절, 8.1절, 9.2절. 두 한도는 그대로 두고 수치를 1개당 예시로 적었다. 조정자 문구가 근사였다는 점도 적었다. | 예. 결정의 근거 문구를 보장처럼 옮긴 것이 이 설계의 잘못이다. |
-| 19 | Blocking | `reference_price` 항목에 반올림 없는 등식이 남았고, 기준가 설명이 펀딩 강제청산(정산 가격)과 익절 갭(유리한 시가)을 틀리게 적었다. | 8.1절, 8.2절("무엇이 1차값인가" 포함) | 예 |
+| 19 | Blocking | `reference_price` 항목에 반올림 없는 등식이 남았고, 기준가 설명이 펀딩 강제청산(정산 가격)과 익절 갭(유리한 시가)을 틀리게 적었다. | 8.1절, 8.2절("무엇이 1차값인가" 포함). 데이터베이스 설계서의 기준가 규약 표는 2차에서 더했다(14.2절의 2번). | 예 |
 | 20 | Non-blocking | 판만 되돌리는 변이를 두 판 시험이 잡는다고 썼다(판 단언 하나만 잡는다). 검사 반 단위 시험의 HEAD 실패가 다른 XRP 행에 섞였다. 자동 시험이 없는 분기를 표시하지 않았다. float 간격 설명이 부정확했다. | 6.4절, 6.1절 (2)(BTC 실행으로 옮기고 `expected`를 따로 단언), 6.2절, 2절의 사실 12, 8.1절 | 예 |
 
 네 해시는 형식이 맞고 기존 fixture 키를 쓴다는 Codex의 확인은 2절의 사실 3과 맞는다.
+
+### 14.2 2차 검토(확인)
+
+Codex(`gpt-6.2-sol`, reasoning xhigh)의 확인은 1차의 18건이 해결되었고 8번과 19번이 남았으며 새 사실 오류가 다섯 건이라고
+했다. 일곱 건 모두 Blocking이다. 각 지적을 코드와 실행으로 다시 확인했고 모두 받아들였다. 거부한 지적은 없다. 일곱 건 모두
+이 설계가 쓴 문장의 잘못이다. 구현이 쓰지 않는 주장은 늘려 쓰지 않고 지웠다.
+
+| # | 등급 | 무엇이 틀렸나 | 어떻게 맞췄나(절) | 설계의 잘못인가 |
+|---|---|---|---|---|
+| 1 | Blocking | (1차 8번) 2^26 sequence가 "다음 체결 없이 실행이 끝나는 경우는 없다"고 썼다. 구간 종료 정리도 `_exit_request`로 청산 주문 하나를 내므로(`engine.py` 759~793행) 그 주문이 줄면 잔량이 남은 채 끝날 수 있다. 금액이 남는 잔량 청산에서 `cost_once` 실패를 장담했지만, 앞선 부분 청산의 수수료와 슬리피지가 0이면 거래 합은 맞는다. | 4.4절은 확인한 귀결(수량이 늘면 `ValueError`, 줄면 잔량과 재현된 `IntegrityError`)만 그리고 나머지는 확인하지 않았다고 적었다. 같은 주장을 반복한 8.1절 "큰 수량", 9.2절, 6.2절 표도 줄였다. | 예 |
+| 2 | Blocking | (1차 19번) 8.2절이 데이터베이스 설계서의 기준가 규약 표를 그대로 두었다. 그 표는 익절까지 불리한 쪽으로 적고 강제청산을 한 줄로 적는다. | 8.2절에 그 표(1783~1790행)의 세 행을 손절, 익절, 봉 안 강제청산, 펀딩 소진 강제청산 네 행으로 바꾸는 편집을 더했다. 근거는 `matcher.py` `_protection_reference`, `engine.py` `_funding_price`다. 신호 체결, `DATA_GAP`, `END_OF_DATA` 행은 코드와 맞아 그대로 둔다. | 예 |
+| 3 | Blocking | web 도움말 새 문장이 적용 비율이 실행 설정에 저장된다고 썼다. Evidence는 `dict(config.cost_values)`만 저장하고(`engine.py` 2483행), 비율이 빠질 수 있으며, `BacktestCostModel.slippage`(`cost_model.py` 89행)는 기본값을 쓰거나 표준 모형으로 주문마다 비율을 구한다. | 3.5절의 새 문장을 "값이 0이면 기록된 슬리피지 비용이 없다는 뜻입니다." 하나로 줄였다. | 예 |
+| 4 | Blocking | "수량 1개 미만이면 기록이 바뀌지 않는다"를 기준가 조건 없이 썼다. 이 한도는 8자리 기준가를 전제한다. 내보낸 `liquidation_fill`에 기준가 0.001062516, 수량 0.8개, 청산 비율 0.0001을 주면 모형 9단위, 새 규칙 10단위다(`<R2>/sub_one_offgrid.txt`에서 재현). | 3.3절, 3.4절, 5절에서 "기준가가 소수 8자리인 체결(내장 Engine)"로 한정하고 반례를 적었다. 내장 Engine의 기준가는 모두 8자리다(2절의 사실 9, `liquidation.py`의 `quantize_price`). | 예 |
+| 5 | Blocking | 페이퍼 sequence가 `false` 반환과 예외 뒤 되돌림을 한 분기로 그렸다. 삽입이 행을 돌려주지 않으면 rollback 뒤 `False`이고, 예외는 rollback 뒤 다시 던져져(`wallet_repository.py` 233~235행) `process` 밖으로 나간다(`service.py` 226행). | 4.3절의 분기를 둘로 나눴다. | 예 |
+| 6 | Blocking | `OUTCOME_BUCKET`이 손익 부호로만 나뉜다고 썼다. 분류는 `r_multiple >= 2.0`, `r_multiple <= -1.0`도 쓰고, 행이 `r_multiple`을 저장하므로 분류가 같아도 행은 바뀐다. | 5절의 행을 짧게 고쳤다. | 예 |
+| 7 | Blocking | harness에서 "통과하게 된 fold가 평가 대상이 된다"고 썼다. IS/OOS와 walk-forward는 상태와 상관없이 모든 실행의 PF를 쓰고, Monte Carlo는 마지막 fold의 R 배수를 쓴다(`harness.py` 73~74행, 155행, 200행, `sweep`은 상태로 거르지 않는다). | 5절의 행을 "입력이 작은 차이만큼 바뀌고 어느 실행을 쓰는지는 바뀌지 않는다"로 고쳤다. | 예 |
