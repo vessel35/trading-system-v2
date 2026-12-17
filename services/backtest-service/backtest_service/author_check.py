@@ -4,9 +4,10 @@ Design: ``docs/fullspec/author_check_and_scaffold_design.md`` section 3.4. Stage
 from ``trading_plugins.author_check`` (discovery, declaration, money-management composition,
 parameters, registration precheck). This module adds:
 
-- stage 6, the Engine on the fixed synthetic path for every declared mode, twice, through
-  ``backtest_service.diagnostics.synthetic_dry_run``: no exception, Evidence integrity passed,
-  the two hashes equal; zero trades in a mode is a warning;
+- stage 6, the Engine on the fixed synthetic path at a timeframe the strategy declares, for
+  every declared mode, twice, through ``backtest_service.diagnostics.synthetic_dry_run``: no
+  exception, Evidence integrity passed, the two hashes equal; zero trades in a mode is a
+  warning;
 - stage 7, ``ruff check``, ``ruff format --check`` and ``mypy`` in ``services/trading-plugins``;
 - stage 8, the pytest modules there that import the strategy's class, at least one collected
   and all passing;
@@ -192,6 +193,7 @@ def stage_dry_run(
             "warmup_candles": report.warmup_candles,
             "integrity_status": report.integrity_status,
             "hashes_match": report.hashes_match,
+            "timeframe": report.timeframe,
         }
         if report.integrity_status != "passed":
             findings.append(

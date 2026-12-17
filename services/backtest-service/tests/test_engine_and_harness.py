@@ -6890,3 +6890,415 @@ def test_a_run_without_a_trade_records_the_new_entry_without_trade_features(
     assert len(observed) == 4
     assert [indicators[_BREAKOUT_KEY] for indicators in observed] == expected
     assert result.integrity_status == "passed"
+
+
+# Issue 69: three capability entries record behavior the Engine already has. The tests below
+# follow docs/design-issue-69-dry-run-declared-timeframe.md, tests T11 to T13.
+
+_TRUE_RANGE_FIVE = (100.0, 102.5, 97.5, 100.0)
+
+
+def _managed_entry_for(mode: str) -> type:
+    """_ManagedLiquidationStrategy (DecisionIntent ENTER_LONG at _BASE, reference_price = the
+    deciding close) declaring ``mode`` as its only supported policy."""
+
+    class _ManagedEntry(_ManagedLiquidationStrategy):
+        @classmethod
+        def get_metadata(cls) -> StrategyMetadata:
+            metadata = _ManagedLiquidationStrategy.get_metadata()
+            metadata.money_management = MoneyManagementSupport(
+                supported=(mode,),
+                default=mode,
+                supports_external_stop=True,
+                supports_external_take_profit=True,
+                supports_signal_exit=True,
+            )
+            return metadata
+
+    return _ManagedEntry
+
+
+@pytest.mark.parametrize(
+    ("mode", "settings", "rows", "take_profit"),
+    [
+        pytest.param(
+            "signal-exit-atr",
+            {"atr_period": 14, "atr_stop_multiple": 2.0},
+            [
+                _TRUE_RANGE_FIVE,
+                (104.0, 105.0, 103.0, 104.0),
+                (104.0, 104.5, 92.0, 93.0),
+                (93.0, 93.5, 89.0, 89.5),
+            ],
+            None,
+            id="signal-exit-atr-stop",
+        ),
+        pytest.param(
+            "manual",
+            {"atr_stop_multiple": 2.0, "reward_risk": 10.0},
+            [
+                _TRUE_RANGE_FIVE,
+                (104.0, 105.0, 103.0, 104.0),
+                (104.0, 104.5, 92.0, 93.0),
+                (93.0, 93.5, 89.0, 89.5),
+            ],
+            200.0,
+            id="manual-stop",
+        ),
+        pytest.param(
+            "manual",
+            {"atr_stop_multiple": 2.0, "reward_risk": 2.0},
+            [
+                _TRUE_RANGE_FIVE,
+                (104.0, 105.0, 103.0, 104.0),
+                (104.0, 121.0, 103.5, 120.0),
+                (120.0, 120.5, 119.5, 120.0),
+            ],
+            120.0,
+            id="manual-target",
+        ),
+    ],
+)
+def test_protection_is_planned_at_the_decision_price_and_kept_after_the_fill(
+    tmp_path: Path,
+    mode: str,
+    settings: Mapping[str, object],
+    rows: Sequence[tuple[float, float, float, float]],
+    take_profit: float | None,
+) -> None:
+    # Every bar has a true range of 5, so ATR(14) is 5 and the planned stop distance is 10.
+    # The decision closes at 100 and the next bar opens at 104: a stop planned from the fill
+    # would sit at 94 and close on the bar whose low is 92, and a target planned from the fill
+    # would sit at 124, above the bar that reaches 121.
+    candles = _probe_candles(rows, preload_row=_TRUE_RANGE_FIVE, preload=20)
+    money_management = RunConfig.model_validate(
+        {**_config().model_dump(), "money_management": {"mode": mode, **settings}}
+    ).money_management
+
+    result, _, _ = _run_liquidation_probe(
+        tmp_path, _managed_entry_for(mode), candles, money_management=money_management
+    )
+
+    with sqlite3.connect(result.evidence_path) as connection:
+        assert connection.execute(
+            "SELECT stop_price FROM DECISION WHERE action = 'enter'"
+        ).fetchall() == [(90.0,)]
+        assert connection.execute(
+            "SELECT price, stop_loss, take_profit FROM SIGNAL"
+        ).fetchall() == [(100.0, 90.0, take_profit)]
+        executions = connection.execute(
+            """
+            SELECT execution_ts, reference_price, quantity, exit_reason
+            FROM EXECUTION
+            ORDER BY execution_id
+            """
+        ).fetchall()
+        trades = connection.execute("SELECT exit_reason FROM TRADE").fetchall()
+    entry, exit_ = executions
+    assert (entry[0], _decimal(entry[1]), _decimal(entry[2]), entry[3]) == (
+        _ms(_BASE + timedelta(hours=1)) + 1,
+        Decimal("104"),
+        Decimal("10"),
+        None,
+    )
+    if take_profit == 120.0:
+        # The target 120 is touched inside the bar that opens at _BASE + 2h.
+        assert (exit_[0], _decimal(exit_[1]), exit_[3]) == (
+            _ms(_BASE + timedelta(hours=3)),
+            Decimal("120"),
+            "TAKE_PROFIT",
+        )
+        assert trades == [("TAKE_PROFIT",)]
+    else:
+        # Nothing closes on the bar at _BASE + 2h (low 92); the stop 90 closes the position
+        # inside the bar that opens at _BASE + 3h (low 89).
+        assert (exit_[0], _decimal(exit_[1]), exit_[3]) == (
+            _ms(_BASE + timedelta(hours=4)),
+            Decimal("90"),
+            "STOP_LOSS",
+        )
+        assert trades == [("STOP_LOSS",)]
+    _assert_six_checks_pass(result)
+    assert (
+        capability("money_management.protection_anchored_at_decision_price").value
+        == "decision_reference_price"
+    )
+
+
+class _FundingMeasuredAt16Feed(_Feed):
+    """Measures funding 0.0003 at the 16:00 UTC boundary only; other boundaries have none."""
+
+    def funding(self, symbol: str, at: datetime) -> Decimal:
+        del symbol
+        if at.hour == 16:
+            return Decimal("0.0003")
+        raise LookupError("no measured funding at this boundary")
+
+
+def _run_funding_probe(
+    root: Path,
+    signals: Mapping[int, tuple[float | None, float | None, int]],
+    rows: Sequence[tuple[float, float, float, float]],
+    *,
+    hours: int,
+    market_type: MarketType = MarketType.FUTURES,
+    fallback_rate: Decimal | None = None,
+) -> RunResult:
+    """Run _liquidation_probe(signals) on _FLAT_ROW preload and ``rows`` with zero fees and
+    _FundingMeasuredAt16Feed; funding_fallback_rate is left out of cost_values unless given."""
+    candles = _probe_candles(rows, preload_row=_FLAT_ROW)
+    base = _config(run_name="funding-probe")
+    cost_values = {
+        name: value for name, value in base.cost_values.items() if name != "funding_fallback_rate"
+    }
+    if fallback_rate is not None:
+        cost_values["funding_fallback_rate"] = fallback_rate
+    config = base.model_copy(
+        update={
+            "strategy_id": "hold-fixture",
+            "cost_values": cost_values,
+            "end": _BASE + timedelta(hours=hours),
+            "market_type": market_type.value,
+        }
+    )
+    adaptee = _liquidation_probe(signals, market_type=market_type)
+    costs = BacktestCostModel(config.cost_values)
+    plugins = InProcessStrategyRegistry()
+    plugins.register("hold-fixture", adaptee)
+    root.mkdir(parents=True, exist_ok=True)
+    return Engine(
+        _FundingMeasuredAt16Feed(candles),
+        _Broker(costs),
+        BacktestClock.from_candles(candles),
+        costs,
+        BacktestEvidenceSink(root),
+        _Catalog(),
+        AdapterManager(
+            _HoldStrategyCatalog(adaptee),
+            plugins,
+            money_management_policies=registered_money_management(),
+        ),
+        prereg=_prereg(),
+    ).run(config)
+
+
+def _settlements(result: RunResult) -> list[tuple[datetime, float, str]]:
+    with sqlite3.connect(result.evidence_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT settled_at, funding_rate, rate_source
+            FROM FUNDING_SETTLEMENT
+            ORDER BY settled_at
+            """
+        ).fetchall()
+    return [
+        (datetime.fromtimestamp(settled_at / 1000, tz=UTC), float(rate), str(source))
+        for settled_at, rate, source in rows
+    ]
+
+
+def _trade_exits(result: RunResult) -> list[str]:
+    with sqlite3.connect(result.evidence_path) as connection:
+        return [str(row[0]) for row in connection.execute("SELECT exit_reason FROM TRADE")]
+
+
+def test_funding_settles_only_at_utc_boundaries_with_measured_or_fallback_rates(
+    tmp_path: Path,
+) -> None:
+    flat_day = [_FLAT_ROW] * 24
+    sixteen = datetime(2026, 1, 1, 16, tzinfo=UTC)
+    midnight = datetime(2026, 1, 2, tzinfo=UTC)
+
+    # The entry decided on the bar closing at 08:00 fills at 08:00:00.001, after that boundary.
+    entered_at_eight = _run_funding_probe(
+        tmp_path / "after-eight", {6: (80.0, None, 1)}, flat_day, hours=24
+    )
+    assert _settlements(entered_at_eight) == [
+        (sixteen, 0.0003, "measured"),
+        (midnight, 0.0001, "fallback"),
+    ]
+    assert _trade_exits(entered_at_eight) == ["END_OF_DATA"]
+
+    # The 08:00 boundary is the close of the bar that stops the position: it settles first.
+    stopped = _run_funding_probe(
+        tmp_path / "stopped",
+        {0: (80.0, None, 1)},
+        [_FLAT_ROW] * 6 + [(100.0, 100.5, 79.0, 79.5)] + [_FLAT_ROW] * 2,
+        hours=9,
+    )
+    assert _settlements(stopped) == [(datetime(2026, 1, 1, 8, tzinfo=UTC), 0.0001, "fallback")]
+    assert _trade_exits(stopped) == ["STOP_LOSS"]
+
+    spot = _run_funding_probe(
+        tmp_path / "spot",
+        {6: (80.0, None, 1)},
+        flat_day,
+        hours=24,
+        market_type=MarketType.SPOT,
+    )
+    assert _settlements(spot) == []
+    assert _trade_exits(spot) == ["END_OF_DATA"]
+
+    other_fallback = _run_funding_probe(
+        tmp_path / "other-fallback",
+        {6: (80.0, None, 1)},
+        flat_day,
+        hours=24,
+        fallback_rate=Decimal("0.0002"),
+    )
+    assert _settlements(other_fallback) == [
+        (sixteen, 0.0003, "measured"),
+        (midnight, 0.0002, "fallback"),
+    ]
+
+    for result in (entered_at_eight, stopped, spot, other_fallback):
+        assert result.integrity_status == "passed"
+        for settled_at, _, _ in _settlements(result):
+            assert settled_at.hour in {0, 8, 16}
+            assert (settled_at.minute, settled_at.second, settled_at.microsecond) == (0, 0, 0)
+    assert BacktestCostModel().funding_rate(datetime(2026, 1, 1, 8, tzinfo=UTC)) == Decimal(
+        "0.0001"
+    )
+    assert capability("costs.funding_settlement").value == ("00:00", "08:00", "16:00")
+
+
+_FORCED_CLOSE_ROWS = (
+    (100.0, 100.5, 99.5, 100.0),
+    (101.0, 101.5, 100.5, 101.25),
+    (102.0, 103.0, 101.5, 102.75),
+    (103.0, 104.0, 102.5, 103.5),
+)
+_FORCED_CLOSE_COSTS = {
+    "futures_taker_fee_rate": Decimal("0.0004"),
+    "exit_slippage_rate": Decimal("0.0001"),
+}
+
+
+def _forced_close_run(
+    root: Path,
+    signals: Mapping[int, tuple[float | None, float | None, int]],
+    *,
+    missing_hour: int | None = None,
+) -> tuple[RunResult, list[tuple[object, ...]], list[tuple[object, ...]]]:
+    """Run the four _FORCED_CLOSE_ROWS (without the bar at _BASE + missing_hour) with a 0.0004
+    fee and 0.0001 exit slippage; return the result, the executions with prices restored, and
+    the decisions."""
+    candles = _probe_candles(_FORCED_CLOSE_ROWS, preload_row=_FLAT_ROW)
+    if missing_hour is not None:
+        missing = _BASE + timedelta(hours=missing_hour)
+        candles = [candle for candle in candles if candle.open_time != missing]
+    root.mkdir(parents=True, exist_ok=True)
+    result, _, _ = _run_liquidation_probe(
+        root, _liquidation_probe(signals), candles, cost_values=_FORCED_CLOSE_COSTS
+    )
+    with sqlite3.connect(result.evidence_path) as connection:
+        executions = [
+            (
+                row[0],
+                row[1],
+                *(_decimal(value) for value in row[2:7]),
+                row[7],
+            )
+            for row in connection.execute(
+                """
+                SELECT decision_id, execution_ts, reference_price, price, quantity, fee,
+                       slippage, exit_reason
+                FROM EXECUTION
+                ORDER BY execution_id
+                """
+            )
+        ]
+        decisions = connection.execute(
+            """
+            SELECT decision_id, decision_ts, action, skip_reason
+            FROM DECISION
+            ORDER BY decision_id
+            """
+        ).fetchall()
+    return result, executions, decisions
+
+
+def test_end_of_data_and_a_data_gap_close_at_the_last_confirmed_close(tmp_path: Path) -> None:
+    entry = (
+        1,
+        _ms(_BASE + timedelta(hours=1)) + 1,
+        Decimal("101"),
+        Decimal("101"),
+        Decimal("5"),
+        Decimal("0.202"),
+        Decimal("0"),
+        None,
+    )
+
+    result, executions, _ = _forced_close_run(tmp_path / "end", {0: (80.0, None, 1)})
+    assert executions == [
+        entry,
+        (
+            None,
+            _ms(_BASE + timedelta(hours=4)) + 1,
+            Decimal("103.5"),
+            Decimal("103.48965"),
+            Decimal("5"),
+            Decimal("0.2069793"),
+            Decimal("0.05175"),
+            "END_OF_DATA",
+        ),
+    ]
+    _assert_six_checks_pass(result)
+
+    result, executions, decisions = _forced_close_run(
+        tmp_path / "gap", {0: (80.0, None, 1)}, missing_hour=2
+    )
+    gap_exit = (
+        2,
+        _ms(_BASE + timedelta(hours=2)) + 1,
+        Decimal("101.25"),
+        Decimal("101.239875"),
+        Decimal("5"),
+        Decimal("0.20247975"),
+        Decimal("0.050625"),
+        "DATA_GAP",
+    )
+    assert executions == [entry, gap_exit]
+    assert decisions[1] == (2, _ms(_BASE + timedelta(hours=2)), "exit", None)
+    _assert_six_checks_pass(result)
+
+    # An exit decided on the bar before the gap needs the missing bar: it is a skip, and the
+    # Engine's own DATA_GAP exit still closes the position.
+    result, executions, decisions = _forced_close_run(
+        tmp_path / "gap-exit-signal", {0: (80.0, None, 1), 1: (None, None, 1)}, missing_hour=2
+    )
+    assert decisions[1:] == [
+        (2, _ms(_BASE + timedelta(hours=2)), "skip", "next_candle_gap"),
+        (3, _ms(_BASE + timedelta(hours=2)), "exit", None),
+    ]
+    assert [row[-1] for row in executions] == [None, "DATA_GAP"]
+    assert executions[1][1:] == gap_exit[1:]
+    _assert_six_checks_pass(result)
+
+    result, executions, decisions = _forced_close_run(
+        tmp_path / "end-exit-signal", {0: (80.0, None, 1), 3: (None, None, 1)}
+    )
+    assert decisions[1:] == [(2, _ms(_BASE + timedelta(hours=4)), "skip", "end_of_data")]
+    assert [row[-1] for row in executions] == [None, "END_OF_DATA"]
+    _assert_six_checks_pass(result)
+
+    # Bars missing at the very end are not a gap: the run ends at the last bar it has.
+    result, executions, _ = _forced_close_run(
+        tmp_path / "tail", {0: (80.0, None, 1)}, missing_hour=3
+    )
+    assert executions == [
+        entry,
+        (
+            None,
+            _ms(_BASE + timedelta(hours=3)) + 1,
+            Decimal("102.75"),
+            Decimal("102.739725"),
+            Decimal("5"),
+            Decimal("0.20547945"),
+            Decimal("0.051375"),
+            "END_OF_DATA",
+        ),
+    ]
+    _assert_six_checks_pass(result)
+    assert capability("exit.forced_close_at_last_close").value == ("END_OF_DATA", "DATA_GAP")

@@ -9,9 +9,12 @@ nested pytest.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 import pytest
 from backtest_service import author_check
@@ -27,8 +30,9 @@ from backtest_service.author_check import (
     stage_unit_tests,
     unit_test_modules_for,
 )
+from backtest_service.diagnostics import synthetic_dry_run
 from backtest_service.diagnostics.synthetic_dry_run import DryRunReport
-from core_lib.strategy import AdapterClass
+from core_lib.strategy import AdapterClass, StrategyMetadata
 from trading_plugins import discover_strategies
 
 _VESSEL = "vessel-reference"
@@ -49,7 +53,12 @@ class _Runner:
 
 
 def _report(
-    mode: str, *, trades: int = 3, integrity: str = "passed", match: bool = True
+    mode: str,
+    *,
+    trades: int = 3,
+    integrity: str = "passed",
+    match: bool = True,
+    timeframe: str = "1h",
 ) -> DryRunReport:
     return DryRunReport(
         strategy_id=_VESSEL,
@@ -61,11 +70,45 @@ def _report(
         evidence_hash="a" * 64,
         hashes_match=match,
         warning=None if trades else "no trade on the synthetic path",
+        timeframe=timeframe,
     )
 
 
 def _vessel_class() -> AdapterClass:
     return discover_strategies()[0][_VESSEL]
+
+
+def _vessel_declaring(
+    timeframes: Sequence[str], *, extra_indicator: Mapping[str, object] | None = None
+) -> AdapterClass:
+    """``vessel-reference`` with only its declared timeframes (and indicators) changed.
+
+    It keeps the id, class name, and module, because the strategy checks its own id.
+    """
+    base = _vessel_class()
+
+    def get_metadata(cls: type) -> StrategyMetadata:
+        del cls
+        metadata = base.get_metadata()
+        indicators = list(metadata.required_indicators)
+        if extra_indicator is not None:
+            indicators.append(dict(extra_indicator))
+        return replace(
+            metadata, supported_timeframes=list(timeframes), required_indicators=indicators
+        )
+
+    variant = type(
+        base.__name__,
+        (base,),
+        {"get_metadata": classmethod(get_metadata), "__module__": base.__module__},
+    )
+    return cast(AdapterClass, variant)
+
+
+def _install_vessel(monkeypatch: pytest.MonkeyPatch, variant: AdapterClass) -> None:
+    found = dict(discover_strategies()[0])
+    found[_VESSEL] = variant
+    monkeypatch.setattr(synthetic_dry_run, "_discovered", lambda: found)
 
 
 # --- stage 6 ------------------------------------------------------------------------------
@@ -134,6 +177,61 @@ def test_stage_6_passes_mode_settings_through_to_the_dry_run() -> None:
         _VESSEL, cls, mode_settings={"manual": {"reward_risk": 1.5}}, dry_run_function=scripted
     )
     assert seen["manual"] is not None and seen["manual"]["reward_risk"] == 1.5
+
+
+def test_stage_6_reports_an_unproducible_timeframe_as_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    variant = _vessel_declaring(["2d"])
+    _install_vessel(monkeypatch, variant)
+
+    stage = stage_dry_run(_VESSEL, variant)
+
+    assert stage.status == "failed"
+    assert stage.data["modes"] == {}
+    declared = variant.get_metadata().money_management.supported
+    assert sorted(declared) == ["manual", "turtle"]
+    assert [finding.rule for finding in stage.findings] == ["dry-run-error"] * len(declared)
+    assert sorted(str(finding.data["mode"]) for finding in stage.findings) == sorted(declared)
+    for finding in stage.findings:
+        assert finding.detail.startswith("UnsupportedSyntheticTimeframe: ")
+
+
+def test_stage_6_reports_the_timeframe_that_ran() -> None:
+    cls = _vessel_class()
+
+    def scripted(
+        strategy_id: str, mode: str, settings: Mapping[str, object] | None
+    ) -> DryRunReport:
+        return _report(mode, timeframe="4h")
+
+    stage = stage_dry_run(_VESSEL, cls, dry_run_function=scripted)
+    assert stage.status == "passed"
+    assert stage.data["modes"]
+    for entry in stage.data["modes"].values():
+        assert entry["timeframe"] == "4h"
+
+
+def test_stage_6_reports_a_series_the_synthetic_feed_cannot_serve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    variant = _vessel_declaring(
+        ["1h"], extra_indicator={"name": "EMA", "params": {"period": 9}, "timeframe": "4h"}
+    )
+    _install_vessel(monkeypatch, variant)
+    message = "the synthetic feed serves 1h, 1m, and 1d only"
+
+    with pytest.raises(LookupError, match=re.escape(message)):
+        synthetic_dry_run.dry_run(_VESSEL, "manual")
+
+    stage = stage_dry_run(_VESSEL, variant)
+    assert stage.status == "failed"
+    assert sorted(
+        (str(finding.data["mode"]), finding.rule, finding.detail) for finding in stage.findings
+    ) == [
+        ("manual", "dry-run-error", f"LookupError: {message}"),
+        ("turtle", "dry-run-error", f"LookupError: {message}"),
+    ]
 
 
 # --- stage 7 ------------------------------------------------------------------------------
