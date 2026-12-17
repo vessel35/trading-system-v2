@@ -1,40 +1,32 @@
 # Current Objective
 
-**Goal:** GitHub issue #65 [08] 를 닫는다(범위 변경 2026-12-08). "볼린저 밴드 돌파(50, 1σ)" 전략이 판단 봉에서 읽을 값을
-내는 지표 하나를 지표 계산 표준(`docs/references/technical_indicators_calc_spec.md`)에 절로 더하고, core-lib 지표 registry에
-이름과 매개변수 조합(기간 50, 배수 1.0) 하나로 등록한다. 출력은 `middle`, `upper`, `lower`, `trend`, `breakout`이며 정의는 issue
-본문의 표와 연구 코드(`scripts/research/orange/features.py`의 `build_features` 계열 A와 `trend_colors`,
-`scripts/research/orange/signals.py`의 `breakout`)와 같다. 이름과 출력 형태는 설계가 정하고 이름에 "오렌지"를 쓰지 않는다.
+**Goal:** GitHub issue #69 [09]: run the eighth author-strategy round with input document 08 (`docs/samples_for_strategy_agent/08.Bollinger_Band_Breakout_4h.md`, Bollinger band breakout 50 periods, 1 sigma, 4h). The purpose is not profitability but to confirm that the authoring procedure and tools close from one document to a runnable strategy. Branch `feat/round-8-bollinger-breakout`.
 
-**Classification (reclassified at stage 2, 2026-12-08): money-path, not mechanical.** 1단계에서는 money-path 아님으로 분류했으나, 설계
-검토(Codex 지적 2, 직접 확인)에서 `indicator_mode = "all"` 인 기존 run은 새 registry 항목이 더해져 `resolved_indicators_json`, `config_hash`,
-`INDICATOR_SNAPSHOT`의 순번이 달라짐이 확인되었다(what Evidence records에 해당). 주문·체결·사이징은 바뀌지 않는다. HARNESS 규칙에 따라
-money-path로 올린다. 단계별 모델·effort: 설계 Opus 5.5 xhigh(stage agent), Codex(`gpt-6.2-sol`) 설계 검토와 코드 리뷰 xhigh(각각 전체
-한 번, 그 뒤는 지적 항목 확인만), 구현 Opus 5.5 stage agent high, QA Haiku 5.5 low, 인수 시험
-Opus 5.5 high.
+**Classification:** not a platform money-path change by the worker. The strategy is written by a fresh Opus 5.5 agent (effort high) following `author-strategy`; the worker never edits the agent's output. Any platform change that a missing capability requires goes through HARNESS stages 2 to 7 separately, after `ask`.
 
-**Fixed conditions:** 이미 등록된 series의 값, 기존 시험 결과, Evidence 골든 값은 바뀌지 않는다(바뀌면 멈추고 보고).
-`scripts/research/`와 `docs/research/`는 바꾸지 않는다(`scripts/research/tests`에 대조 시험을 더하는 것만 허용). `services/`의
-시험은 `scripts/research`를 import하지 않는다. `trend`의 같은 값 규칙, `breakout`의 등호 방향, warm-up 값은 연구 코드와 같고
-설계가 표로 적는다. 데이터베이스는 읽기 전용이다.
-
-**In scope:** (설계 0.1절에 따라 시험만 `services/backtest-service`, `services/signal-service`, `services/trading-plugins`의 시험 파일에도 더한다. 제품 코드는 core-lib 두 파일만.) 지표 표준의 새 절, core-lib 지표 구현과 registry 등록, golden 시험, `python -m trading_plugins.facts series` 노출,
-연구 코드와의 대조 시험(합성 자료, DB 없음), 설계 문서, 인수 시험 기록. **Out of scope:** 전략 작성(#69), 능력 변경
-(#66, #67, #68), 2배 밴드, 회귀선 계열, 연구 코드 변경.
+**Fixed conditions:** Document 08 sections 1 to 5 equal the approved text (sha256 `4f129c9c13ca4ed9ab33e370f49223083bbe88ac3acf859acad7406c4f95598a`). The agent file scope is limited to the strategy module, its tests, two common-policy case tables, registration SQL plus one include line, pinned deployment counts in existing tests, and sections 6 and 7 of document 08. DB writes are limited to: dev `signal_db` registration SQL (after steps 1 to 4 of the brief) and dev `backtest_db` rows from nine runs (symbols BTC, ETH, SOL, XRP USDT perpetual, 4h; periods 2022-01-01..2024-12-31 and 2025-01-01..2026-12-03; capital 10,000; risk 1%; fee 0.05% one way; platform default futures slippage; measured funding; one configuration repeated for determinism). No parameter, symbol, or period changes after seeing results. No `count(*)` or `group by` on `ohlcv_futures`; no integration or acceptance marker runs of backtest-service tests.
 
 **Done when (transcript-verifiable, turn-capped):**
 
-- 설계 문서가 mermaid UML과 시험 계획 표로 작성되어 Codex 설계 검토(전체 한 번 + 지적 항목 확인)가 Blocking 0이다.
-- `python -m trading_plugins.facts series`의 출력에 새 지표가 보인다.
-- 연구 코드와의 대조 시험이 통과하고, 저장소 루트 `.venv/bin/python -m pytest services -q`와 `ruff check services scripts/research`,
-  `ruff format --check services scripts/research`와 변경한 서비스의 mypy가 exit 0이며, 기존 시험·골든 값은 그대로다.
-- Codex 코드 리뷰가 Blocking 0이다.
-- 인수 시험에서 모든 파괴가 시험에 잡히고 되돌려지며, 잡지 못한 유효한 파괴는 시험을 더한 뒤 재확인한다.
-- `git diff --stat main...HEAD`에 1MB가 넘는 파일이 없고, PR이 열려 있으며 병합하지 않는다.
-- Turn budget: ≤ 140 worker turns(2026-12-14 사용자 승인: 전체 xhigh 설계 검토의 Blocking 처리). 초과하면 중단하고 보고한다.
+- Document 08 sections 1 to 5 equal the approved text and the agent output has no worker edits.
+- `python -m backtest_service.author_check <id>` exits 0 with verdict passed and stage 9 actually run; both case tables have rows; root `pytest services -q`, `pytest scripts/research/tests -q`, `ruff check` and `ruff format --check` on `services scripts/research`, and mypy of changed services exit 0, with the seven existing strategies' tests and Evidence golden values unchanged.
+- Approval rows are marked per the user's decision; nine runs and the screen run exist; verify-strategy finished every record-table row; Codex (gpt-6.2-sol, xhigh) returns Blocking count 0.
+- Comparison with research trades (`4h-A-50-G1-D1-X3`) and section 5.10 of `docs/fullspec/stage_3_1_acceptance_three_strategies.md` exist; PR opened with `Closes #69`, not merged.
+- Hard stop at 140 total turns.
+
+**Decisions (user, 2026-12-17, option A):**
+
+1. Fix the synthetic dry run (`services/backtest-service/backtest_service/diagnostics/synthetic_dry_run.py`) so it runs at the timeframe the strategy declares. The seven existing 1h strategies keep their candle path, random order, settings, results and hashes unchanged (tests confirm; if not, stop and ask). The design decides which timeframe a strategy without 1h runs at (including several declared) and what happens when the synthetic feed cannot produce the declared timeframe; no silent fallback. The design also checks the BASE of 01:00 UTC against the 4h grid, the evaluation window length versus daily series coverage, the added one-minute bar count and run time, and overlap of execution bars with policy daily bars for daily-only strategies.
+2. Add three capability entries to `services/core-lib/core_lib/capabilities.py` with tests that run the behavior: protective price anchored at the deciding bar close; funding settled only at UTC 00, 08, 16 boundaries with a fallback value when no measurement exists; closing at the previous close at data end and at data gaps.
+3. The three approval rows (stop anchor, stop check on fill bar, funding settlement) are approved for this round. Platform behavior is not changed; whether to change the stop anchor is handled in the existing issue #93.
+4. Turn cap is 140 total, including turns already used.
+
+**Platform change classification (worker, stage 1):** `synthetic_dry_run.py` is a diagnostics harness and `capabilities.py` is a descriptive list; neither is under the engine, execution, money-management, or Evidence modules and neither changes which orders are placed in a real run, so the change is classified **not money-path**: design at Opus 5.5 high, Codex design and code review at high. If the design finds that engine, fill, money-management, or Evidence product code must change, stop and ask; reclassify to money-path if the diagnostics change alters any existing strategy's run.
+
+**Order:** (1) commit the agent output unedited, separate from OBJECTIVE; (2) platform change through HARNESS stages 2 to 7 with a new design file under `docs/` (UML and pseudo code), committed apart from the agent output; (3) rerun the author-strategy agent with only the findings (counts as run 1 of at most 2); (4) QA, Codex fidelity review, registration, screen run, verify-strategy, comparison, section 5.10, PR.
 
 **Register with /goal:**
 
 ```
-/goal Close GitHub issue #65: add one Bollinger-breakout(50, 1 sigma) indicator (outputs middle, upper, lower, trend, breakout; no "Orange" in the name) to the indicator standard doc and the core-lib registry, matching scripts/research build_features/trend_colors/breakout; UML design reviewed by Codex with zero Blocking; `python -m trading_plugins.facts series` lists it; parity test passes; root pytest services -q, ruff check/format --check on services scripts/research, mypy exit 0 with existing results and golden values unchanged; Codex code review zero Blocking; acceptance mutations all caught and reverted; no file over 1MB in diff; PR open, not merged. Hard stop at 140 turns.
+/goal Finish round 8 (issue #69): doc 08 sections 1-5 unchanged, agent output unedited by worker; dry run uses the strategy's declared timeframe with the 7 existing strategies' results unchanged and 3 capability entries added, reviewed by Codex (design and code, Blocking 0); author_check exit 0 passed with stage 9 run; root pytest services -q, pytest scripts/research/tests -q, ruff check/format --check on services scripts/research, mypy exit 0; 9 runs and screen run done; verify-strategy covers every record row; Codex xhigh on agent files Blocking 0; research-trade comparison and section 5.10 written; PR open with Closes #69, not merged. Hard stop at 140 total turns.
 ```
