@@ -281,6 +281,34 @@ PLATFORM_CAPABILITIES: Final[Mapping[str, Capability]] = _entries(
         ),
     ),
     Capability(
+        id="series.warmup_is_the_longest_requirement",
+        statement=(
+            "In a backtest the Engine keeps as warm-up for the run's own timeframe only the "
+            "last bars that closed at or before the run start. How many is the largest of the "
+            "strategy's min_history, the registered warm-up of each series resolved on that "
+            "timeframe, including one a policy reads there such as the ATR behind an ATR "
+            "stop, and the min_history of each policy requirement on that timeframe. Every "
+            "series on the run's timeframe other than a paired series, which is computed from "
+            "two symbols, is seeded from those bars, and the strategy's "
+            "candle list starts with them; neither those series nor that list uses an earlier "
+            "bar, even when the data feed holds one. Neither a series declaration nor the run "
+            "configuration has a warm-up setting. A series that carries state forward, such "
+            "as Wilder-smoothed RSI and ATR or an output that keeps its previous value, can "
+            "therefore differ from the value a longer continuous history gives. Evidence "
+            "records each series' registered warm-up, and the number of bars kept as "
+            "warmup_candles. The Turtle daily N is not one of these series: it is computed "
+            "over every daily bar the data feed returned for the run."
+        ),
+        value="longest_requirement_per_stream",
+        proof=CapabilityProof.BEHAVIOR,
+        verified_by=(
+            f"{_ENGINE_TESTS}::test_series_are_seeded_from_the_longest_warmup_on_their_stream",
+            f"{_ENGINE_TESTS}::test_warmup_counts_are_kept_per_timeframe_and_policy_minimum_wins",
+            f"{_ENGINE_TESTS}"
+            "::test_indicator_mode_changes_selection_and_longest_history_owns_warmup",
+        ),
+    ),
+    Capability(
         id="candles.kinds",
         statement=(
             "Candles are exchange-confirmed OHLCV, optionally regrouped into a longer "

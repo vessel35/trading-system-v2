@@ -51,6 +51,7 @@ from core_lib.money_management import (
 )
 from core_lib.patterns import TALIB_FUNCTIONS, TALIB_SOURCE_VERSION
 from core_lib.ports import CatalogStore, DataFeed, StrategyRegistry
+from core_lib.series import series_descriptor_parts
 from core_lib.series_resolution import ResolvedSeriesSpec
 from core_lib.strategy import (
     AdapterManager,
@@ -76,6 +77,7 @@ from core_lib.types import (
     PositionSide,
     TradingSignal,
 )
+from pydantic import ValidationError
 from trading_plugins import registered_money_management
 from trading_plugins.strategies.vessel_reference import STRATEGY_ID as VESSEL_STRATEGY_ID
 from trading_plugins.strategies.vessel_reference import VesselReference
@@ -7338,3 +7340,293 @@ def test_end_of_data_and_a_data_gap_close_at_the_last_confirmed_close(tmp_path: 
     assert [row[-1] for row in executions] == [None, "STOP_LOSS"]
     _assert_six_checks_pass(result)
     assert capability("exit.forced_close_at_last_close").value == ("END_OF_DATA", "DATA_GAP")
+
+
+# Issue 69: the capability entry series.warmup_is_the_longest_requirement records how the
+# Engine warms series on the run's timeframe. The test below follows section 11 of
+# docs/design-issue-69-dry-run-declared-timeframe.md, test T16.
+
+_WARMUP_PRELOAD = 120
+_WARMUP_EVALUATION = 6
+_WARMUP_RSI = "rsi:period=14@1h"
+_WARMUP_ATR = "atr:period=14@1h"
+_WARMUP_RSI_DESCRIPTOR = {"name": "RSI", "params": {"period": 14}}
+
+_PriceRow = tuple[float, float, float, float]
+
+
+def _warmup_wave_rows() -> list[_PriceRow]:
+    """120 warm-up candidates and six evaluation bars on a wave whose closes never repeat."""
+    rows: list[_PriceRow] = []
+    previous: float | None = None
+    for index in range(_WARMUP_PRELOAD + _WARMUP_EVALUATION):
+        close = round(100 + 8 * math.sin(index / 6) + 3 * math.sin(index / 2.3), 4)
+        open_price = close if previous is None else previous
+        high = round(max(open_price, close) + 0.5 + (index % 4) * 0.25, 4)
+        low = round(min(open_price, close) - 0.5 - (index % 3) * 0.25, 4)
+        rows.append((open_price, high, low, close))
+        previous = close
+    return rows
+
+
+def _warmup_trend_rows() -> list[_PriceRow]:
+    """60 rising bars, then 60 flat warm-up candidates and four flat evaluation bars."""
+    rising = [(100.0 + index, 101.0 + index, 99.0 + index, 100.5 + index) for index in range(60)]
+    return rising + [(159.5, 160.0, 159.0, 159.5)] * 64
+
+
+def _warmup_candles(rows: Sequence[_PriceRow]) -> list[Candle]:
+    """Hourly BTCUSDT candles whose bar 120 opens at _BASE."""
+    first = _BASE - timedelta(hours=_WARMUP_PRELOAD)
+    return [
+        Candle(
+            symbol="BTCUSDT",
+            exchange="binance",
+            timeframe="1h",
+            open_time=first + timedelta(hours=index),
+            close_time=first + timedelta(hours=index + 1),
+            open=open_price,
+            high=high,
+            low=low,
+            close=close,
+            volume=100.0,
+            quote_volume=10_000.0,
+            trade_count=10,
+        )
+        for index, (open_price, high, low, close) in enumerate(rows)
+    ]
+
+
+class _WarmupRecordingStrategy(_ManagedLiquidationStrategy):
+    observed_open_times: ClassVar[list[list[datetime]]] = []
+    observed_indicators: ClassVar[list[dict[str, object]]] = []
+
+
+def _warmup_strategy(
+    series: Sequence[Mapping[str, object]], min_history: int
+) -> type[_WarmupRecordingStrategy]:
+    """Declare ``series`` and ``min_history`` under signal-exit-atr only; record the open
+    times of the candles and the indicator mapping received at every bar, and never trade."""
+
+    class _WarmupStrategy(_WarmupRecordingStrategy):
+        observed_open_times: ClassVar[list[list[datetime]]] = []
+        observed_indicators: ClassVar[list[dict[str, object]]] = []
+
+        @classmethod
+        def get_metadata(cls) -> StrategyMetadata:
+            metadata = _ManagedLiquidationStrategy.get_metadata()
+            metadata.required_indicators = [dict(item) for item in series]
+            metadata.min_history = min_history
+            metadata.money_management = MoneyManagementSupport(
+                supported=("signal-exit-atr",),
+                default="signal-exit-atr",
+                supports_external_stop=True,
+                supports_external_take_profit=True,
+                supports_signal_exit=True,
+            )
+            return metadata
+
+        def analyze(
+            self,
+            market_data: dict[str, object],
+            current_position: Position | None,
+        ) -> DecisionIntent | None:
+            del current_position
+            candles = market_data["candles"]
+            indicators = market_data["indicators"]
+            assert isinstance(candles, list)
+            assert isinstance(indicators, Mapping)
+            type(self).observed_open_times.append([candle.open_time for candle in candles])
+            type(self).observed_indicators.append(dict(indicators))
+            return None
+
+    return _WarmupStrategy
+
+
+def _warmup_run(
+    root: Path, strategy: type[_WarmupRecordingStrategy], candles: list[Candle]
+) -> tuple[RunResult, int, int, list[tuple[str, int]]]:
+    """Run under signal-exit-atr through the last bar; return the result, warmup_candles,
+    warmup_start, and the INDICATOR_DEFINITION (indicator_key, min_history) rows by key."""
+    money_management = RunConfig.model_validate(
+        {**_config().model_dump(), "money_management": {"mode": "signal-exit-atr"}}
+    ).money_management
+    result, _, _ = _run_liquidation_probe(
+        root,
+        strategy,
+        candles,
+        money_management=money_management,
+        end=_BASE + timedelta(hours=len(candles) - _WARMUP_PRELOAD),
+    )
+    with sqlite3.connect(result.evidence_path) as connection:
+        warmup_candles, warmup_start = connection.execute(
+            "SELECT warmup_candles, warmup_start FROM BACKTEST_RUN_LOCAL"
+        ).fetchone()
+        definitions = connection.execute(
+            "SELECT indicator_key, min_history FROM INDICATOR_DEFINITION ORDER BY indicator_key"
+        ).fetchall()
+    _assert_six_checks_pass(result)
+    return result, warmup_candles, warmup_start, definitions
+
+
+def _seeded(
+    name: str, params: Mapping[str, float], candles: Sequence[Candle], kept: int, through: int
+) -> object:
+    """The registered state seeded with the last ``kept`` warm-up candidates and then updated
+    with candles 120 to ``through``: the value the Engine passes at bar ``through``."""
+    state = DEFAULT_REGISTRY.get(name, params).make_state()
+    state.seed(candles[_WARMUP_PRELOAD - kept : _WARMUP_PRELOAD])
+    value: object = None
+    for candle in candles[_WARMUP_PRELOAD : through + 1]:
+        value = state.update(candle)
+    return value
+
+
+def _number(value: object) -> float:
+    assert isinstance(value, float)
+    return value
+
+
+def test_series_are_seeded_from_the_longest_warmup_on_their_stream(tmp_path: Path) -> None:
+    wave = _warmup_candles(_warmup_wave_rows())
+    rsi_params = {"period": 14}
+    atr_params = {"period": 14}
+    declared = [_BREAKOUT_DESCRIPTOR, _WARMUP_RSI_DESCRIPTOR]
+
+    # (a) The longest registered warm-up, Bollinger Breakout(50) at 51 bars, sets the count.
+    # The policy's ATR(14) is seeded from the same 51 bars, not from its own 14.
+    strategy = _warmup_strategy(declared, 1)
+    _, warmup_candles, warmup_start, definitions = _warmup_run(tmp_path / "longest", strategy, wave)
+    assert (warmup_candles, warmup_start) == (51, _ms(_BASE - timedelta(hours=51)))
+    assert definitions == [(_WARMUP_ATR, 14), (_BREAKOUT_KEY, 51), (_WARMUP_RSI, 15)]
+    assert len(strategy.observed_open_times) == _WARMUP_EVALUATION
+    for bar in range(_WARMUP_EVALUATION):
+        through = _WARMUP_PRELOAD + bar
+        assert strategy.observed_open_times[bar] == [
+            candle.open_time for candle in wave[_WARMUP_PRELOAD - 51 : through + 1]
+        ]
+        indicators = strategy.observed_indicators[bar]
+        assert indicators[_WARMUP_RSI] == _seeded("RSI", rsi_params, wave, 51, through)
+        assert indicators[_WARMUP_ATR] == _seeded("ATR", atr_params, wave, 51, through)
+    first = strategy.observed_indicators[0]
+    # Observed: RSI 82.0589 against 80.4829 and ATR 2.826423 against 2.816755 from 120 bars.
+    longer_rsi = _seeded("RSI", rsi_params, wave, 120, _WARMUP_PRELOAD)
+    longer_atr = _seeded("ATR", atr_params, wave, 120, _WARMUP_PRELOAD)
+    assert abs(_number(first[_WARMUP_RSI]) - _number(longer_rsi)) > 1.0
+    assert abs(_number(first[_WARMUP_ATR]) - _number(longer_atr)) > 0.005
+
+    # (b) The strategy's min_history lengthens the warm-up of every series on the stream.
+    strategy = _warmup_strategy(declared, 120)
+    _, warmup_candles, warmup_start, _ = _warmup_run(tmp_path / "min-history", strategy, wave)
+    assert (warmup_candles, warmup_start) == (120, _ms(_BASE - timedelta(hours=120)))
+    for bar in range(_WARMUP_EVALUATION):
+        through = _WARMUP_PRELOAD + bar
+        assert strategy.observed_open_times[bar] == [
+            candle.open_time for candle in wave[: through + 1]
+        ]
+        indicators = strategy.observed_indicators[bar]
+        assert indicators[_WARMUP_RSI] == _seeded("RSI", rsi_params, wave, 120, through)
+        assert indicators[_WARMUP_ATR] == _seeded("ATR", atr_params, wave, 120, through)
+
+    # (c) A shorter requirement follows the largest: RSI(14) needs 15, so ATR(14) gets 15 too.
+    strategy = _warmup_strategy([_WARMUP_RSI_DESCRIPTOR], 1)
+    _, warmup_candles, _, _ = _warmup_run(tmp_path / "rsi-only", strategy, wave)
+    assert warmup_candles == 15
+    for bar in range(_WARMUP_EVALUATION):
+        through = _WARMUP_PRELOAD + bar
+        indicators = strategy.observed_indicators[bar]
+        assert indicators[_WARMUP_RSI] == _seeded("RSI", rsi_params, wave, 15, through)
+        assert indicators[_WARMUP_ATR] == _seeded("ATR", atr_params, wave, 15, through)
+    # Observed: ATR 2.690117 from 15 bars against 2.765944 from 14.
+    own_atr = _seeded("ATR", atr_params, wave, 14, _WARMUP_PRELOAD)
+    assert abs(_number(strategy.observed_indicators[0][_WARMUP_ATR]) - _number(own_atr)) > 0.05
+
+    # (d) An output that keeps its previous value depends on how far back the seed starts: 51
+    # flat bars leave the breakout trend at 0.0, 120 bars carry the rise forward as 1.0.
+    trend = _warmup_candles(_warmup_trend_rows())
+    for min_history, expected in ((1, 0.0), (120, 1.0)):
+        strategy = _warmup_strategy(declared, min_history)
+        _warmup_run(tmp_path / f"trend-{min_history}", strategy, trend)
+        trends = []
+        for indicators in strategy.observed_indicators:
+            breakout = indicators[_BREAKOUT_KEY]
+            assert isinstance(breakout, dict)
+            trends.append(breakout["trend"])
+        assert trends == [expected] * 4
+
+    # (f) The Turtle daily N is computed over every daily bar the feed returned, not only the
+    # last 20 before the start.
+    first_day = datetime(2025, 11, 22, tzinfo=UTC)
+    daily = []
+    for index in range(40):
+        width = 1.0 + (index % 7) * 1.5 if index < 20 else 2.0
+        daily.append(
+            Candle(
+                symbol="BTCUSDT",
+                exchange="binance",
+                timeframe="1d",
+                open_time=first_day + timedelta(days=index),
+                close_time=first_day + timedelta(days=index + 1),
+                open=100.0,
+                high=100.0 + width / 2,
+                low=100.0 - width / 2,
+                close=100.0,
+                volume=100.0,
+                quote_volume=None,
+                trade_count=None,
+            )
+        )
+    n_at = datetime(2026, 1, 1, tzinfo=UTC)
+    assert daily[-1].close_time == n_at
+    config = RunConfig.model_validate(
+        {
+            **_vessel_config(run_name="vessel-turtle").model_dump(),
+            "money_management": {
+                "mode": "turtle",
+                "n_period": 20,
+                "n_timeframe": "1d",
+                "stop_n_multiple": 2.0,
+                "leverage_cap": 10,
+            },
+        }
+    )
+    candles = _vessel_candles()
+    costs = BacktestCostModel(config.cost_values)
+    result = Engine(
+        _TurtleDailyFeed(candles, daily),
+        BacktestBroker(costs),
+        BacktestClock.from_candles(candles),
+        costs,
+        BacktestEvidenceSink(tmp_path / "turtle"),
+        _Catalog(),
+        _vessel_manager(),
+        prereg=_prereg(),
+    ).run(config)
+    with sqlite3.connect(result.evidence_path) as connection:
+        signals = connection.execute(
+            "SELECT metadata_json FROM SIGNAL WHERE derived_intent = 'enter'"
+        ).fetchall()
+    assert len(signals) == 1
+    plan = json.loads(signals[0][0])["money_management"]
+    every_day_n = dict(turtle_n_series(daily, period=20))[n_at]
+    last_twenty = [candle for candle in daily if candle.close_time <= config.start][-20:]
+    last_twenty_n = turtle_n_series(last_twenty, period=20)[-1][1]
+    # Observed: 3.174041395887976 over every daily bar, 2.0 over the last 20.
+    assert plan["volatility"] == every_day_n
+    assert datetime.fromisoformat(plan["volatility_timestamp"]) == n_at
+    assert plan["volatility"] != last_twenty_n
+    assert result.integrity_status == "passed"
+
+    # (g) Neither a series declaration nor the run configuration has a warm-up setting.
+    with pytest.raises(
+        ValueError,
+        match="series descriptor must contain exactly name, params, and optional timeframe",
+    ):
+        series_descriptor_parts({"name": "RSI", "params": {"period": 14}, "min_history": 120})
+    assert [name for name in RunConfig.model_fields if "warm" in name or "history" in name] == []
+    with pytest.raises(ValidationError):
+        RunConfig.model_validate({**_config().model_dump(), "warmup_candles": 120})
+
+    assert capability("series.warmup_is_the_longest_requirement").value == (
+        "longest_requirement_per_stream"
+    )

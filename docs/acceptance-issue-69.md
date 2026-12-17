@@ -120,3 +120,60 @@ M28c 말고는 못 잡은 유효 파괴가 없고, 무효로 판정한 파괴도
 8.2절의 파괴 서른 개(M28a는 세 변형) 가운데 스물아홉 개가 지목한 시험에서 잡혔다. 못 잡은 것은 M28c 하나이고, 유효한 파괴이며
 설계가 예상한 참조 검사의 한계다(F1). 무효로 판정한 파괴는 없다. M8, M20, M23, M27은 설계가 지목한 단언보다 앞의 단언이나
 실행 중 예외에서 잡혔고, M2의 T5와 M13의 T10이 통과한 것은 설계가 적은 대로다.
+
+## 7. 추가 능력 항목 `series.warmup_is_the_longest_requirement`의 파괴(설계 11.9절 M29~M38)
+
+설계 문서 `docs/design-issue-69-dry-run-declared-timeframe.md` 11절의 능력 항목과 시험 T16
+(`services/backtest-service/tests/test_engine_and_harness.py::test_series_are_seeded_from_the_longest_warmup_on_their_stream`)을 구현한
+작업 트리에서, 11.9절의 파괴를 하나씩 넣고 지목한 시험을 돌린 뒤 Edit 도구로 손으로 되돌렸다.
+
+### 7.1 기준
+
+| 항목 | 값 |
+|---|---|
+| 브랜치 | `feat/round-8-bollinger-breakout` |
+| 기준 커밋(HEAD) | `35bfe92`. 11절의 구현(C9, C10)은 아직 커밋되지 않은 작업 트리 변경이다. 이 회차는 구현 단계 agent가 구현과 파괴를 함께 맡았으므로, 파괴는 코드 리뷰 전의 작업 트리에 대해 측정했다. |
+| 시작 시 `git status --porcelain --untracked-files=all` | ` M services/backtest-service/tests/test_engine_and_harness.py`, ` M services/core-lib/core_lib/capabilities.py`, `?? .env.bak-m4pro`. scratch 디렉터리의 `t16-baseline.txt`에 저장했다. |
+| 실행 환경 | 저장소 루트의 `.venv`(Python 3.12.16, pytest 9.2.0) |
+| 파괴 전 기준 실행 | T16과 기존 warm-up 시험 셋을 함께 돌려 `4 passed` |
+| 파괴한 파일 | `services/backtest-service/backtest_service/engine/engine.py`(EN), `services/core-lib/core_lib/series/__init__.py`(SER), `services/core-lib/core_lib/capabilities.py`(CAP). 시험 파일은 바꾸지 않았다. |
+| 파괴와 되돌리기 방법 | Edit 도구로 한 곳을 바꾸고, 시험을 돌린 뒤 Edit 도구로 원문을 되살렸다. 파괴마다 `git diff -U0`로 그 파괴 하나만 들어 있음을 확인했다. `git checkout`, `git reset`, `git stash`, `git add`는 쓰지 않았다. |
+| 시험 명령 | 저장소 루트에서 `.venv/bin/python -m pytest <파일>::<시험> -q -p no:cacheprovider`. 4절의 오래된 바이트코드 사고를 고려해, 시험이 통과한 두 파괴(M32의 T16, M37c)는 파괴마다 다른 `PYTHONPYCACHEPREFIX`로 다시 돌려 같은 결과를 확인했다. 실패한 파괴는 모두 그 파괴에서만 나올 수 있는 값으로 실패했으므로 오래된 코드가 돌았을 가능성이 없다. `integration`과 `acceptance` 표시는 쓰지 않았고 데이터베이스에는 접속하지 않았다. |
+
+T16은 단언을 (가), (나), (다), (라), (바), (사)의 순서로 이어 가는 시험 하나이므로, 아래 결과는 처음 실패한 단언을 적는다.
+
+### 7.2 파괴와 결과
+
+판정의 뜻은 2절과 같다.
+
+| # | 파괴(편집) | 파일 | 돌린 시험 | 결과 | 판정 |
+|---|---|---|---|---|---|
+| M29 | `Engine.run`의 `_series_preloads`를 `preload[-self._required_warmups[stream] :]`에서 `preload`로 바꿔 후보 전체를 남겼다. | EN | T16 | (가)의 `(warmup_candles, warmup_start)`에서 `assert (120, 1766797200000) == (51, 1767045600000)`. `1 failed` | 잡힘. (라)는 그 앞의 (가)에서 멈췄으므로 이 실행에서 닿지 않았다. |
+| M30 | `preload`의 실행 시간대 분기를 `single_state.seed(preload)`에서 `single_state.seed(preload[-resolved.min_history :])`로 바꿨다. | EN | T16 | (가)의 첫 평가 봉 RSI에서 `assert 93.77051374710219 == 82.0588951570698`(15봉 seed 값 대 51봉 seed 값). `1 failed` | 잡힘. (다)의 ATR 단언은 (가)에서 멈춰 닿지 않았다. |
+| M31 | `_warmups_by_stream`의 실행 계열 초기값을 `strategy_min_history`에서 `1`로 바꿔 전략의 `min_history`를 무시했다. | EN | T16 | (가)는 통과하고 (나)에서 `assert (51, 1767045600000) == (120, 1766797200000)`. `1 failed` | 잡힘 |
+| M32 | `_warmups_by_stream`의 정책 요구 줄을 `max(warmups.get(stream, 0), requirement.min_history)`에서 `max(warmups.get(stream, 0), 0)`으로 바꿔 정책 요구의 수를 무시했다(계열 키는 남김). | EN | T16, `test_warmup_counts_are_kept_per_timeframe_and_policy_minimum_wins` | T16 통과. 기존 시험 실패: `{('BTCUSDT', '5m'): 14} != {('BTCUSDT', '5m'): 50}`. `1 failed, 1 passed`(새 바이트코드 캐시로 다시 돌려 같음) | 잡힘. T16이 통과한 것은 설계대로다(T16의 정책 요구 ATR(14)는 어느 실행에서도 가장 긴 요구가 아니다). |
+| M33 | 적용하지 않았다. | — | — | — | 무효(설계가 뺀 파괴). 줄인 능력 항목은 paired series와 다른 시간대 series의 seed 길이를 주장하지 않으므로(설계 D15, N13), 그 파괴를 잡을 시험이 없는 것이 이 항목에 대해 결함이 아니다. |
+| M34 | `_turtle_n_from_daily`가 `_series_histories`의 일봉 가운데 `_series_preloads[(symbol, "1d")]`의 첫 봉 이후만 쓰게 했다. | EN | T16 | (바)에서 `assert 2 == 3.174041395887976`(잘라낸 일봉의 N 2.0 대 모든 일봉의 N). `1 failed` | 잡힘 |
+| M35 | `preload`의 `self._confirmed = list(self._preload)`를 잘라내지 않은 후보 전체(`close_time <= start`인 모든 봉)로 바꿨다. | EN | T16 | (가)의 첫 평가 봉 `candles` `open_time` 목록 실패: 첫 항목이 2025-12-27 01:00(기대 2025-12-29 22:00)이고 69개가 더 많다(길이 121). `1 failed` | 잡힘 |
+| M38 | `self._confirmed`를 후보의 가장 오래된 `len(self._preload)`개(51봉)로 바꿨다. 길이, 지표 값, warm-up 기록은 그대로다. | EN | T16 | (가)의 `candles` `open_time` 목록 실패: 첫 항목이 2025-12-27 01:00(기대 2025-12-29 22:00), 길이는 같다. `1 failed` | 잡힘 |
+| M36 | `series_descriptor_parts`의 키 검사를 `set(descriptor) - {"min_history"}`로 바꿔 `min_history` 키를 받아 들이게 했다. | SER | T16 | (가)~(바)는 통과하고 (사)에서 `Failed: DID NOT RAISE ValueError`. `1 failed` | 잡힘 |
+| M37a | 능력 항목의 값을 `longest_requirement_per_stream`에서 `longest_requirement_per_series`로 바꿨다. | CAP | T16 | 끝의 값 단언에서 `'longest_requirement_per_series' == 'longest_requirement_per_stream'` 실패. `1 failed` | 잡힘 |
+| M37b | `verified_by`의 첫 시험 이름을 없는 이름(`..._on_their_streams`)으로 바꿨다. | CAP | `test_every_capability_names_a_test_that_exists` | `series.warmup_is_the_longest_requirement -> ...::test_series_are_seeded_from_the_longest_warmup_on_their_streams`가 없는 시험으로 보고됐다. `1 failed` | 잡힘 |
+| M37c | `verified_by`의 첫 시험을 있지만 관련 없는 `test_engine_defaults_come_from_installed_package_metadata`로 바꿨다. | CAP | `services/core-lib/tests/test_core_lib_capabilities.py`, `services/trading-plugins/tests/test_facts.py` | `44 passed`(새 바이트코드 캐시로 다시 돌려 같음) | 못 잡음(시험 없음). 유효한 파괴이며 3절 F1과 같은 참조 검사의 한계다. 설계 11.9절이 이 결과를 예상했다. |
+
+### 7.3 끝난 뒤의 상태
+
+- 마지막 파괴를 되돌린 뒤 `engine.py`의 `git hash-object`는 `fac6443c390ff8b0a7a9d518bd2342de95a135c0`, `series/__init__.py`는
+  `7dc67f5f32c1b4027eafb10fe42e3526556ed251`로 둘 다 HEAD와 같았다. `capabilities.py`는 11절의 항목만 더한 구현본
+  `089fb7a83f82d3e24077c797586f99a440af4075`, 시험 파일은 `1395f59d666a75a2a401018f4b84caa303ca9a11`이다. `git diff --numstat`은 두 파일의
+  추가 줄(292, 28)만 보이고 삭제 줄은 0이다.
+- `git status --porcelain --untracked-files=all`은 7.1절의 시작 상태와 같았다. 이 기록을 쓴 뒤에는 ` M docs/acceptance-issue-69.md`만
+  더해진다.
+- 되돌린 트리에서 T16, `test_core_lib_capabilities.py`, `test_facts.py`를 새 바이트코드 캐시로 함께 돌려 `45 passed`였다.
+
+### 7.4 요약
+
+11.9절의 파괴 열둘(M29~M38과 M37a~M37c) 가운데 실제로 넣은 것은 열하나이고, 그 가운데 열이 지목한 시험에서 잡혔다. 못 잡은 것은
+M37c 하나이며, 유효한 파괴이고 설계가 예상한 참조 검사의 한계다. M33은 설계가 뺀 파괴라 넣지 않았고 무효로 기록한다. M32에서 T16이
+통과한 것은 설계가 적은 대로이며 기존 시험이 잡았다. M29와 M30은 설계가 함께 지목한 뒷부분의 단언((라), (다))에 닿기 전에 (가)에서
+잡혔다.
