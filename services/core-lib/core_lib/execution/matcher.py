@@ -104,13 +104,20 @@ def _fill(
     qty_truncated: bool,
     exit_reason: ExitReason | None,
 ) -> Fill:
-    actual_price, signed_slippage = _execution_price(
+    actual_price, _ = _execution_price(
         order,
         reference_price,
         quantity,
         cost_model,
         gap_filled=gap_filled,
     )
+    # The model's amount only moves the price. The record is what the settled price implies,
+    # computed from the reference price and quantity exactly as Fill stores them, so
+    # slippage == quantize_amount(abs(price - reference_price) * quantity) holds exactly for
+    # every recorded fill.
+    stored_reference = quantize_price(reference_price)
+    stored_quantity = quantize_amount(quantity)
+    slippage_cost = quantize_amount(abs(actual_price - stored_reference) * stored_quantity)
     fee = fee_cost.calc(
         quantize_amount(actual_price * quantity),
         cost_model.fee(
@@ -138,7 +145,7 @@ def _fill(
         price=actual_price,
         quantity=quantity,
         fee=fee,
-        slippage=abs(signed_slippage),
+        slippage=slippage_cost,
         liquidity="taker",
         timestamp=timestamp,
         reduce_only=order.reduce_only or order.close_position,

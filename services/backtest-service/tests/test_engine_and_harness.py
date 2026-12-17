@@ -8,7 +8,7 @@ import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal
 from importlib.metadata import version
 from pathlib import Path
 from types import MappingProxyType
@@ -1251,6 +1251,7 @@ def _daily_engine(
     *,
     funding_rate: Decimal = Decimal("0.001"),
     fee_rate: Decimal = Decimal("0"),
+    cost_update: Mapping[str, Decimal] | None = None,
 ) -> tuple[Engine, RunConfig]:
     start = datetime(2026, 1, 1, tzinfo=UTC)
     history_start = start - timedelta(days=9)
@@ -1289,6 +1290,7 @@ def _daily_engine(
             "futures_entry_slippage_rate": Decimal("0"),
             "exit_slippage_rate": Decimal("0"),
             "funding_fallback_rate": Decimal("0"),
+            **(cost_update or {}),
         },
         profile_ref="engine-profile",
     )
@@ -3852,6 +3854,12 @@ _EVIDENCE_GOLDEN_HASHES: dict[str, dict[str, str]] = {
         "funding": "f528b7e5cd4f0c9c616dcc1dd2a504c084dfd0a0eb6aaf23c1ac61217cacbaa7",
         "hold": "82ee5438dd564cd5b74ce508da152b1b9713efa7ede279bad97241d5e4db6d18",
     },
+    "1.13.0": {
+        "legacy": "df382e3f12f5b84da6a96c0f34d1ad06250ad14bc2ba2702f7f18e6e28d7b5b9",
+        "managed": "917c2d91e2031325b5ce480b6776db60f66d34f83fa0a5bf0e75e3687838dd68",
+        "funding": "e970af88f4bf52ef2bfb971a21a71257b872443b9452b9806f97d439b0898f43",
+        "hold": "37925ced47938498e27680c1d1e89c168f3f8b3bdf8d02f602e15cdbcab23f21",
+    },
 }
 
 # The three analysis extension tables stay empty because the engine does not write
@@ -3909,7 +3917,9 @@ def test_hashed_evidence_content_is_pinned_to_its_schema_version(tmp_path: Path)
     (``declared_by_strategy`` inside ``money_management_json``) and the interpretation
     version changing to 1.2.0, which fills an omitted setting from that declaration.
     Version 1.12.0 adds ENTRY_LIQUIDATION_CHECK, one row per opening futures fill that
-    carries a stop.
+    carries a stop. Version 1.13.0 records each fill's slippage from its settled price and
+    audits it exactly; the pinned fixtures charge no slippage, so only the recorded version
+    string moves these pins.
     """
     legacy = _engine(tmp_path, _Catalog(), []).run(_config())
 
@@ -7630,3 +7640,126 @@ def test_series_are_seeded_from_the_longest_warmup_on_their_stream(tmp_path: Pat
     assert capability("series.warmup_is_the_longest_requirement").value == (
         "longest_requirement_per_stream"
     )
+
+
+# Rates whose product with a whole price is off the 8-place grid. This file's fixture prices
+# are whole numbers, so with the default rates the settled price implies the model's amount
+# exactly; these rates make the two differ on every fill of a few units or more.
+_OFF_GRID_SLIPPAGE: Mapping[str, Decimal] = {
+    "futures_entry_slippage_rate": Decimal("0.000512345678"),
+    "exit_slippage_rate": Decimal("0.000123456789"),
+}
+
+
+def _model_slippage(reference_price: int, quantity: int, rate: Decimal) -> int:
+    """The slippage model's amount on scaled integers, before the price settles."""
+    unit = Decimal(1) / Decimal(10**8)
+    notional = (Decimal(reference_price) * unit * Decimal(quantity) * unit).quantize(
+        unit, rounding=ROUND_HALF_EVEN
+    )
+    return int((notional * rate).quantize(unit, rounding=ROUND_HALF_EVEN) * 10**8)
+
+
+def _run_exit_path(path: str, root: Path) -> RunResult:
+    if path == "reversal":
+        return _run_liquidation_probe(
+            root, _ReversalStrategy, _reversal_candles(), cost_values=_OFF_GRID_SLIPPAGE
+        )[0]
+    if path == "data-gap":
+        candles = [
+            candle for candle in _candles() if candle.open_time != _BASE + timedelta(hours=2)
+        ]
+        return _run_liquidation_probe(root, _Strategy, candles, cost_values=_OFF_GRID_SLIPPAGE)[0]
+    if path == "intrabar-liquidation":
+        return _run_liquidation_probe(
+            root,
+            _liquidation_probe({0: (None, 200.0, 5)}),
+            _liquidation_probe_candles(PositionSide.LONG),
+            sizing_method="pct",
+            position_size_pct=0.2,
+            risk_per_trade=None,
+            cost_values=_OFF_GRID_SLIPPAGE,
+        )[0]
+    if path == "funding-liquidation":
+        engine, config = _daily_engine(
+            root, _Catalog(), [], funding_rate=Decimal("2"), cost_update=_OFF_GRID_SLIPPAGE
+        )
+        return engine.run(config)
+    raise ValueError(f"unknown exit path: {path}")
+
+
+def _liquidation_source(connection: sqlite3.Connection) -> str:
+    """Name what produced the run's one LIQUIDATION fill.
+
+    A funding liquidation is decided at a settlement whose payment was clipped and fills at
+    that boundary + 1ms. An intrabar liquidation is decided at the open of the bar that
+    reached the level and fills at its close, with no clipped settlement in the run.
+    """
+    liquidations = connection.execute(
+        "SELECT e.execution_ts, d.decision_ts FROM EXECUTION AS e"
+        " JOIN DECISION AS d ON d.decision_id = e.decision_id"
+        " WHERE e.exit_reason = 'LIQUIDATION'"
+    ).fetchall()
+    assert len(liquidations) == 1, liquidations
+    ((execution_ts, decision_ts),) = liquidations
+    clipped_at = [
+        settled_at
+        for (settled_at,) in connection.execute(
+            "SELECT settled_at FROM FUNDING_SETTLEMENT"
+            " WHERE payment_amount <> theoretical_payment_amount"
+        )
+    ]
+    if clipped_at == [decision_ts] and execution_ts == decision_ts + 1:
+        return "funding"
+    if not clipped_at and execution_ts > decision_ts + 1:
+        return "intrabar"
+    return "unidentified"
+
+
+@pytest.mark.parametrize(
+    ("path", "separating", "liquidation_source"),
+    [
+        pytest.param(
+            "reversal", ("REVERSAL", "reversal entry", "END_OF_DATA"), None, id="reversal"
+        ),
+        pytest.param("data-gap", ("DATA_GAP",), None, id="data-gap"),
+        pytest.param(
+            "intrabar-liquidation", ("LIQUIDATION",), "intrabar", id="intrabar-liquidation"
+        ),
+        pytest.param("funding-liquidation", ("LIQUIDATION",), "funding", id="funding-liquidation"),
+    ],
+)
+def test_engine_exit_paths_record_the_slippage_their_price_implies(
+    tmp_path: Path,
+    path: str,
+    separating: tuple[str, ...],
+    liquidation_source: str | None,
+) -> None:
+    """Each Engine exit path records the amount its settled price implies, not the model's."""
+    result = _run_exit_path(path, tmp_path)
+
+    assert result.integrity_status == "passed"
+    with sqlite3.connect(result.evidence_path) as connection:
+        rows: list[tuple[int, int, int, int, int, int, str]] = connection.execute(
+            "SELECT reference_price, price, quantity, slippage, reduce_only, gap_filled,"
+            " coalesce(exit_reason, '') FROM EXECUTION ORDER BY execution_id"
+        ).fetchall()
+        if liquidation_source is not None:
+            # Both liquidation cases separate the same exit reason, so each must show that
+            # its fill came from its own Engine path.
+            assert _liquidation_source(connection) == liquidation_source
+    for reference_price, price, quantity, slippage, *_ in rows:
+        exact = Decimal(abs(price - reference_price)) * Decimal(quantity) / Decimal(10**8)
+        implied = int(exact.quantize(Decimal("1"), rounding=ROUND_HALF_EVEN))
+        assert slippage == implied, (reference_price, price, quantity)
+    entries = [row for row in rows if not row[4]]
+    for reason in separating:
+        row = (
+            entries[1]
+            if reason == "reversal entry"
+            else next(row for row in rows if row[6] == reason)
+        )
+        reference_price, _, quantity, slippage, reduce_only, gap_filled, _ = row
+        key = "exit_slippage_rate" if reduce_only else "futures_entry_slippage_rate"
+        rate = _OFF_GRID_SLIPPAGE[key] * (2 if gap_filled else 1)
+        assert slippage != _model_slippage(reference_price, quantity, rate), reason

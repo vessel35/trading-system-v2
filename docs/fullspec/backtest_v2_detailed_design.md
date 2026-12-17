@@ -1362,20 +1362,43 @@ classDiagram
       `Matcher`가 만든 합성 청산 주문의 id를, 라이브는 거래소가 발행한 청산 주문의 id를 넣는다(어느 경우에도
       비어 있지 않다).
     - `reference_price` — 슬리피지를 얹기 **전**의 기준가. `price`가 슬리피지가 반영된 실제 체결가인 반면 이 값은
-      "슬리피지가 없었다면 이 체결이 났을 가격"이며, 체결 종류에 따라 신호 체결이면 다음 캔들 시가, 트리거 체결이면
-      보호 수준 가격과 발동 하위 캔들 시가 중 불리한 쪽, 강제청산이면 청산가다(§4.3.1 `Matcher`가 세팅). 두 값을
-      함께 남겨야 슬리피지 비용(`slippage = |price − reference_price| × quantity`)이 체결가에서 구성적으로
-      성립하고, 그래야 손익에서 슬리피지가 두 번 차감되지 않았음을 기록만으로 검산할 수 있다.
+      "슬리피지가 없었다면 이 체결이 났을 가격"이며, 체결 종류에 따라 신호 체결이면 다음 캔들 시가, 손절이면
+      손절가와 발동 캔들 시가 중 불리한 쪽, 익절이면 목표가와 시가 중 유리한 쪽(시가가 목표를 넘어 열렸을 때만
+      시가), 봉 안 강제청산이면 청산가, 펀딩 소진 강제청산이면 그 정산 시각의 가격이다(§4.3.1 `Matcher`와 Engine이
+      세팅). 두 값을 함께 남겨야 슬리피지 비용(아래 불변식)이 체결가에서 구성적으로 성립하고, 그래야 손익에서
+      슬리피지가 두 번 차감되지 않았음을 기록만으로 검산할 수 있다.
     - `liquidity ∈ {maker, taker}` — 수수료율을 가르는 구분. 강제청산은 시장가로 집행되므로 taker.
     - `exit_reason` — 청산·손절 등으로 발생한 체결에만 채우고, 진입 체결이면 NULL.
     - `reduce_only` — 이 체결이 포지션을 줄이는지 표시한다. 강제청산은 항상 TRUE.
-    - `gap_filled` — 다음 캔들 시가가 보호 수준 너머로 열려(갭) 시가에 체결됐으면 TRUE. 갭만큼 불리한 것은
-      슬리피지가 아니라 시장이 그렇게 열린 것이라 기준가에 이미 반영되며, 갭이었다는 사실은 이 플래그로만 남는다.
+    - `gap_filled` — 체결 캔들의 시가가 기준 수준 너머로 열렸으면(갭) TRUE이고, 이때 슬리피지 비율에
+      `gap_multiplier`를 곱한다. 손절, 익절, 스탑 시장가 주문은 그 시가가 기준가가 되므로 갭만큼의 가격 차이는
+      슬리피지가 아니라 기준가에 반영된다. 봉 안 강제청산은 시가가 청산가 너머로 열려도 기준가가 청산가로 남고
+      플래그만 세운다(§4.3.1 `Matcher`). 갭이었다는 사실은 이 플래그로만 남는다.
     - `qty_truncated` — 갭으로 마진이 부족해 수량을 깎아 체결했으면 TRUE(주문 거부가 아니라 절삭이라는 사실의
       기록). 두 플래그 모두 `Matcher`만 아는 사실이라 체결에 실어 Evidence까지 전달하며, **기본값은 FALSE**라 갭·
       절삭 개념이 없는 라이브·페이퍼의 체결 생성 경로는 변경 없이 유지된다.
 - **메서드** — 없음(순수 값).
-- **불변식** — 없음.
+- **불변식** — `slippage = quantize_amount(|price − reference_price| × quantity)`(소수 8자리, `ROUND_HALF_EVEN`)이고, 세
+  피연산자는 이 `Fill`이 저장한 값이다. `Matcher`는 슬리피지 모형이 낸 금액으로 체결가를 소수 8자리로 확정한 뒤 이 식으로
+  기록한다. 모형이 낸 금액은 체결가를 정하는 입력으로만 쓴다. Evidence에 기록되는 모든 체결에서 이 등식은 정확히 성립하고,
+  Evidence의 `cost_once`는 허용 오차 없이 검사한다(`docs/fullspec/backtest_v2_detailed_design_database.md` §5.3.3
+  `INTEGRITY_CHECK`).
+- **지원 범위(프로그램이 자동으로 막지 않는다)** — 아래 두 경우는 백테스트 지원 대상이 아니다. 실행 설정 검증, Engine,
+  카탈로그 어디에도 이 검사가 없으므로 실행하는 사람이 확인한다.
+    - **값싼 종목.** 실행 구간 1분봉 저가의 최솟값이 0.001 USDT 이하인 종목은 대상이 아니다. 체결가는 소수 8자리로
+      반올림되므로 1개당 최대 0.000000005 USDT의 오차가 생기고, 1개당 모형 슬리피지(가격 × 비율)에 대한 그 비율은
+      `0.000000005 ÷ (가격 × 비율)`이다. 청산 비율 0.0001과 진입 비율 0.0005에서 가격 0.001이면 5%와 1%, 가격 0.00005면
+      100%와 20%다. 수량 1개 기준으로 1개당 모형 슬리피지가 가격 반 단위보다 작으면 체결가가 기준가에서 움직이지 않으며, 그
+      경계는 청산 0.00005, 진입 0.00001 근처다. 이 수치들은 가격 격자 하나만 본 예시이고 보장이 아니다. 모형 금액은 거래 금액
+      전체에서 따로 반올림되므로 실제 차이는 이 비율을 넘을 수 있고(기준가 0.00100001, 수량 1.05개, 청산 비율 0.0001에서 모형
+      11단위, 기록 10단위), 경계 아래에서도 체결가가 움직일 수 있다(기준가 0.00004999, 수량 1.9개에서 한 단위). 다른 비율은 같은
+      식으로 다시 구한다.
+    - **큰 수량.** 체결 하나의 수량이 67,108,864개(2^26)를 넘는 실행은 가격이 0.001 USDT보다 높아도 대상이 아니다(가격
+      0.001이면 약 67,109 USDT어치다). 신호 청산, 반전, 결측 직전 정리, 구간 종료 정리의 주문은 `Engine._exit_request`가 포지션
+      수량을 float로 바꿔 만들고 `normalizer`가 소수 8자리로 되돌린다. 2^26 이상 2^27 미만에서 float 간격은 2^−26(약
+      0.0000000149)이라 0.00000001보다 크고, 그 위로 갈수록 커지므로 소수 8자리 수량이 그대로 돌아오지 않을 수 있다. 수량이
+      줄면 포지션에 잔량이 남는다(시작가 0.00001의 합성 실행에서는 그 잔량의 다음 체결이 Evidence의 `notional > 0` 제약에
+      걸려 멈췄다). 수량이 늘면 포지션보다 큰 청산이 되어 `PositionBook`이 거부한다.
 
 #### `Position`
 
@@ -2675,7 +2698,7 @@ classDiagram
 - **메서드**
     - `match(order, candle, history, cost_model, fill_timing)` : 주문을 `t+1` 시가에 슬리피지를 얹어 체결한다
       (매수 +, 매도 −). 마지막 인자 `fill_timing`은 `immediate`·`next_bar` 중 하나이며 백테스트 기본은 `next_bar`
-      다. `t+1` 시가가 손절·청산 너머인 갭이면 시가에 체결하고 슬리피지를 가중한다. 같은 캔들 종가에서 청산 신호와
+      다. 스탑 시장가 주문은 `t+1` 시가가 스탑가 너머인 갭이면 시가에 체결하고 슬리피지를 가중한다. 같은 캔들 종가에서 청산 신호와
       반대 진입이 함께 나오면 `t+1` 시가에서 기존 포지션 청산 체결·정산을 먼저 하고 그 뒤 신규 진입 마진 검사·체결을
       처리한다(리버설 순서. 마진 가용성은 청산 정산 후 기준). next-bar 체결 시각은
       `max(다음 캔들 open_time, 결정 캔들 close_time + 1ms)`이고, 다음 캔들의 여는 시각이 결정 캔들의 닫는 시각과
@@ -2684,7 +2707,9 @@ classDiagram
     - `resolve_triggers` : 손절·익절·강제청산의 캔들 내 발동을 판정한다. 현재 Engine이 허용하는 입력은 전략 TF
       캔들 하나뿐이며, `m1_subcandle`은 `RunConfig`와 Engine이 `NotImplementedError`로 거부한다. 어떤 포지션도
       자기 체결 시각 이하 캔들로 소급 검사하지 않는다. trailing 주문은 `_trigger_reference`에서
-      `NotImplementedError("trailing-stop matching is reserved")`로 거부된다.
+      `NotImplementedError("trailing-stop matching is reserved")`로 거부된다. 발동 캔들의 시가가 수준 너머로
+      열리면(갭) 손절은 그 시가(불리한 쪽), 익절은 그 시가(유리한 쪽)가 기준가이고, 강제청산은 시가가 청산가 너머로
+      열려도 기준가가 청산가다. 세 경우 모두 `gap_filled`를 세우고 슬리피지 비율에 `gap_multiplier`를 곱한다.
     - `recompute_qty_and_stop` : 수량과 최초 보호 스탑을 신호 캔들 종가가 아니라 실제 체결가 기준으로 재산정한다.
       갭으로 마진이 부족하면 주문 거부가 아니라 수량 절삭 후 Evidence에 기록한다. 반환은 `(재산정 수량, 재산정 최초
       보호 스탑)` tuple이다. 진입 가능 수량은 진입 마진·진입 수수료·강제청산 시 한 번 부과할 청산 수수료까지
@@ -3876,8 +3901,8 @@ classDiagram
     - `open` — 미체결 주문 목록.
 - **메서드**
     - `submit(request)` : float 주문 요청 `OrderRequest`를 받아 `execution.normalizer`로 Decimal `Order`로 변환한 뒤
-      `matcher.match`로 다음 캔들 시가에 체결해 `Fill`을 낸다(매수 슬리피지 +, 매도 −). 갭이면 시가 체결에 슬리피지를
-      가중하고, 갭으로 마진이 부족하면 `matcher.recompute_qty_and_stop`으로 수량을 절삭한다(주문 거부가 아니라 절삭).
+      `matcher.match`로 다음 캔들 시가에 체결해 `Fill`을 낸다(매수 슬리피지 +, 매도 −). 스탑 시장가 주문이 갭이면 시가 체결에
+      슬리피지를 가중하고, 갭으로 마진이 부족하면 `matcher.recompute_qty_and_stop`으로 수량을 절삭한다(주문 거부가 아니라 절삭).
       리버설(청산+반대 진입)의 두 체결 순서와 청산 정산 후 마진 기준은 `Engine`이 청산 주문을 먼저 `submit`한 뒤 진입
       주문을 `submit`하는 순서로 소유하며, 이 `submit`은 그중 주문 하나의 atomic 체결만 맡는다.
     - `open_orders()` : 미체결 주문 목록을 돌려준다.
@@ -4131,8 +4156,8 @@ classDiagram
     }
     class EvidenceSQLite {
         <<SQLite STRICT schema>>
-        +evidence_schema_version 1.5.0
-        +basic_tables 14
+        +evidence_schema_version 1.13.0
+        +basic_tables 15
         +extension_tables 7
     }
     class INDICATOR_DEFINITION {
@@ -4169,7 +4194,7 @@ classDiagram
       Source Data Snapshot은 전략 주기 OHLCV 정책과, 전략 주기가 1분이 아니면 그 근거가 되는 1분 OHLCV 정책을
       각각 정확히 한 건 기록한다. 정상 원천 부재·부분 버킷·독립 원천 대조 결과와 결측이 삼킨 도달 불가 펀딩 경계
       수를 함께 남긴다.
-      현재 Evidence 스키마 판은 `1.12.0`이며(판 이력은 `services/backtest-service/tests/test_engine_and_harness.py`의 고정 해시 표가 갖는다) 기본 테이블 15개와 확장 테이블 7개, 합계 22개다.
+      현재 Evidence 스키마 판은 `1.13.0`이며(판 이력은 `services/backtest-service/tests/test_engine_and_harness.py`의 고정 해시 표가 갖는다) 기본 테이블 15개와 확장 테이블 7개, 합계 22개다.
       `INDICATOR_DEFINITION`은 지표와 패턴을 같은 snapshot 경로에 기록하기 위해 `series_kind`(`indicator` 또는
       `pattern`), `category`, `impl_note`를 필수로 갖는다. 지표는 `IndicatorSpec.category`와 `pinned_impl`을,
       패턴은 `category="candlestick"`와 TA-Lib 판·함수명을 `impl_note`에 기록한다.

@@ -492,7 +492,82 @@ _BASELINE_1H_RESULTS: Final[
             {"END_OF_DATA": 1, "SIGNAL_EXIT": 10},
             21,
         ),
-    }
+    },
+    # Captured from main 54f86cf, which has #104 and not the #69 change.
+    "1.13.0": {
+        ("bollinger-band-bounce", "manual"): (
+            "b395e265ffbdde33e8a17ca185176945aa682d12093f59cc6edeb4e5adfe950c",
+            10,
+            {"STOP_LOSS": 5, "TAKE_PROFIT": 5},
+            20,
+        ),
+        ("bollinger-rsi-reversion", "manual"): (
+            "4a734e2fd9ce58dfc0cadc147a30b85830fc3135ca5a7b43808189d24c4bfcfa",
+            5,
+            {"SIGNAL_EXIT": 5},
+            20,
+        ),
+        ("bollinger-rsi-reversion", "signal-exit-atr"): (
+            "0224715895ff90a36567d090bd2bf7a29d1e6eb5ae79710826bb4f848a5f183f",
+            5,
+            {"SIGNAL_EXIT": 5},
+            20,
+        ),
+        ("bollinger-rsi-reversion", "turtle"): (
+            "668eadfc3320e04b45638d668c88374ec11b7964c8290d0e2dc0c2f9685bc12a",
+            5,
+            {"SIGNAL_EXIT": 5},
+            20,
+        ),
+        ("donchian-breakout-atr", "manual"): (
+            "4efaae1c36cb0ad10fba41406c6393e4bdca9d223c3c342f1c8b7d7046c30a25",
+            14,
+            {"STOP_LOSS": 9, "TAKE_PROFIT": 5},
+            21,
+        ),
+        ("macd-ema200-zero-line", "manual"): (
+            "6e3cb2357de5540191a47e046cb1f58fa331c79ad48cb0cd8c2e78a6ecfd28f0",
+            2,
+            {"STOP_LOSS": 2},
+            200,
+        ),
+        ("supertrend-ema200-flip", "manual"): (
+            "8ed4a6e53369c34f8acdaea723368c121069b19456c09237899c8fd1ac0defe0",
+            14,
+            {"END_OF_DATA": 1, "SIGNAL_EXIT": 4, "STOP_LOSS": 5, "TAKE_PROFIT": 4},
+            200,
+        ),
+        ("supertrend-ema200-flip", "signal-exit-atr"): (
+            "80ce3a1aaa94117414db3207a50a552e7f00d8c8321ce996614786d5e5eaa9d3",
+            9,
+            {"END_OF_DATA": 1, "SIGNAL_EXIT": 5, "STOP_LOSS": 3},
+            200,
+        ),
+        ("supertrend-ema200-flip", "turtle"): (
+            "fb616f4aa4c658c8031dd596246d294f2f326dc4419b71222dd3878434116db8",
+            8,
+            {"END_OF_DATA": 1, "SIGNAL_EXIT": 7},
+            200,
+        ),
+        ("three-bar-reversion", "manual"): (
+            "cb71262bbfbb2caf84bf6ab11cbdec13c45afc1f6acae1c15665e8b94a616f5e",
+            13,
+            {"END_OF_DATA": 1, "STOP_LOSS": 9, "TAKE_PROFIT": 3},
+            14,
+        ),
+        ("vessel-reference", "manual"): (
+            "9038a1a753ea3e297673e0b5968eb7cd6e4d5bcea3a9e02274028968bc8e214f",
+            26,
+            {"END_OF_DATA": 1, "SIGNAL_EXIT": 8, "STOP_LOSS": 9, "TAKE_PROFIT": 8},
+            21,
+        ),
+        ("vessel-reference", "turtle"): (
+            "1aab893524bb0e6e78bd4d68ee7499c4591a78480de6215d57a208a89c06e5a9",
+            11,
+            {"END_OF_DATA": 1, "SIGNAL_EXIT": 10},
+            21,
+        ),
+    },
 }
 
 

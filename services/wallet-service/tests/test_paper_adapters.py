@@ -13,9 +13,11 @@ import core_lib.execution as core_execution
 import pytest
 import wallet_service.infrastructure.paper_broker as broker_module
 from core_lib.ports import Broker, CostModel
+from core_lib.types import PositionSide
+from core_lib.types.money import quantize_amount
 from wallet_service.application import WalletService
 from wallet_service.core import RiskPolicy
-from wallet_service.domain import SignalConsumptionStatus, WalletExecution
+from wallet_service.domain import PaperIntent, SignalConsumptionStatus, WalletExecution
 from wallet_service.infrastructure import (
     PaperBroker,
     PaperCostModel,
@@ -242,3 +244,49 @@ def test_wallet_schema_is_paper_only_and_contains_the_atomic_ledger_tables() -> 
     assert "api_key" not in migration
     assert "secret_key" not in migration
     assert "exchange_order_id" not in migration
+
+
+def test_paper_reversal_persists_the_slippage_its_prices_imply() -> None:
+    connection = _Connection(
+        lambda query, params: _Result((1,)) if "RETURNING" in query else _Result()
+    )
+    service = WalletService(
+        "wallet-1",
+        QueueDouble(),
+        PaperBroker(PaperCostModel()),
+        PostgresWalletRepository(connection),
+        RiskPolicy(frozenset({"BTCUSDT"})),
+        initial_cash=Decimal("100000"),
+    )
+    assert service.process(paper_signal(execution_open=102.34567891)) is not None
+    reverse = paper_signal(
+        "signal-2",
+        decision_index=1,
+        intent=PaperIntent.REVERSE,
+        side=PositionSide.SHORT,
+        execution_open=98.76543219,
+        stop_loss=105.0,
+        take_profit=90.0,
+    )
+    assert service.process(reverse) is not None
+
+    # A fill row binds reference_price, price, quantity, fee, and slippage at 6 to 10.
+    fills = [
+        cast(tuple[Decimal, ...], params[6:11])
+        for query, params in connection.calls
+        if '"public".fills' in query
+    ]
+    snapshots = [
+        params[-1] for query, params in connection.calls if '"public".accounting_snapshots' in query
+    ]
+    # The entry, the reversal's close, and the reversal's new entry. The model's amounts
+    # were 10.23456789, 1.97530864, and 9.80262969.
+    assert [slippage for *_, slippage in fills] == [
+        Decimal("10.23456800"),
+        Decimal("1.97530800"),
+        Decimal("9.80263047"),
+    ]
+    for reference_price, price, quantity, _, slippage in fills:
+        assert slippage == quantize_amount(abs(price - reference_price) * quantity)
+    # The reversal's snapshot carries both of its fills; the model's total was 11.77793833.
+    assert snapshots == [Decimal("10.23456800"), Decimal("11.77793847")]

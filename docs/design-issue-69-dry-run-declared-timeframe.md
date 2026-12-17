@@ -940,6 +940,26 @@ the synthetic dry run cannot produce any declared timeframe {declared!r}: it run
 | `vessel-reference` / `manual` | `fc1b22274ba5df84601b9cc2a820821c17159dccdb777ea93d76fd589bdad0ac` | 26 | `{"END_OF_DATA": 1, "SIGNAL_EXIT": 8, "STOP_LOSS": 9, "TAKE_PROFIT": 8}` | 21 | 2.35 |
 | `vessel-reference` / `turtle` | `ebf33a7629282834a575bd5e548c40a80b763272288ac033621707905052bd92` | 11 | `{"END_OF_DATA": 1, "SIGNAL_EXIT": 10}` | 21 | 1.70 |
 
+**표 G의 `EVIDENCE_SCHEMA_VERSION` "1.13.0" 행**(#104가 판을 올린 뒤 더했다. "1.12.0" 값은 그대로 둔다). 값은 이 #69 변경이 없는 main
+`54f86cf`의 `services`를 저장소 밖 임시 폴더에 `git archive`로 풀고 `PYTHONPATH`로 그 코드를 올려 `golden_before.py`로 얻었다. 같은 임시 코드에서
+`EVIDENCE_SCHEMA_VERSION`만 "1.12.0"으로 바꿔 다시 돌리면 12쌍의 해시가 위 "1.12.0" 값과 모두 같았다. 따라서 해시가 바뀐 원인은 판
+문자열뿐이다. 거래 수, 청산 사유, warm-up, 무결성, 두 해시 일치는 12쌍 모두 두 판에서 같다.
+
+| 전략 / mode | `evidence_hash` ("1.13.0") |
+|---|---|
+| `bollinger-band-bounce` / `manual` | `b395e265ffbdde33e8a17ca185176945aa682d12093f59cc6edeb4e5adfe950c` |
+| `bollinger-rsi-reversion` / `manual` | `4a734e2fd9ce58dfc0cadc147a30b85830fc3135ca5a7b43808189d24c4bfcfa` |
+| `bollinger-rsi-reversion` / `signal-exit-atr` | `0224715895ff90a36567d090bd2bf7a29d1e6eb5ae79710826bb4f848a5f183f` |
+| `bollinger-rsi-reversion` / `turtle` | `668eadfc3320e04b45638d668c88374ec11b7964c8290d0e2dc0c2f9685bc12a` |
+| `donchian-breakout-atr` / `manual` | `4efaae1c36cb0ad10fba41406c6393e4bdca9d223c3c342f1c8b7d7046c30a25` |
+| `macd-ema200-zero-line` / `manual` | `6e3cb2357de5540191a47e046cb1f58fa331c79ad48cb0cd8c2e78a6ecfd28f0` |
+| `supertrend-ema200-flip` / `manual` | `8ed4a6e53369c34f8acdaea723368c121069b19456c09237899c8fd1ac0defe0` |
+| `supertrend-ema200-flip` / `signal-exit-atr` | `80ce3a1aaa94117414db3207a50a552e7f00d8c8321ce996614786d5e5eaa9d3` |
+| `supertrend-ema200-flip` / `turtle` | `fb616f4aa4c658c8031dd596246d294f2f326dc4419b71222dd3878434116db8` |
+| `three-bar-reversion` / `manual` | `cb71262bbfbb2caf84bf6ab11cbdec13c45afc1f6acae1c15665e8b94a616f5e` |
+| `vessel-reference` / `manual` | `9038a1a753ea3e297673e0b5968eb7cd6e4d5bcea3a9e02274028968bc8e214f` |
+| `vessel-reference` / `turtle` | `1aab893524bb0e6e78bd4d68ee7499c4591a78480de6215d57a208a89c06e5a9` |
+
 **1h 보존을 보이는 기존 시험**: `test_synthetic_dry_run.py`의 `test_two_runs_of_vessel_reference_hash_the_same_and_the_evidence_is_removed`,
 `test_the_synthetic_path_is_the_one_the_acceptance_tests_were_written_on`(320, 240, seed, 560봉, 마지막 `close_time`), `test_settings_cannot_select_another_mode_than_the_one_reported`,
 `test_an_unknown_strategy_or_mode_is_a_reported_error_not_a_crash`, `test_the_rows_come_from_discovery_and_cover_every_deployed_strategy`,
