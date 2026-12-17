@@ -246,9 +246,11 @@ def _install(monkeypatch: pytest.MonkeyPatch, variant: AdapterClass) -> dict[str
     return found
 
 
-def _record_engine_runs(monkeypatch: pytest.MonkeyPatch) -> _EngineRuns:
-    """Record the configuration and the feed of every Engine run the module starts."""
+def _record_engine_runs(monkeypatch: pytest.MonkeyPatch) -> tuple[_EngineRuns, list[str]]:
+    """Record the configuration and the feed of every Engine run the module starts, and the
+    Evidence hash each run returns."""
     runs: _EngineRuns = []
+    evidence_hashes: list[str] = []
 
     class _RecordingEngine(Engine):
         def __init__(self, feed: DataFeed, *args: Any, **kwargs: Any) -> None:
@@ -257,10 +259,12 @@ def _record_engine_runs(monkeypatch: pytest.MonkeyPatch) -> _EngineRuns:
 
         def run(self, config: RunConfig) -> RunResult:
             runs.append((config, self._recorded_feed))
-            return super().run(config)
+            result = super().run(config)
+            evidence_hashes.append(result.evidence_hash)
+            return result
 
     monkeypatch.setattr(synthetic_dry_run, "Engine", _RecordingEngine)
-    return runs
+    return runs, evidence_hashes
 
 
 def _record_clock_inputs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -544,7 +548,7 @@ def test_the_baseline_1h_strategies_keep_their_pre_change_dry_run_results(
         cls, mode, discover_money_management()[0][mode], None
     )
     assert missing == frozenset()
-    runs = _record_engine_runs(monkeypatch)
+    runs, evidence_hashes = _record_engine_runs(monkeypatch)
     clock_inputs = _record_clock_inputs(monkeypatch)
 
     report = dry_run(strategy_id, mode, settings)
@@ -557,6 +561,8 @@ def test_the_baseline_1h_strategies_keep_their_pre_change_dry_run_results(
     assert report.integrity_status == "passed"
     assert report.hashes_match is True
     assert report.timeframe == "1h"
+    # Each run's own hash, read where the Engine returns it rather than through the report.
+    assert evidence_hashes == [evidence_hash, evidence_hash]
 
     assert [config.run_name for config, _ in runs] == [
         f"acceptance-{strategy_id}",
@@ -695,7 +701,7 @@ def test_the_feed_serves_its_path_minutes_and_daily_only() -> None:
 
 def test_a_1m_only_strategy_runs_on_its_minute_path(monkeypatch: pytest.MonkeyPatch) -> None:
     _install(monkeypatch, _declaring(_VESSEL, ["1m"]))
-    runs = _record_engine_runs(monkeypatch)
+    runs, _ = _record_engine_runs(monkeypatch)
     requests: list[list[str]] = []
 
     class _CountingFeed(SyntheticFeed):

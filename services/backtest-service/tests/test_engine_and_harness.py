@@ -6896,11 +6896,12 @@ def test_a_run_without_a_trade_records_the_new_entry_without_trade_features(
 # follow docs/design-issue-69-dry-run-declared-timeframe.md, tests T11 to T13.
 
 _TRUE_RANGE_FIVE = (100.0, 102.5, 97.5, 100.0)
+_DECISION_REFERENCE = 102.0
 
 
 def _managed_entry_for(mode: str) -> type:
-    """_ManagedLiquidationStrategy (DecisionIntent ENTER_LONG at _BASE, reference_price = the
-    deciding close) declaring ``mode`` as its only supported policy."""
+    """DecisionIntent ENTER_LONG at _BASE with reference_price _DECISION_REFERENCE (102), which
+    is neither the deciding close nor the next open, declaring ``mode`` as its only policy."""
 
     class _ManagedEntry(_ManagedLiquidationStrategy):
         @classmethod
@@ -6915,7 +6916,31 @@ def _managed_entry_for(mode: str) -> type:
             )
             return metadata
 
+        def analyze(
+            self,
+            market_data: dict[str, object],
+            current_position: Position | None,
+        ) -> DecisionIntent | None:
+            decision = super().analyze(market_data, current_position)
+            if decision is None:
+                return None
+            return replace(decision, reference_price=_DECISION_REFERENCE)
+
     return _ManagedEntry
+
+
+_PROTECTION_STOP_ROWS = (
+    _TRUE_RANGE_FIVE,
+    (104.0, 105.0, 103.0, 104.0),
+    (104.0, 104.5, 93.0, 93.5),
+    (93.5, 94.0, 91.0, 91.5),
+)
+_PROTECTION_TARGET_ROWS = (
+    _TRUE_RANGE_FIVE,
+    (104.0, 105.0, 103.0, 104.0),
+    (104.0, 122.5, 103.5, 122.0),
+    (122.0, 122.5, 121.5, 122.0),
+)
 
 
 @pytest.mark.parametrize(
@@ -6924,37 +6949,22 @@ def _managed_entry_for(mode: str) -> type:
         pytest.param(
             "signal-exit-atr",
             {"atr_period": 14, "atr_stop_multiple": 2.0},
-            [
-                _TRUE_RANGE_FIVE,
-                (104.0, 105.0, 103.0, 104.0),
-                (104.0, 104.5, 92.0, 93.0),
-                (93.0, 93.5, 89.0, 89.5),
-            ],
+            _PROTECTION_STOP_ROWS,
             None,
             id="signal-exit-atr-stop",
         ),
         pytest.param(
             "manual",
             {"atr_stop_multiple": 2.0, "reward_risk": 10.0},
-            [
-                _TRUE_RANGE_FIVE,
-                (104.0, 105.0, 103.0, 104.0),
-                (104.0, 104.5, 92.0, 93.0),
-                (93.0, 93.5, 89.0, 89.5),
-            ],
-            200.0,
+            _PROTECTION_STOP_ROWS,
+            202.0,
             id="manual-stop",
         ),
         pytest.param(
             "manual",
             {"atr_stop_multiple": 2.0, "reward_risk": 2.0},
-            [
-                _TRUE_RANGE_FIVE,
-                (104.0, 105.0, 103.0, 104.0),
-                (104.0, 121.0, 103.5, 120.0),
-                (120.0, 120.5, 119.5, 120.0),
-            ],
-            120.0,
+            _PROTECTION_TARGET_ROWS,
+            122.0,
             id="manual-target",
         ),
     ],
@@ -6967,9 +6977,10 @@ def test_protection_is_planned_at_the_decision_price_and_kept_after_the_fill(
     take_profit: float | None,
 ) -> None:
     # Every bar has a true range of 5, so ATR(14) is 5 and the planned stop distance is 10.
-    # The decision closes at 100 and the next bar opens at 104: a stop planned from the fill
-    # would sit at 94 and close on the bar whose low is 92, and a target planned from the fill
-    # would sit at 124, above the bar that reaches 121.
+    # The decision's reference price is 102, the deciding close 100, and the next open 104.
+    # Planned from the reference: stop 92, targets 122 and 202. Planned from the close: stop
+    # 90, which the bar reaching 91 never touches, and target 120. Planned from the fill: stop
+    # 94, which the bar reaching 93 would touch, and target 124, which no bar reaches.
     candles = _probe_candles(rows, preload_row=_TRUE_RANGE_FIVE, preload=20)
     money_management = RunConfig.model_validate(
         {**_config().model_dump(), "money_management": {"mode": mode, **settings}}
@@ -6981,11 +6992,11 @@ def test_protection_is_planned_at_the_decision_price_and_kept_after_the_fill(
 
     with sqlite3.connect(result.evidence_path) as connection:
         assert connection.execute(
-            "SELECT stop_price FROM DECISION WHERE action = 'enter'"
-        ).fetchall() == [(90.0,)]
+            "SELECT stop_price, take_profit_price FROM DECISION WHERE action = 'enter'"
+        ).fetchall() == [(92.0, take_profit)]
         assert connection.execute(
             "SELECT price, stop_loss, take_profit FROM SIGNAL"
-        ).fetchall() == [(100.0, 90.0, take_profit)]
+        ).fetchall() == [(102.0, 92.0, take_profit)]
         executions = connection.execute(
             """
             SELECT execution_ts, reference_price, quantity, exit_reason
@@ -6993,31 +7004,36 @@ def test_protection_is_planned_at_the_decision_price_and_kept_after_the_fill(
             ORDER BY execution_id
             """
         ).fetchall()
-        trades = connection.execute("SELECT exit_reason FROM TRADE").fetchall()
+        trades = connection.execute("SELECT exit_reason, gross_pnl FROM TRADE").fetchall()
     entry, exit_ = executions
+    # The risk budget is 100 and the quantity is the budget over the reference-to-stop
+    # distance 10, not over the fill-to-stop distance 12.
     assert (entry[0], _decimal(entry[1]), _decimal(entry[2]), entry[3]) == (
         _ms(_BASE + timedelta(hours=1)) + 1,
         Decimal("104"),
         Decimal("10"),
         None,
     )
-    if take_profit == 120.0:
-        # The target 120 is touched inside the bar that opens at _BASE + 2h.
+    if take_profit == 122.0:
+        # The target 122 is touched inside the bar that opens at _BASE + 2h.
         assert (exit_[0], _decimal(exit_[1]), exit_[3]) == (
             _ms(_BASE + timedelta(hours=3)),
-            Decimal("120"),
+            Decimal("122"),
             "TAKE_PROFIT",
         )
-        assert trades == [("TAKE_PROFIT",)]
+        assert [reason for reason, _ in trades] == ["TAKE_PROFIT"]
     else:
-        # Nothing closes on the bar at _BASE + 2h (low 92); the stop 90 closes the position
-        # inside the bar that opens at _BASE + 3h (low 89).
+        # Nothing closes on the bar at _BASE + 2h (low 93); the stop 92 closes the position
+        # inside the bar that opens at _BASE + 3h (low 91). The loss, 10 x (104 - 92) = 120
+        # before costs, exceeds the risk budget of 100.
         assert (exit_[0], _decimal(exit_[1]), exit_[3]) == (
             _ms(_BASE + timedelta(hours=4)),
-            Decimal("90"),
+            Decimal("92"),
             "STOP_LOSS",
         )
-        assert trades == [("STOP_LOSS",)]
+        assert [(reason, _decimal(gross)) for reason, gross in trades] == [
+            ("STOP_LOSS", Decimal("-120"))
+        ]
     _assert_six_checks_pass(result)
     assert (
         capability("money_management.protection_anchored_at_decision_price").value
@@ -7179,17 +7195,22 @@ def _forced_close_run(
     signals: Mapping[int, tuple[float | None, float | None, int]],
     *,
     missing_hour: int | None = None,
+    rows: Sequence[tuple[float, float, float, float]] = _FORCED_CLOSE_ROWS,
 ) -> tuple[RunResult, list[tuple[object, ...]], list[tuple[object, ...]]]:
-    """Run the four _FORCED_CLOSE_ROWS (without the bar at _BASE + missing_hour) with a 0.0004
-    fee and 0.0001 exit slippage; return the result, the executions with prices restored, and
-    the decisions."""
-    candles = _probe_candles(_FORCED_CLOSE_ROWS, preload_row=_FLAT_ROW)
+    """Run ``rows`` (the four _FORCED_CLOSE_ROWS unless given, without the bar at _BASE +
+    missing_hour, ending at _BASE + len(rows) hours) with a 0.0004 fee and 0.0001 exit
+    slippage; return the result, the executions with prices restored, and the decisions."""
+    candles = _probe_candles(rows, preload_row=_FLAT_ROW)
     if missing_hour is not None:
         missing = _BASE + timedelta(hours=missing_hour)
         candles = [candle for candle in candles if candle.open_time != missing]
     root.mkdir(parents=True, exist_ok=True)
     result, _, _ = _run_liquidation_probe(
-        root, _liquidation_probe(signals), candles, cost_values=_FORCED_CLOSE_COSTS
+        root,
+        _liquidation_probe(signals),
+        candles,
+        cost_values=_FORCED_CLOSE_COSTS,
+        end=_BASE + timedelta(hours=len(rows)),
     )
     with sqlite3.connect(result.evidence_path) as connection:
         executions = [
@@ -7300,5 +7321,20 @@ def test_end_of_data_and_a_data_gap_close_at_the_last_confirmed_close(tmp_path: 
             "END_OF_DATA",
         ),
     ]
+    _assert_six_checks_pass(result)
+
+    # The bar before a gap is processed first: its stop closes the position, so no DATA_GAP.
+    result, executions, _ = _forced_close_run(
+        tmp_path / "stopped-before-gap",
+        {0: (80.0, None, 1)},
+        missing_hour=3,
+        rows=(
+            *_FORCED_CLOSE_ROWS[:2],
+            (102.0, 103.0, 79.0, 79.5),
+            _FORCED_CLOSE_ROWS[3],
+            _FORCED_CLOSE_ROWS[3],
+        ),
+    )
+    assert [row[-1] for row in executions] == [None, "STOP_LOSS"]
     _assert_six_checks_pass(result)
     assert capability("exit.forced_close_at_last_close").value == ("END_OF_DATA", "DATA_GAP")

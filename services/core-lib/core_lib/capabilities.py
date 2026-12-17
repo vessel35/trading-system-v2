@@ -389,15 +389,18 @@ PLATFORM_CAPABILITIES: Final[Mapping[str, Capability]] = _entries(
             "requested quantity is the plan's; under pct sizing, which turtle does not accept, "
             "the Engine computes it from cash, position_size_pct, and the signal price instead. "
             "The fill may still reduce it to fit the available margin in either mode, and, "
-            "under risk_based sizing only, to fit the risk budget of equity times "
-            "risk_per_trade; an entry that would be liquidated before its stop at the fill "
-            "price is refused. Once filled, "
+            "under risk_based sizing only, to fit the risk budget: equity times "
+            "risk_per_trade divided by the distance from the decision's reference_price to the "
+            "planned stop, a distance that is not measured from the fill. An entry that would "
+            "be liquidated before its stop at the fill price is refused. Once filled, "
             "the Engine keeps the planned stop and target, rounded to the price tick, as the "
             "position's protection; they are not re-derived from the fill, and a stop the "
             "execution layer recomputes for its own quantity check does not replace them. So "
             "when the next bar opens away from the reference price, the stop and target sit at "
-            "their planned distance from that price, not from the fill, and a document that "
-            "measures them from the entry price is only approximated."
+            "their planned distance from that price, not from the fill; an entry that fills "
+            "farther from its stop than the reference price loses more than the risk budget "
+            "when the stop is hit, and a document that measures the stop and target from the "
+            "entry price is only approximated."
         ),
         value="decision_reference_price",
         proof=CapabilityProof.BEHAVIOR,
@@ -502,9 +505,10 @@ PLATFORM_CAPABILITIES: Final[Mapping[str, Capability]] = _entries(
         id="exit.forced_close_at_last_close",
         statement=(
             "A position still open after the last bar of a run is closed by the Engine with "
-            "reason END_OF_DATA, and a position open on a bar that is followed by a later bar "
-            "whose open_time is not that bar's close_time is closed with reason DATA_GAP. Bars "
-            "missing "
+            "reason END_OF_DATA. When a later bar follows whose open_time is not a bar's "
+            "close_time, a position still open after that bar is processed, its stop, target, "
+            "and liquidation checks included, is closed with reason DATA_GAP; a position that "
+            "bar's protection already closed keeps that exit. Bars missing "
             "at the very end are not a gap: the run ends at the last bar it has. Both exits use "
             "the close of the last confirmed bar as the reference price and execute one "
             "millisecond after that bar closes; exit slippage and fee apply as for any exit, "
