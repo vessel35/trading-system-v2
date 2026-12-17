@@ -42,7 +42,7 @@ from backtest_service.engine import Engine, RunResult
 from core_lib.costs import funding_boundaries_between
 from core_lib.ports import CatalogStore, DataFeed, StrategyRegistry
 from core_lib.strategy import AdapterManager
-from core_lib.types import Candle, quantize_price
+from core_lib.types import Candle, quantize_amount, quantize_price
 from trading_plugins import build_strategy_registry, registered_money_management
 from trading_plugins.strategies.bollinger_band_breakout import STRATEGY_ID, BollingerBandBreakout
 
@@ -300,8 +300,8 @@ def run_config(*, run_name: str) -> RunConfig:
     )
 
 
-def run_strategy(root: Path, *, run_name: str) -> RunResult:
-    candles = synthetic_candles()
+def run_strategy(root: Path, *, run_name: str, seed: int | None = None) -> RunResult:
+    candles = synthetic_candles() if seed is None else synthetic_candles(seed)
     config = run_config(run_name=run_name)
     costs = BacktestCostModel(config.cost_values)
     engine = Engine(
@@ -508,22 +508,34 @@ def _settlements(path: str) -> dict[int, list[tuple[datetime, float, str, int]]]
     return by_trade
 
 
-def test_stops_costs_and_funding_follow_the_recorded_rules_on_a_gapped_path(
-    tmp_path: Path,
-) -> None:
-    """Reconcile every trade with the candles: fills, retained stop, slippage, and funding.
+# A second seed whose path fills an entry on a bar that already touches the planned stop and
+# still holds a position when the run ends on a funding boundary; the default seed has
+# neither.
+_FILL_BAR_TOUCH_SEED = 20261316
 
-    This pins the rows of the source document's sections 6.3 and 7 that a flat synthetic path
-    cannot reach: the stop planned from the deciding close is kept after a fill at a different
-    open and is checked from the bar after the fill; a stop passed at the open fills at the
-    open with doubled exit slippage; a bar a stop closed can decide a new entry; and funding
-    settles every UTC boundary after the entry fill up to the exit, including the close of the
-    bar a stop closed.
+
+def _expected_payment(
+    side: str, quantity: Decimal, rate: Decimal, boundary: datetime, candles: list[Candle]
+) -> Decimal:
+    """Return the recorded payment one settlement must carry, rebuilt from the candles.
+
+    The settlement price is the open of the bar that starts at the boundary, or the last close
+    when no bar starts there (the run's final boundary). A long pays a positive rate and a
+    short receives it; the record stores the payment as the negative of that cost.
     """
-    candles = synthetic_candles()
+    by_open = {candle.open_time: candle for candle in candles}
+    if boundary in by_open:
+        price = _price(by_open[boundary].open)
+    else:
+        price = _price(next(c for c in candles if c.close_time == boundary).close)
+    direction = Decimal("1") if side == "LONG" else Decimal("-1")
+    return quantize_amount(-quantize_amount(quantity * price * rate * direction))
+
+
+def _reconcile_gapped_run(result: RunResult, candles: list[Candle]) -> dict[str, int]:
+    """Check every trade of one run against its candles and count the cases it reached."""
     assert all(previous.close != current.open for previous, current in pairwise(candles))
     by_open = {candle.open_time: candle for candle in candles}
-    result = run_strategy(tmp_path / "gapped", run_name="gapped-bollinger-band-breakout")
     assert result.integrity_status == "passed"
 
     trades = _rows(
@@ -554,11 +566,18 @@ def test_stops_costs_and_funding_follow_the_recorded_rules_on_a_gapped_path(
     # decision on the last bar has no next bar.
     assert entry_decisions - entries_filled <= {candles[-1].close_time}
 
-    stop_exits = 0
-    gap_stops = 0
-    stop_bar_reentries = 0
-    stop_bar_boundaries = 0
-    gapped_fills = 0
+    counts = dict.fromkeys(
+        (
+            "stop_exits",
+            "gap_stops",
+            "stop_bar_reentries",
+            "stop_bar_boundaries",
+            "gapped_fills",
+            "fill_bar_touches",
+            "final_boundaries",
+        ),
+        0,
+    )
     for row in trades:
         (trade_id, side, entry_raw, exit_raw, exit_reason, funding_cost) = row[:6]
         (decision_raw, decision_price, planned_stop) = row[6:9]
@@ -579,26 +598,29 @@ def test_stops_costs_and_funding_follow_the_recorded_rules_on_a_gapped_path(
         expected_entry_slippage = _scaled(entry_reference) * qty * _ENTRY_SLIPPAGE
         assert abs(_scaled(entry_slippage) - expected_entry_slippage) <= Decimal("1e-8")
         if _price(fill_bar.open) != _price(decision_price):
-            gapped_fills += 1
+            counts["gapped_fills"] += 1
 
         # The stop planned from the deciding close is the protection after the fill, and the
         # first bar checked against it is the one after the fill bar.
+        # A fill bar that already touches the stop is what makes this check bite: it must not
+        # close the position.
         stop = _price(planned_stop)
+        counts["fill_bar_touches"] += int(_touches(side, fill_bar, stop))
         later = [candle for candle in candles if candle.open_time >= fill_bar.close_time]
         first_touch = next((candle for candle in later if _touches(side, candle, stop)), None)
         if exit_reason == "STOP_LOSS":
-            stop_exits += 1
+            counts["stop_exits"] += 1
             assert first_touch is not None
             assert exited == first_touch.close_time
             opened = _price(first_touch.open)
             passed_at_open = opened < stop if side == "LONG" else opened > stop
             assert _scaled(exit_reference) == (opened if passed_at_open else stop)
             assert gap_filled == int(passed_at_open)
-            gap_stops += int(passed_at_open)
+            counts["gap_stops"] += int(passed_at_open)
             rate = _EXIT_SLIPPAGE * (_GAP_MULTIPLIER if passed_at_open else Decimal("1"))
             expected_exit_slippage = _scaled(exit_reference) * qty * rate
             assert abs(_scaled(exit_slippage) - expected_exit_slippage) <= Decimal("1e-8")
-            stop_bar_reentries += int(exited in entry_decisions)
+            counts["stop_bar_reentries"] += int(exited in entry_decisions)
         elif exit_reason == "SIGNAL_EXIT":
             exit_bar = by_open[exited - _ONE_MS]
             assert first_touch is None or first_touch.open_time >= exit_bar.open_time
@@ -606,25 +628,64 @@ def test_stops_costs_and_funding_follow_the_recorded_rules_on_a_gapped_path(
         else:
             assert exit_reason == "END_OF_DATA"
             assert first_touch is None
+            assert exited == candles[-1].close_time + _ONE_MS
 
         # Funding settles each UTC boundary after the entry fill up to the exit fill: the
-        # measured 08:00 rate, the fallback elsewhere, and the stop bar's closing boundary.
+        # measured 08:00 rate, the fallback elsewhere, the stop bar's closing boundary, and the
+        # run's final boundary. Each payment is rebuilt from the quantity, the rate, and the
+        # candle price, so a zero payment fails here.
         recorded = settlements.get(trade_id, [])
         assert [entry[0] for entry in recorded] == list(funding_boundaries_between(entered, exited))
-        for settled_at, rate_value, source, _ in recorded:
+        for settled_at, rate_value, source, payment in recorded:
             if settled_at.hour == 8:
                 assert (source, Decimal(str(rate_value))) == ("measured", _MEASURED_FUNDING)
             else:
                 assert (source, Decimal(str(rate_value))) == ("fallback", _FALLBACK_FUNDING)
+            expected = _expected_payment(side, qty, Decimal(str(rate_value)), settled_at, candles)
+            assert expected != 0
+            assert _scaled(payment) == expected
         assert funding_cost == -sum(entry[3] for entry in recorded)
-        if exit_reason == "STOP_LOSS" and exited in {entry[0] for entry in recorded}:
-            stop_bar_boundaries += 1
+        settled = {entry[0] for entry in recorded}
+        if exit_reason == "STOP_LOSS" and exited in settled:
+            counts["stop_bar_boundaries"] += 1
+        if exit_reason == "END_OF_DATA" and candles[-1].close_time in settled:
+            counts["final_boundaries"] += 1
 
-    assert {row[1] for row in trades} == {"LONG", "SHORT"}
-    assert stop_exits > 0, "the path must close a trade at its stop"
-    assert gap_stops > 0, "the path must pass a stop at the open"
-    assert stop_bar_reentries > 0, "the path must decide an entry on a bar a stop closed"
-    assert stop_bar_boundaries > 0, "a stop bar must close on a funding boundary"
-    assert gapped_fills > 0, "an entry must fill at an open away from the deciding close"
-    sources = {entry[2] for recorded in settlements.values() for entry in recorded}
-    assert sources == {"measured", "fallback"}
+    counts["long"] = int(any(row[1] == "LONG" for row in trades))
+    counts["short"] = int(any(row[1] == "SHORT" for row in trades))
+    counts["measured"] = int(any(e[2] == "measured" for r in settlements.values() for e in r))
+    counts["fallback"] = int(any(e[2] == "fallback" for r in settlements.values() for e in r))
+    return counts
+
+
+def test_stops_costs_and_funding_follow_the_recorded_rules_on_a_gapped_path(
+    tmp_path: Path,
+) -> None:
+    """Reconcile every trade with the candles: fills, retained stop, slippage, and funding.
+
+    This pins the rows of the source document's sections 6.3 and 7 that a flat synthetic path
+    cannot reach: the stop planned from the deciding close is kept after a fill at a different
+    open and is checked from the bar after the fill, even when the fill bar touches it; a stop
+    passed at the open fills at the open with doubled exit slippage; a bar a stop closed can
+    decide a new entry; and funding settles every UTC boundary after the entry fill up to the
+    exit, including the close of the bar a stop closed and the run's final boundary, each at
+    the amount its rate, quantity, and price give. Two seeds are needed to reach every case.
+    """
+    totals: dict[str, int] = {}
+    for seed in (None, _FILL_BAR_TOUCH_SEED):
+        candles = synthetic_candles() if seed is None else synthetic_candles(seed)
+        result = run_strategy(
+            tmp_path / f"gapped-{seed}", run_name="gapped-bollinger-band-breakout", seed=seed
+        )
+        for key, value in _reconcile_gapped_run(result, candles).items():
+            totals[key] = totals.get(key, 0) + value
+
+    assert totals["long"] > 0 and totals["short"] > 0
+    assert totals["stop_exits"] > 0, "a path must close a trade at its stop"
+    assert totals["gap_stops"] > 0, "a path must pass a stop at the open"
+    assert totals["stop_bar_reentries"] > 0, "a path must decide an entry on a bar a stop closed"
+    assert totals["stop_bar_boundaries"] > 0, "a stop bar must close on a funding boundary"
+    assert totals["gapped_fills"] > 0, "an entry must fill at an open away from the deciding close"
+    assert totals["fill_bar_touches"] > 0, "a fill bar must touch the stop it does not check"
+    assert totals["final_boundaries"] > 0, "a position must settle the run's final boundary"
+    assert totals["measured"] > 0 and totals["fallback"] > 0
