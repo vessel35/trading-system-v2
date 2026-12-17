@@ -720,3 +720,25 @@ def test_an_off_grid_reference_records_from_the_stored_reference() -> None:
     assert fill.reference_price == Decimal("1.00000000")
     assert fill.price == Decimal("0.99990000")
     assert fill.slippage == Decimal("0.00040000")
+
+
+def test_an_off_grid_reference_that_rounds_up_records_from_the_stored_reference() -> None:
+    position = replace(
+        make_position(),
+        quantity=Decimal("4"),
+        total_cost=Decimal("400"),
+        margin=Decimal("40"),
+    )
+
+    fill = liquidation_fill(
+        position,
+        Decimal("1.000000006"),
+        datetime(2026, 1, 1, 8, tzinfo=UTC) + timedelta(milliseconds=1),
+        FakeCostModel(fixed_slippage=Decimal("0.0001")),
+    )
+
+    # The ninth digit rounds the stored reference up, so the record must use the rounded
+    # value: a reference truncated to 1.00000000 would record 0.00039996.
+    assert fill.reference_price == Decimal("1.00000001")
+    assert fill.price == Decimal("0.99990001")
+    assert fill.slippage == Decimal("0.00040000")

@@ -596,12 +596,12 @@ flowchart TD
 
 ### 6.1 새 시험과 바뀌는 시험
 
-새 시험은 34건이다. 어느 것도 PostgreSQL에 연결하지 않는다. Engine 시험은 `tmp_path`의 일회용 SQLite Evidence 파일을 쓰고,
+새 시험은 37건이다(설계 때 34건, 7단계 인수 시험이 찾은 빈자리를 메우려고 4단계에서 3건을 더했다). 어느 것도 PostgreSQL에 연결하지 않는다. Engine 시험은 `tmp_path`의 일회용 SQLite Evidence 파일을 쓰고,
 wallet 시험은 `test_paper_adapters.py`의 가짜 연결을 쓴다. `integration`이나 `acceptance` 표시가 없으므로 저장소 루트
 `pytest services -q`에 들어간다. 세 서비스의 mypy는 `tests`도 strict로 검사하므로 형 표기를 단다. backtest-service는
 `--import-mode=importlib`라 시험 모듈끼리 import할 수 없으므로, 기존 fixture를 쓰는 시험은 그 fixture가 있는 파일에 둔다.
 
-**(1) core-lib 체결 경로 16건.** `services/core-lib/tests/test_execution.py`에 더한다. 같은 파일의 `FakeCostModel`, `make_candle`,
+**(1) core-lib 체결 경로 17건.** `services/core-lib/tests/test_execution.py`에 더한다. 같은 파일의 `FakeCostModel`, `make_candle`,
 `make_position`을 쓴다. 비용은 `FakeCostModel(fee_rate=Decimal("0.0004"), fixed_slippage=Decimal("0.0005"), gap_multiplier=Decimal("2"))`다.
 포지션은 수량 4040.69개, 진입가 2.3457, 레버리지 5, 격리 증거금의 `Position`이다(롱 청산가 1.9, 숏 2.8, 봉 안 강제청산 경우만
 2.29012345). 결정 캔들은 `make_candle(0, open_price=2.3, high=2.4, low=2.2, close=2.35)`, 다음 캔들은
@@ -634,8 +634,11 @@ wallet 시험은 `test_paper_adapters.py`의 가짜 연결을 쓴다. `integrati
 - `test_an_off_grid_reference_records_from_the_stored_reference`: `replace(make_position(), quantity=4, total_cost=400, margin=40)`의
   `liquidation_fill`을 기준가 `Decimal("1.000000004")`와 `FakeCostModel(fixed_slippage=Decimal("0.0001"))`로 부른다.
   `fill.reference_price == 1.00000000`, `fill.price == 0.99990000`, `fill.slippage == 0.00040000`이다.
+- `test_an_off_grid_reference_that_rounds_up_records_from_the_stored_reference`(인수 시험 뒤 추가): 같은 포지션과 비용에
+  기준가 `Decimal("1.000000006")`을 준다. `fill.reference_price == 1.00000001`, `fill.price == 0.99990001`,
+  `fill.slippage == 0.00040000`이다. 저장 기준가를 반올림 대신 절사로 구하는 변이(`docs/acceptance-issue-104.md`의 R03)를 잡는다.
 
-**(2) backtest-service 회귀 13건.** 새 파일 `services/backtest-service/tests/test_slippage_record_engine.py`다. 제품 코드의
+**(2) backtest-service 회귀 15건.** 새 파일 `services/backtest-service/tests/test_slippage_record_engine.py`다. 제품 코드의
 `backtest_service.diagnostics.synthetic_dry_run`에서 `MemoryCatalog`, `SyntheticFeed`, `manager`, `run_config`,
 `synthetic_hourly_candles`, `synthetic_daily_candles`를 쓴다(모두 `__all__`에 있다).
 
@@ -685,6 +688,10 @@ def _model_amount(row, costs=_COSTS) -> int:                            # 시험
 - `test_the_audit_rounds_a_half_unit_to_even`: BTC 실행(모든 행이 깨끗하다) 뒤 첫 `EXECUTION` 행을 `reference_price = 10000`,
   `price = 9999`, `quantity = 250000000`(정확히 2.5단위)으로 바꾼다. `slippage = 2`이면 실패 목록이 비고, `slippage = 100`이면
   그 행 하나가 `expected == 2`로 실패한다. 두 번째 단언은 허용치와 상관없이 검사의 반올림 방식을 본다.
+- `test_a_one_unit_error_on_a_multi_unit_exit_fill_fails_cost_once`(`delta`가 +1과 −1, 인수 시험 뒤 추가): XRP 가격대 실행 뒤
+  수량이 1개 이상인 첫 청산 체결의 `slippage`에 `delta`를 더하고, 그 체결로 끝나는 거래의 `slippage`와 `net_pnl`도 같이 맞춘다.
+  `audit` 결과 `cost_once`는 거짓, `net_of_cost`는 참, `execution_total_failure_count == 0`이고 `slippage_failures`는 그 행
+  하나다. 수량에 맞춘 허용치와 진입 체결만 보는 검사(`docs/acceptance-issue-104.md`의 A07, A09)를 잡는다.
 
 8개 기본 비율 실행을 잰 값이다(`<S2>/proto2_planned.txt`, 검토 반영판 기록에서도 같은 값, `<R2>/proto2_planned_matcher2.txt`).
 
@@ -777,7 +784,7 @@ def _model_amount(row, costs=_COSTS) -> int:                            # 시험
 
 | 명령(저장소 루트, 또는 표시한 디렉터리) | 기대 |
 |---|---|
-| `.venv/bin/python -m pytest services -q` | exit 0. 2,753건 통과(지금 2,719건에 새 시험 34건: core-lib 16, backtest 17, wallet 1), 64건 건너뜀, 17건 선택 해제 |
+| `.venv/bin/python -m pytest services -q` | exit 0. 2,756건 통과(지금 2,719건에 새 시험 37건: core-lib 17, backtest 19, wallet 1), 64건 건너뜀, 17건 선택 해제 |
 | `.venv/bin/python -m pytest scripts/research/tests -q` | exit 0(77건 수집, 바뀌는 모듈을 import하지 않는다) |
 | `.venv/bin/ruff check services scripts/research`, `.venv/bin/ruff format --check services scripts/research` | exit 0 |
 | `services/core-lib`, `services/backtest-service`, `services/wallet-service` 각 디렉터리에서 `../../.venv/bin/mypy` | exit 0 |

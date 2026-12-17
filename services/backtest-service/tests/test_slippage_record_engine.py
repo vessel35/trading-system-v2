@@ -278,6 +278,51 @@ def test_a_one_unit_fill_slippage_error_fails_the_persisted_check_and_the_run(
     ]
 
 
+@pytest.mark.parametrize("delta", [1, -1])
+def test_a_one_unit_error_on_a_multi_unit_exit_fill_fails_cost_once(
+    tmp_path: Path,
+    delta: int,
+) -> None:
+    """The per-fill check covers exit fills and allows no error, whatever the quantity.
+
+    The fill is an exit of at least one unit, so a tolerance scaled to quantity and a check
+    that reads entry fills only would both let the one-unit error through and fail this
+    test. The trade that closes on it carries the same change, so only the per-fill check
+    can reject it.
+    """
+    _, sink = _run("XRP", tmp_path)
+    (execution_id, quantity, recorded) = sink.connection.execute(
+        "SELECT execution_id, quantity, slippage FROM EXECUTION"
+        " WHERE reduce_only = 1 ORDER BY execution_id LIMIT 1"
+    ).fetchone()
+    assert quantity >= _SCALE
+    sink.connection.execute(
+        "UPDATE EXECUTION SET slippage = slippage + ? WHERE execution_id = ?",
+        (delta, execution_id),
+    )
+    sink.connection.execute(
+        "UPDATE TRADE SET slippage = slippage + ?, net_pnl = net_pnl - ?"
+        " WHERE exit_execution_id = ?",
+        (delta, delta, execution_id),
+    )
+    sink.connection.commit()
+
+    audit = sink.audit(require_eval_decision=True)
+
+    assert audit["cost_once"] is False
+    assert audit["net_of_cost"] is True
+    details = sink.integrity_details["cost_once"]
+    assert details["execution_total_failure_count"] == 0
+    assert details["slippage_failures"] == [
+        {
+            "execution_id": execution_id,
+            "stored": recorded + delta,
+            "expected": recorded,
+            "scaled_unit_delta": 1,
+        }
+    ]
+
+
 def test_cost_once_fails_a_trade_slippage_total_one_unit_off(tmp_path: Path) -> None:
     _, sink = _run("BTC", tmp_path)
     sink.connection.execute(
