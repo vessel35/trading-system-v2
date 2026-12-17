@@ -25,8 +25,18 @@
 
 **Order:** (1) commit the agent output unedited, separate from OBJECTIVE; (2) platform change through HARNESS stages 2 to 7 with a new design file under `docs/` (UML and pseudo code), committed apart from the agent output; (3) rerun the author-strategy agent with only the findings (counts as run 1 of at most 2); (4) QA, Codex fidelity review, registration, screen run, verify-strategy, comparison, section 5.10, PR.
 
+**Decisions (user, 2026-12-17, after rerun 2):**
+
+1. Approval rows ROW A (funding boundaries after a stop and at run end) and ROW B (indicator warm-up of 51 bars) are approved for this round. Platform behavior is not changed.
+2. The author agent is rerun exactly one last time for the 5 findings in the second fidelity confirmation. If Blocking findings remain afterwards, do not rerun; summarize them for section 5.10 and ask.
+3. Add a capability entry, with a behavior test, stating that indicator series are warmed only for the longest warm-up (HARNESS stages 2 to 7; no engine, fill, money-management, or Evidence product code change).
+4. The slippage check mismatch is not fixed on this branch: issue #104 and a separate PR handle it. Design documents (backtest_v2_detailed_design.md line 1367, backtest_v2_detailed_design_database.md line 2108) define slippage as (fill minus reference price) times quantity, so it is a mismatch between recording and checking, not only a checker fault. Section 5.10 and agent text point to #104 without asserting the cause is the check. Registration SQL, backtest runs, and verification happen only after #104 is merged into main and merged into this branch.
+5. Turn cap stays 140 total.
+
+**Order of segment 1:** (1) capability entry through stages 2 to 7, design as a new section in `docs/design-issue-69-dry-run-declared-timeframe.md`; (2) last author rerun; (3) commit unedited and run QA; (4) Codex xhigh confirmation of the 5 findings only; (5) ask the manager and end the turn with a clean tree.
+
 **Register with /goal:**
 
 ```
-/goal Finish round 8 (issue #69): doc 08 sections 1-5 unchanged, agent output unedited by worker; dry run uses the strategy's declared timeframe with the 7 existing strategies' results unchanged and 3 capability entries added, reviewed by Codex (design and code, Blocking 0); author_check exit 0 passed with stage 9 run; root pytest services -q, pytest scripts/research/tests -q, ruff check/format --check on services scripts/research, mypy exit 0; 9 runs and screen run done; verify-strategy covers every record row; Codex xhigh on agent files Blocking 0; research-trade comparison and section 5.10 written; PR open with Closes #69, not merged. Hard stop at 140 total turns.
+/goal Finish segment 1 of round 8 (issue #69): capability entry for indicator warm-up length added with a behavior test, design and code reviewed by Codex (Blocking 0); author agent rerun one last time for the 5 findings in codex-fid2.txt only, output committed unedited by worker; author_check exit 0 passed with stage 9 run; root pytest services -q, pytest scripts/research/tests -q, ruff check/format --check on services scripts/research, mypy exit 0; Codex xhigh confirmation of those 5 findings returned and its Blocking count reported; result sent to the manager by ask. No registration SQL, no backtest runs, no push in this segment. Hard stop at 140 total turns for the issue.
 ```
