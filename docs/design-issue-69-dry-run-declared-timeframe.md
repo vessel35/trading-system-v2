@@ -793,9 +793,9 @@ the synthetic dry run cannot produce any declared timeframe {declared!r}: it run
             "execution layer recomputes for its own quantity check does not replace them. So "
             "when the next bar opens away from the reference price, the stop and target sit at "
             "their planned distance from that price, not from the fill; an entry that fills "
-            "farther from its stop than the reference price loses more than the risk budget "
-            "when the stop is hit, and a document that measures the stop and target from the "
-            "entry price is only approximated."
+            "farther from its stop than the reference price can lose more than the risk "
+            "budget when the stop is hit, and a document that measures the stop and target "
+            "from the entry price is only approximated."
         ),
         value="decision_reference_price",
         proof=CapabilityProof.BEHAVIOR,
@@ -1145,7 +1145,14 @@ probe로 먼저 확인했다. **거부한 지적은 없다.** 아래의 "설계�
 
 | # | 지적 | 코드 확인 | 판정 | 바뀐 것 |
 |---|---|---|---|---|
-| B1 | 보호 가격 문장이 체결 때의 위험 예산 줄이기가 무엇을 덮는지 넓게 적었다. matcher는 판단 가격에서 손절까지의 거리로 수량을 줄이고 Engine은 원래 손절을 유지하므로, 진입 갭이 있으면 손실이 위험 예산을 넘는다 | `matcher.py` `recompute_qty_and_stop`(`stop_distance = abs(order.price − order.stop_price)`, `risk_budget / stop_distance`), `engine.py` 1432~1441행(계획 손절 유지) | 수용. **설계의 오류**: 5.2절 문장이 거리의 기준을 적지 않았다 | 5.2절 문장(거리의 기준, 갭에서 예산 초과), T11의 `gross_pnl` −120 단언 |
+| B1 | 보호 가격 문장이 체결 때의 위험 예산 줄이기가 무엇을 덮는지 넓게 적었다. matcher는 판단 가격에서 손절까지의 거리로 수량을 줄이고 Engine은 원래 손절을 유지하므로, 진입 갭이 있으면 손실이 위험 예산을 넘을 수 있다 | `matcher.py` `recompute_qty_and_stop`(`stop_distance = abs(order.price − order.stop_price)`, `risk_budget / stop_distance`), `engine.py` 1432~1441행(계획 손절 유지) | 수용. **설계의 오류**: 5.2절 문장이 거리의 기준을 적지 않았다 | 5.2절 문장(거리의 기준, 갭에서 예산을 넘을 수 있음), T11의 `gross_pnl` −120 단언 |
 | B2 | T11이 판단의 `reference_price`와 판단 봉 종가를 같게 두어, 종가로 다시 잡는 Engine 변경을 잡지 못한다 | `base.py` 293행, `engine.py` `_managed_signal`(판단의 `reference_price`를 정책에 넘김) | 수용. **설계의 오류**: T11 fixture | T11이 `reference_price` 102.0(종가 100, 다음 시가 104와 다름)을 쓰고 손절 92, 목표 122와 202를 단언 |
 | B3 | 강제 청산 문장이 `DATA_GAP`을 그 봉에 열려 있던 포지션 모두에 적용되는 것처럼 적었다. Engine은 그 봉의 보호 가격 검사를 먼저 처리하고 남은 포지션만 닫는다 | `engine.py` 574~585행(`step_open`, `step_close` 뒤에 빈 봉 검사), `_close_at_data_gap` 1062~1068행(포지션이 없으면 반환) | 수용. **설계의 오류**: 5.2절 문장 | 5.2절 문장("그 봉을 처리한 뒤에도 열려 있는 포지션"), T13 (바) |
 | NB1 | T4가 둘째 실행의 해시를 `hashes_match`로만 본다 | `synthetic_dry_run.py` `_read_report` | 수용 | T4가 Engine 경계에서 두 `RunResult.evidence_hash`를 모아 표 G와 비교 |
+
+**확인 검토(Codex `gpt-6.2-sol`, 커밋 `12dfe8c`, `<S>/codex-code2.txt`).** 새 Blocking 1건을 코드로 확인하고 수용했다.
+
+| # | 지적 | 코드 확인 | 판정 | 바뀐 것 |
+|---|---|---|---|---|
+| B4 | 보호 가격 문장이 체결가가 판단 가격보다 손절에서 멀면 손실이 **언제나** 위험 예산을 넘는다고 적었다. 가용 마진이 수량을 더 줄일 수 있으므로 넘을 **수** 있을 뿐이다(Codex 실행: 판단 가격 103.80, 체결 104, 손절 103.30, 예산 100에 손실 67.31) | `matcher.py` `recompute_qty_and_stop`(위험 예산 뒤에 `_affordable_entry_quantity`로 다시 줄임) | 수용. **설계의 오류**: B1을 고친 문장 | 5.2절 문장과 `capabilities.py`를 "can lose more than"으로, B1 행의 서술. T11의 −120은 그 fixture의 값이라 그대로 둠 |
+

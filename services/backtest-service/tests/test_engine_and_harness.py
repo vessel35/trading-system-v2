@@ -7025,7 +7025,7 @@ def test_protection_is_planned_at_the_decision_price_and_kept_after_the_fill(
     else:
         # Nothing closes on the bar at _BASE + 2h (low 93); the stop 92 closes the position
         # inside the bar that opens at _BASE + 3h (low 91). The loss, 10 x (104 - 92) = 120
-        # before costs, exceeds the risk budget of 100.
+        # before costs, exceeds the risk budget of 100 in this fixture.
         assert (exit_[0], _decimal(exit_[1]), exit_[3]) == (
             _ms(_BASE + timedelta(hours=4)),
             Decimal("92"),

@@ -398,9 +398,9 @@ PLATFORM_CAPABILITIES: Final[Mapping[str, Capability]] = _entries(
             "execution layer recomputes for its own quantity check does not replace them. So "
             "when the next bar opens away from the reference price, the stop and target sit at "
             "their planned distance from that price, not from the fill; an entry that fills "
-            "farther from its stop than the reference price loses more than the risk budget "
-            "when the stop is hit, and a document that measures the stop and target from the "
-            "entry price is only approximated."
+            "farther from its stop than the reference price can lose more than the risk "
+            "budget when the stop is hit, and a document that measures the stop and target "
+            "from the entry price is only approximated."
         ),
         value="decision_reference_price",
         proof=CapabilityProof.BEHAVIOR,
