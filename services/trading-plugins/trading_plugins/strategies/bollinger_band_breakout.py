@@ -41,14 +41,16 @@ source document:
   EXIT. 체결 봉의 마감에서도 포지션을 가진 채 불린다.
 - [차이 없음] 손절 거리 = 신호 봉 ATR(14) x 2: signal-exit-atr, default_settings atr_period 14,
   atr_stop_multiple 2.0. 정책은 판단 봉의 ATR을 받는다.
-- [능력 부재로 강제됨, 능력 목록에 항목 없음] 손절가 = 진입가(신호 다음 봉 시가) -/+ 거리: 판단
-  봉 종가 -/+ 거리. 정책은 판단 시점에 DecisionIntent.reference_price(판단 봉 종가)로 계획하고
-  Engine은 그 손절을 그대로 보호 가격으로 쓴다. 승인 대기(지시에 따라 진행).
+- [능력 부재로 강제됨, money_management.protection_anchored_at_decision_price] 손절가 =
+  진입가(신호 다음 봉 시가) -/+ 거리: 판단 봉 종가 -/+ 거리. 정책은 판단 봉 마감에
+  DecisionIntent.reference_price(판단 봉 종가)로 계획하고 Engine은 그 손절을 체결 뒤에도 그대로
+  보호 가격으로 쓴다. 수량은 판단 봉 종가와 손절의 거리로 정해지므로, 시가가 손절에서 더 멀리
+  열린 거래는 위험 예산을 넘을 수 있다. 승인: 2026-12-17, 사용자.
 - [차이 없음] 손절은 진입 뒤 움직이지 않는다: money_management.protection_fixed_at_entry.
 - [차이 없음] 저가(숏 고가)가 손절가에 닿으면 손절가, 시가가 이미 넘었으면 시가에서 청산:
   플랫폼의 보호 체결 기준가가 같다.
 - [능력 부재로 강제됨, execution.protection_checked_from_bar_after_fill] 손절은 진입한 봉부터
-  확인: 체결 봉에서는 검사하지 않고 다음 봉부터 검사한다. 승인 대기(지시에 따라 진행).
+  확인: 체결 봉에서는 검사하지 않고 다음 봉부터 검사한다. 승인: 2026-12-17, 사용자.
 - [차이 없음] 한 봉에서 손절과 신호 청산이 함께 걸리면 손절이 먼저: 보호 청산이 봉 안에서
   먼저 닫고 전략은 그 봉 마감에 무포지션으로 불린다.
 - [차이 없음] 목표가 없음, 분할 청산 없음: 정책이 목표가를 두지 않는다(take_profit None,
@@ -63,18 +65,22 @@ source document:
 - [차이 없음] 수수료 진입과 청산 각 0.05%: 실행 설정 futures_taker_fee_rate 기본값 0.0005.
 - [차이 없음] 슬리피지 진입 0.05%, 청산 0.01%, 시가 갭 손절 2배: 실행 설정 기본값
   futures_entry_slippage_rate 0.0005, exit_slippage_rate 0.0001, gap_multiplier 2.
-- [근사함, 능력 목록에 항목 없음] 실제 funding을 보유 구간에 적용: Engine은 UTC 00, 08, 16시
-  경계에서만 정산하고 경계 행이 없으면 대체값 0.0001을 쓴다. 승인 대기(지시에 따라 진행).
+- [능력 부재로 강제됨, costs.funding_settlement] 실제 funding을 보유 구간에 적용: Engine은
+  futures 포지션을 UTC 00, 08, 16시 경계에서만 경계마다 많아야 한 번 정산하고, 경계의 측정값이
+  없으면 funding_fallback_rate(기본 0.0001)를 쓴다. 앞 회차의 종류는 근사함이었고 능력 항목이
+  생겨 고쳤다. 승인: 2026-12-17, 사용자.
 - [빈 값을 정함] 거래당 위험(5절 미정, 참고 분석 1%): 실행 설정 risk_per_trade, 상한 1%
-  (risk.max_risk_per_trade).
+  (risk.max_risk_per_trade), sizing_method 기본값 risk_based. 위험 예산의 거리는 판단 봉
+  종가에서 잰다.
 - [빈 값을 정함] 레버리지 상한(5절 미정): signal-exit-atr의 leverage_cap 5(정책 기본값, 전략은
   선언하지 않음). 요청 leverage는 명목금액을 가용 현금으로 나눈 값의 올림이다.
-- [플랫폼 고정, risk.account_limits] 수량 반올림과 강제청산을 모델링하지 않음: 플랫폼은 수량을
-  거래소 단위로 자르고 진입 체결마다 청산가와 손절을 비교하며 매 봉 강제청산을 검사한다.
+- [플랫폼 고정, risk.account_limits, money_management.protection_anchored_at_decision_price]
+  수량 반올림과 강제청산을 모델링하지 않음: 플랫폼은 수량을 거래소 단위로 자르고, 체결가에서
+  손절보다 먼저 강제청산될 진입을 거부하며, 체결 다음 봉부터 매 봉 강제청산을 검사한다.
 - [플랫폼 고정, run.traded_symbols] 네 종목 동시 보유의 계좌 참고 분석: 한 실행은 한 종목이라
   네 종목 합산 계좌 결과는 한 실행으로 재현되지 않는다.
-- [플랫폼 고정, 능력 목록에 항목 없음] 연구의 창 끝 청산: 자료 끝에서 마지막 종가로, 자료
-  공백에서 공백 직전 종가로 청산한다.
+- [플랫폼 고정, exit.forced_close_at_last_close] 연구의 창 끝 청산: 자료 끝에서는 END_OF_DATA로,
+  자료 공백에서는 DATA_GAP으로 마지막 확정 봉의 종가를 기준 가격으로 청산한다.
 - [차이 없음] 기간 50, 1 sigma, RSI 14, RSI 기준 50: 코드에 고정하고 전략 parameter를 두지 않는다.
   Bollinger Breakout은 (50, 1.0) 한 조합만 등록되어 있다.
 - [빈 값을 정함] StrategyProfile 열두 값: 문서 6.2절. 승률과 payoff 범위는 4절 결과가
