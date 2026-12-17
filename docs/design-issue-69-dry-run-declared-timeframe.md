@@ -1161,7 +1161,7 @@ M14~M21은 제품 코드를 잠시 바꾸는 파괴이며 7단계에서만 하�
 | # | 결정 | 이유 | 버린 선택지 |
 |---|---|---|---|
 | D14 | 항목 id `series.warmup_is_the_longest_requirement`, 값 `"longest_requirement_per_stream"`, `BEHAVIOR`. 자리는 series 절의 `series.history_depth` 뒤, `candles.kinds` 앞. | series가 받는 입력의 성질이라 `series` 접두가 맞고, warm-up은 V33의 세 원천 가운데 가장 큰 값이 계열마다 정해진다는 것이 핵심이다. 값은 불변 문자열이고 배포된 정책 mode, 지표 이름, 패턴 이름이 아니다. | `run.` 접두(실행 범위가 아니라 series 입력). 값에 숫자나 지표 이름(재고 시험이 거부하거나 다른 전략에 틀림). |
-| D15 | 문장은 **backtest의 실행 시간대**에 한정해 다음만 적는다: 남기는 봉 수의 규칙(세 원천의 최댓값), 그 시간대의 paired가 아닌 series와 전략의 `candles`가 그 봉들로 시작하고 더 앞 봉은 쓰이지 않음, series 선언과 실행 설정에 warm-up 설정이 없음, 앞 값을 이어 가는 series는 더 긴 이력의 값과 다를 수 있음, Evidence가 적는 것, Turtle 일봉 N은 피드가 돌려준 모든 일봉에서 계산됨. 다른 시간대 series, paired series, 이력이 모자랄 때의 거부, 차이가 줄어드는지, 창 series가 같은지는 적지 않는다. | 문장의 모든 구절을 T16이나 `verified_by`의 기존 시험이 관찰한다. 다른 시간대와 paired series는 seed 길이의 규칙이 실행 시간대와 다르고(V35, V36) 실시간 signal-service는 다른 시간대 series를 반환된 이력 전체로 seed하므로(`signal_service/application/service.py` 252~273행) 한 문장으로 참이 되지 않으며, 참으로 적으려면 시험이 더 필요하다. 차이가 줄어든다는 말은 RSI에서 거짓일 수 있고(V44), 창 series의 같음은 rolling 분산의 반올림 오차가 남을 수 있는데 행동 시험이 없다. Evidence의 `INDICATOR_DEFINITION.min_history`는 실제 seed 길이가 아니어서(V39) 검증하는 쪽이 오해할 수 있다. Turtle N은 같은 실행 안에서 warm-up 규칙의 예외라 작성자가 알아야 한다. | 계열마다의 규칙과 두 예외를 모두 적기(첫 판, 코드 검토 B1, B2, B4, B6). 차이가 줄어든다고 적기(B3). |
+| D15 | 문장은 **backtest의 실행 시간대**에 한정해 다음만 적는다: 남기는 봉 수의 규칙(세 원천의 최댓값), 그 시간대의 paired가 아닌 series와 전략의 `candles`가 그 봉들로 시작하고 그 둘에는 더 앞 봉이 쓰이지 않음, series 선언과 실행 설정에 warm-up 설정이 없음, 앞 값을 이어 가는 series는 더 긴 이력의 값과 다를 수 있음, Evidence가 적는 것, Turtle 일봉 N은 피드가 돌려준 모든 일봉에서 계산됨. 다른 시간대 series, paired series, 이력이 모자랄 때의 거부, 차이가 줄어드는지, 창 series가 같은지는 적지 않는다. | 문장의 모든 구절을 T16이나 `verified_by`의 기존 시험이 관찰한다. 다른 시간대와 paired series는 seed 길이의 규칙이 실행 시간대와 다르고(V35, V36) 실시간 signal-service는 다른 시간대 series를 반환된 이력 전체로 seed하므로(`signal_service/application/service.py` 252~273행) 한 문장으로 참이 되지 않으며, 참으로 적으려면 시험이 더 필요하다. 차이가 줄어든다는 말은 RSI에서 거짓일 수 있고(V44), 창 series의 같음은 rolling 분산의 반올림 오차가 남을 수 있는데 행동 시험이 없다. Evidence의 `INDICATOR_DEFINITION.min_history`는 실제 seed 길이가 아니어서(V39) 검증하는 쪽이 오해할 수 있다. Turtle N은 같은 실행 안에서 warm-up 규칙의 예외라 작성자가 알아야 한다. | 계열마다의 규칙과 두 예외를 모두 적기(첫 판, 코드 검토 B1, B2, B4, B6). 차이가 줄어든다고 적기(B3). |
 | D16 | 플랫폼 피드의 읽기 하한(V37)과 인공 경로의 320봉 상한은 문장에 넣지 않고 이 절에만 적는다. | 하한은 warm-up의 봉 수를 바꾸지 않고 Turtle N의 평활 시작만 바꾸는데, 단위 시험이 없고 자료 저장소가 있어야 관찰된다. 시험이 지키지 못하는 문장은 두지 않는다(N8과 같은 이유). 320봉은 진단 하네스의 성질이다. 문장의 Turtle 구절은 "피드가 이 실행에 돌려준 모든 일봉"으로 적어 하한이 있어도 참이다. | 하한을 문장에 적기(시험 없음). |
 | D17 | 시험은 `test_engine_and_harness.py` 끝(T13 뒤)에 T16 하나로 더하고, 기존 두 시험(`test_warmup_counts_are_kept_per_timeframe_and_policy_minimum_wins`, `test_indicator_mode_changes_selection_and_longest_history_owns_warmup`)을 `verified_by`에 함께 둔다. | 도우미가 이 파일에 있고 다른 파일에서 import할 수 없다(D11). 기존 두 시험이 이미 계열별 최댓값, 정책 요구가 이기는 경우, `explicit` mode가 더한 series의 warm-up, 이력이 모자랄 때의 거부를 본다. T16은 그 위에 seed 길이와 그 결과 값을 본다. | 새 시험 파일(도우미를 다시 만들어야 함). |
 | D18 | T16은 기대값을 글자 그대로의 숫자가 아니라 **같은 등록 state를 정해진 봉 조각으로 seed한 값**과의 정확한 같음으로 단언하고, 다른 길이의 seed와는 정해진 여유 이상 다름을 단언한다. 관찰된 숫자는 11.2절과 11.6절에 기록으로 둔다. | Engine은 `resolved.make_state()`로 같은 state 클래스를 만들고 같은 순서로 `seed`와 `update`를 부르므로 같은 조각이면 비트까지 같다. 숫자를 박으면 지표 구현의 부동소수점 순서 변경 같은 무관한 변경에 깨진다. 창 series(Bollinger Breakout의 중심선과 밴드)는 seed 길이에 따라 끝자리가 다를 수 있으므로(V40) 다른 길이와의 같음을 단언하지 않는다. | 숫자를 박기. 창 series도 다른 길이와 같다고 단언하기(부동소수점 끝자리에서 실패). |
@@ -1238,7 +1238,7 @@ flowchart TD
     D -- no --> X["ValueError insufficient warm-up history (F7-b)"]
     C2 -- no --> X
     C2 -- yes --> T
-    C -- yes --> T["keep the last count candidates, earlier bars never seed (F7-c)"]
+    C -- yes --> T["keep the last count candidates, earlier bars never seed a non-paired series or the strategy candles (F7-c)"]
     T --> S{"which input?"}
     S -- "series on the run's timeframe" --> S1["seed(all count bars) (F7-d)"]
     S -- "series on another timeframe" --> S2["seed(count - 1 bars), update(last) (F7-e)"]
@@ -1264,8 +1264,8 @@ flowchart TD
             "stop, and the min_history of each policy requirement on that timeframe. Every "
             "series on the run's timeframe other than a paired series, which is computed from "
             "two symbols, is seeded from those bars, and the strategy's "
-            "candle list starts with them; an earlier bar is not used even when the data feed "
-            "holds one. Neither a series declaration nor the run configuration has a warm-up "
+            "candle list starts with them; neither those series nor that list uses an earlier "
+            "bar, even when the data feed holds one. Neither a series declaration nor the run configuration has a warm-up "
             "setting. A series that carries state forward, such as Wilder-smoothed RSI and "
             "ATR or an output that keeps its previous value, can therefore differ from the "
             "value a longer continuous history gives. Evidence records each series' "
@@ -1467,3 +1467,4 @@ probe로 확인하고 모두 수용했다. 고치는 방향은 문장을 늘리�
 |---|---|---|---|---|
 | W2-1 | W-B5를 고친 T16은 `candles`의 `open_time` 목록을 단언하는데 fixture 설명은 전략이 `candles`의 길이만 기록한다고 적었다 | 11.6절의 `_warmup_strategy` 설명 | 수용. **설계의 오류**: W-B5를 고칠 때 fixture 설명을 함께 고치지 않았다 | `_warmup_strategy`가 `[candle.open_time for candle in market_data["candles"]]`을 기록 |
 | W2-2 | "Every series on the run's timeframe"은 실행 시간대의 paired series도 덮는데, paired series는 자기 `min_history`만큼의 짝으로 seed된다 | `engine.py` `preload` 596~607행, `_prepare_paired_histories` 2080행 | 수용. **설계의 오류**: 첫 고침의 문장이 paired series를 범위에서 빼지 않았다 | 11.5절 문장을 "other than a paired series, which is computed from two symbols"로, D15를 "paired가 아닌 series"로 |
+| W3-1 | 문장의 "an earlier bar is not used"가 범위 없이 남아, 남긴 봉보다 오래된 짝으로 seed될 수 있는 paired series까지 덮었다(`<S>/codex-w3.txt`) | `engine.py` `_prepare_paired_histories` 2068~2080행(짝은 잘라내지 않은 `histories`에서 만들고 자기 `min_history`만큼 남김) | 수용. **설계의 오류**: W2-2를 고칠 때 같은 문장의 이 구절을 함께 좁히지 않았다 | 11.5절 문장을 "neither those series nor that list uses an earlier bar"로, D15와 F7-c를 같은 범위로 |
