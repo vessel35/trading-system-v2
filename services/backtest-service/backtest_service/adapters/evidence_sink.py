@@ -695,6 +695,12 @@ class BacktestEvidenceSink(EvidenceSink):
         return _GS.join(groups)
 
     def _slippage_failures(self) -> list[dict[str, int]]:
+        """List fills whose stored slippage is not the amount their price implies.
+
+        The matcher records ``quantize_amount(abs(price - reference_price) * quantity)``
+        from the stored operands, the same half-even rounding of the same values, so the
+        two agree exactly and a difference of even one scaled unit is a failure.
+        """
         failures: list[dict[str, int]] = []
         rows = self.connection.execute(
             """
@@ -711,7 +717,7 @@ class BacktestEvidenceSink(EvidenceSink):
             )
             expected = int(exact.quantize(Decimal("1"), rounding=ROUND_HALF_EVEN))
             delta = abs(stored - expected)
-            if delta > 1:
+            if delta != 0:
                 failures.append(
                     {
                         "execution_id": execution_id,

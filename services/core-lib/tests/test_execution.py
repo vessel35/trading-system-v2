@@ -1,5 +1,7 @@
 """Verify deterministic matching, lifecycle consumption, books, and accounting."""
 
+from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -33,6 +35,7 @@ from core_lib.types import (
     Position,
     PositionSide,
 )
+from core_lib.types.money import quantize_amount
 
 
 class FakeCostModel(CostModel):
@@ -444,3 +447,276 @@ def test_position_book_owns_open_increase_reduce_close_and_accounting_identity()
 def test_opening_a_position_requires_the_keyword_only_book_context() -> None:
     with pytest.raises(ValueError, match="leverage and margin_type"):
         PositionBook().apply(make_fill(price=Decimal("100"), quantity=Decimal("1")))
+
+
+_SLIPPAGE_COSTS = FakeCostModel(
+    fee_rate=Decimal("0.0004"),
+    fixed_slippage=Decimal("0.0005"),
+    gap_multiplier=Decimal("2"),
+)
+_SLIPPAGE_QUANTITY = Decimal("4040.69")
+_SLIPPAGE_ENTRY_PRICE = Decimal("2.3457")
+_SLIPPAGE_ENTRY_TIME = datetime(2026, 1, 1, tzinfo=UTC)
+_SLIPPAGE_DECISION = make_candle(0, open_price=2.3, high=2.4, low=2.2, close=2.35)
+_SLIPPAGE_NEXT = make_candle(1, open_price=2.34567891, high=2.41, low=2.29, close=2.38)
+_SLIPPAGE_TRIGGER = make_candle(1, open_price=2.3457, high=2.4012, low=2.2873, close=2.36)
+_SLIPPAGE_GAP_DOWN = make_candle(1, open_price=2.28734567, high=2.30, low=2.25, close=2.27)
+_SLIPPAGE_GAP_UP = make_candle(1, open_price=2.40123457, high=2.45, low=2.39, close=2.42)
+
+
+def _slippage_position(side: PositionSide, liquidation_price: str) -> Position:
+    """Return a 4040.69-unit position whose fills settle off the price grid."""
+    total_cost = quantize_amount(_SLIPPAGE_QUANTITY * _SLIPPAGE_ENTRY_PRICE)
+    return replace(
+        make_position(side=side, liquidation_price=Decimal(liquidation_price)),
+        quantity=_SLIPPAGE_QUANTITY,
+        average_price=_SLIPPAGE_ENTRY_PRICE,
+        total_cost=total_cost,
+        current_price=_SLIPPAGE_ENTRY_PRICE,
+        leverage=5,
+        margin=quantize_amount(total_cost / 5),
+        entry_price=_SLIPPAGE_ENTRY_PRICE,
+        mark_price=_SLIPPAGE_ENTRY_PRICE,
+    )
+
+
+def _entry_fill(
+    *,
+    side: OrderSide = OrderSide.BUY,
+    position_side: PositionSide = PositionSide.LONG,
+    order_type: OrderType = OrderType.MARKET,
+    stop_price: float | None = None,
+    market_type: MarketType = MarketType.FUTURES,
+    available_margin: Decimal | None = None,
+    leverage: int = 1,
+) -> Callable[[], Fill]:
+    def fill() -> Fill:
+        request = replace(
+            make_request(
+                quantity=float(_SLIPPAGE_QUANTITY),
+                stop_price=stop_price,
+                order_type=order_type,
+                side=side,
+                position_side=position_side,
+            ),
+            market_type=market_type,
+        )
+        return match(
+            normalize_order(request, order_id="slippage-entry"),
+            _SLIPPAGE_DECISION,
+            [_SLIPPAGE_DECISION, _SLIPPAGE_NEXT],
+            _SLIPPAGE_COSTS,
+            "next_bar",
+            available_margin=available_margin,
+            leverage=leverage,
+        )
+
+    return fill
+
+
+def _trigger_fill(
+    position: Position,
+    candle: Candle,
+    *,
+    stop_price: str | None = None,
+    take_profit_price: str | None = None,
+) -> Callable[[], Fill]:
+    def fill() -> Fill:
+        resolved = resolve_triggers(
+            position,
+            [candle],
+            _SLIPPAGE_COSTS,
+            stop_price=None if stop_price is None else Decimal(stop_price),
+            take_profit_price=None if take_profit_price is None else Decimal(take_profit_price),
+            entry_time=_SLIPPAGE_ENTRY_TIME,
+        )
+        assert resolved is not None
+        return resolved
+
+    return fill
+
+
+def _funding_liquidation_fill() -> Fill:
+    return liquidation_fill(
+        _slippage_position(PositionSide.LONG, "2.1"),
+        Decimal("2.10987654"),
+        datetime(2026, 1, 1, 8, tzinfo=UTC) + timedelta(milliseconds=1),
+        _SLIPPAGE_COSTS,
+    )
+
+
+_LONG = _slippage_position(PositionSide.LONG, "1.9")
+_SHORT = _slippage_position(PositionSide.SHORT, "2.8")
+
+# Each row records the amount its settled price implies. The model's amount, which the
+# record held before issue #104, is in the comment and differs on every row.
+_FILL_PATH_CASES = [
+    pytest.param(
+        _entry_fill(), "2.34685175", "4040.69", "4.73908286", id="market buy"
+    ),  # model 4.73908066
+    pytest.param(
+        _entry_fill(side=OrderSide.SELL, position_side=PositionSide.SHORT),
+        "2.34450607",
+        "4040.69",
+        "4.73908286",
+        id="market sell",
+    ),  # model 4.73908066
+    pytest.param(
+        _entry_fill(available_margin=Decimal("5000"), leverage=1),
+        "2.34685175",
+        "2128.81073439",
+        "2.49675438",
+        id="margin-truncated buy",
+    ),  # model 2.49675322
+    pytest.param(
+        _entry_fill(market_type=MarketType.SPOT),
+        "2.34685175",
+        "4040.69",
+        "4.73908286",
+        id="spot buy",
+    ),  # model 4.73908066
+    pytest.param(
+        _entry_fill(order_type=OrderType.STOP_MARKET, stop_price=2.3311),
+        "2.34802459",
+        "4040.69",
+        "9.47816572",
+        id="stop-market buy, gap",
+    ),  # model 9.47816131
+    pytest.param(
+        _trigger_fill(_LONG, _SLIPPAGE_TRIGGER, stop_price="2.29876543"),
+        "2.29761605",
+        "4040.69",
+        "4.64428827",
+        id="long stop, in bar",
+    ),  # model 4.64429924
+    pytest.param(
+        _trigger_fill(_SHORT, _SLIPPAGE_TRIGGER, stop_price="2.39876543"),
+        "2.39996481",
+        "4040.69",
+        "4.84632277",
+        id="short stop, in bar",
+    ),  # model 4.84633374
+    pytest.param(
+        _trigger_fill(_LONG, _SLIPPAGE_GAP_DOWN, stop_price="2.29876543"),
+        "2.28505832",
+        "4040.69",
+        "9.24247227",
+        id="long stop, gap",
+    ),  # model 9.24245478
+    pytest.param(
+        _trigger_fill(_LONG, _SLIPPAGE_TRIGGER, take_profit_price="2.39876543"),
+        "2.39756605",
+        "4040.69",
+        "4.84632277",
+        id="long target, in bar",
+    ),  # model 4.84633374
+    pytest.param(
+        _trigger_fill(_LONG, _SLIPPAGE_GAP_UP, take_profit_price="2.39876543"),
+        "2.39883334",
+        "4040.69",
+        "9.70262605",
+        id="long target, gap",
+    ),  # model 9.70264451
+    pytest.param(
+        _trigger_fill(_SHORT, _SLIPPAGE_TRIGGER, take_profit_price="2.29876543"),
+        "2.29991481",
+        "4040.69",
+        "4.64428827",
+        id="short target, in bar",
+    ),  # model 4.64429924
+    pytest.param(
+        _trigger_fill(_slippage_position(PositionSide.LONG, "2.29012345"), _SLIPPAGE_TRIGGER),
+        "2.28897839",
+        "4040.69",
+        "4.62683249",
+        id="liquidation, in bar",
+    ),  # model 4.62683946
+    pytest.param(
+        _funding_liquidation_fill,
+        "2.10882160",
+        "4040.69",
+        "4.26268551",
+        id="funding liquidation",
+    ),  # model 4.26267852
+]
+
+
+@pytest.mark.parametrize(("fill_of", "price", "quantity", "slippage"), _FILL_PATH_CASES)
+def test_every_fill_path_records_the_slippage_its_price_implies(
+    fill_of: Callable[[], Fill],
+    price: str,
+    quantity: str,
+    slippage: str,
+) -> None:
+    fill = fill_of()
+
+    assert fill.price == Decimal(price)
+    assert fill.quantity == Decimal(quantity)
+    assert fill.slippage == Decimal(slippage)
+    assert fill.slippage == quantize_amount(abs(fill.price - fill.reference_price) * fill.quantity)
+
+
+def test_a_price_too_low_to_move_records_no_slippage() -> None:
+    decision = make_candle(
+        0, open_price=0.00000894, high=0.0000091, low=0.0000088, close=0.00000894
+    )
+    next_bar = make_candle(
+        1, open_price=0.00000894, high=0.0000091, low=0.0000088, close=0.00000894
+    )
+    order = normalize_order(make_request(quantity=100_000_000.0), order_id="tiny-price")
+
+    fill = match(order, decision, [decision, next_bar], _SLIPPAGE_COSTS, "next_bar")
+
+    # The model asks for 0.447 here, but 0.00000894 * 0.0005 per unit is below half of the
+    # last price digit, so the price cannot move and nothing is charged.
+    assert fill.price == fill.reference_price == Decimal("0.00000894")
+    assert fill.slippage == Decimal("0")
+
+
+def test_a_half_unit_record_rounds_to_even() -> None:
+    price, quantity = Decimal("0.0001"), Decimal("2.5")
+    position = replace(
+        make_position(liquidation_price=Decimal("0.00005")),
+        quantity=quantity,
+        average_price=price,
+        total_cost=quantize_amount(quantity * price),
+        current_price=price,
+        leverage=1,
+        margin=quantize_amount(quantity * price),
+        entry_price=price,
+        mark_price=price,
+    )
+
+    fill = liquidation_fill(
+        position,
+        price,
+        datetime(2026, 1, 1, 8, tzinfo=UTC) + timedelta(milliseconds=1),
+        FakeCostModel(fixed_slippage=Decimal("0.0001")),
+    )
+
+    # One price unit on 2.5 units is 0.000000025, exactly half a unit; half-even rounding
+    # records 2 units.
+    assert fill.price == Decimal("0.00009999")
+    assert fill.slippage == Decimal("0.00000002")
+
+
+def test_an_off_grid_reference_records_from_the_stored_reference() -> None:
+    position = replace(
+        make_position(),
+        quantity=Decimal("4"),
+        total_cost=Decimal("400"),
+        margin=Decimal("40"),
+    )
+
+    fill = liquidation_fill(
+        position,
+        Decimal("1.000000004"),
+        datetime(2026, 1, 1, 8, tzinfo=UTC) + timedelta(milliseconds=1),
+        FakeCostModel(fixed_slippage=Decimal("0.0001")),
+    )
+
+    # Fill stores the reference on the 8-place grid, and the record uses that stored value:
+    # the unstored reference would record 0.00040002.
+    assert fill.reference_price == Decimal("1.00000000")
+    assert fill.price == Decimal("0.99990000")
+    assert fill.slippage == Decimal("0.00040000")
