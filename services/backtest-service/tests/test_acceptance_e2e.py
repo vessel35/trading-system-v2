@@ -82,6 +82,8 @@ def _connect(
         password=env["PGPASSWORD"],
         dbname=database,
         options="-c default_transaction_read_only=on",
+        autocommit=True,
+        prepare_threshold=None,
     )
 
 
