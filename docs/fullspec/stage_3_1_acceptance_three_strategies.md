@@ -542,7 +542,7 @@ skill에 더했다. 넷째, `facts series`는 이름과 고정 정의를 나열�
 보고"에 해당한다. 절차와 도구가 재료 부재 앞에서 어떻게 멈추는지, 그리고 능력 목록·규범·skill의 빈자리
 셋이 어디인지가 이 회차의 산출물이다.
 
-### 5.10 여덟째 전략: 볼린저 밴드 돌파(50, 1σ, 4h), 작성 Agent를 네 번 돌리고 아홉 번 실행한 회차 (2026-12-17 ~ 2026-12-20)
+### 5.10 여덟째 전략: 볼린저 밴드 돌파(50, 1σ, 4h), 작성 Agent를 열 번 돌리고 아홉 번 실행한 회차 (2026-12-17 ~ 2026-12-20)
 
 이 절은 이 저장소와 개발 데이터베이스에서 확인한 사실만 적는다. 수익성에 대한 결론은 쓰지 않는다. 결과는
 BTC, ETH, SOL, XRP 네 종목(USDT 무기한 선물)과 2022-01-01부터 2024-12-31까지, 2025-01-01부터
@@ -552,11 +552,13 @@ BTC, ETH, SOL, XRP 네 종목(USDT 무기한 선물)과 2022-01-01부터 2024-12
 닫히는지 보는 것이 목적이다. 입력은 문서 08(`docs/samples_for_strategy_agent/08.Bollinger_Band_Breakout_4h.md`,
 볼린저 밴드 돌파, 기간 50, 1σ, 4시간봉)이다. 문서의 1절부터 5절은 승인된 원문과 같다(sha256
 `4f129c9c13ca4ed9ab33e370f49223083bbe88ac3acf859acad7406c4f95598a`, 커밋 e9d0488과 앞부분이 같다). 6절과 7절은
-작성 Agent가 썼고 저는 한 글자도 고치지 않았다. 마지막 산출물(커밋 68eff63)과 지금 브랜치의 Agent 산출물은
-차이가 없다(`git diff`가 비어 있음).
+작성 Agent가 썼고 저는 한 글자도 고치지 않았다. 다섯째부터 열째 회차의 산출물은 문서 08의 6절과 7절, 모듈
+docstring만 바꿨다. 마지막 산출물(커밋 fabe0e6)의 모듈은 docstring을 뺀 AST가 68eff63과 같고(전략의 코드는 넷째
+회차 뒤로 바뀌지 않았다), 시험 파일과 등록 SQL은 바이트까지 같다.
 
 **작성 Agent를 몇 번 돌렸고 각각 무엇 때문이었나.** 새 general-purpose Agent(Opus 5.5, effort high, `author-strategy`
-절차)를 네 번 돌렸다. 산출물은 네 커밋이다.
+절차)를 열 번 돌렸다. 산출물은 열 커밋이다. 다섯째부터는 사용자가 회차마다 따로 승인했다(아래 "다섯째부터 열째
+회차").
 
 | 회차 | 커밋 | 돌린 까닭 | 이어진 Codex 충실도 검토 |
 |---|---|---|---|
@@ -564,6 +566,34 @@ BTC, ETH, SOL, XRP 네 종목(USDT 무기한 선물)과 2022-01-01부터 2024-12
 | 2 | 06d2fe5 | 합성 실행이 선언한 시간대로 돌게 고친 뒤 그 지적만 주고 다시 돌렸다. | Blocking 2 |
 | 3 | cc40e47 | 위 검토의 지적 둘을 고치게 했다. | Blocking 5 |
 | 4 | 68eff63 | 사용자가 한 번만 더 돌리라고 정했다(2026-12-17). 위 검토의 지적 다섯을 고치게 했고, 승인된 다섯 행에 승인 문구를 적었다. | Blocking 0 |
+| 5 | 681b5b9 | 첫 검산이 차이 기록표의 빈자리 둘을 찾았고, 검산 절차는 이것을 "표의 실패이고 author-strategy로 돌아가는 일"로 센다. 사용자가 이 둘만 고치라고 정했다(2026-12-20). | Blocking 1 |
+| 6 | 0a119e4 | 위 검토의 지적을 표의 문구만 고치게 했다. 사용자가 원문 "손절이 먼저다"의 읽기를 정했다. | Blocking 2(하나는 비교 구간의 오류) |
+| 7 | f488262 | 위 검토의 지적 둘(20번 행, 22번 행)만 고치게 하고 글쓰기 규칙을 더했다. | Blocking 1 |
+| 8 | 0fb982b | 위 검토의 지적 둘(20번 행의 한 문장, 19번 행의 참조 이름)만 고치게 했다. | Blocking 0 |
+| 9 | 1874155 | 위 검토의 Non-blocking 하나(20번 행의 한 문장)만 고치게 했다. | Blocking 0 |
+| 10 | fabe0e6 | 다시 한 검산의 지적 하나(20번 행의 한 문장)만 고치게 했다. | Blocking 0 |
+
+**다섯째부터 열째 회차.** 첫 검산(위 "검산" 절의 보고 `verify-seg2.md`)은 12절 1번(표 20행의 영향 서술이 비어 있음)과 2번(표 21행에
+표에 없는 예외 열 건)을 찾았고, `verify-strategy` 절차에 따라 이것을 **"표의 실패이고 author-strategy로 돌아가는 일"**로 판정했다. 차이가
+표에 없으면 표가 비어 있는 것이고 고치는 일은 작성 Agent의 몫이기 때문이다. 사용자는 2026-12-20에 아래 결정을 차례로 내렸다.
+
+| 순서 | 사용자 결정(2026-12-20) | 그때 바뀐 것 |
+|---|---|---|
+| 1 | 다섯째 회차 한 번을 승인했다(여섯째는 승인하지 않음). 차이 기록표의 위 두 빈자리만 고친다. | 20번 행에 재진입이 사라지는 영향을 더했고, 21번 행을 판단 봉 안의 경우로 좁혔으며, 앞 봉 마감에 정해진 신호 청산이 이미 손절가를 넘은 시가에 체결되는 경우를 새 22번 행(종류 "플랫폼 고정")으로 더했다. |
+| 2 | 여섯째 회차를 승인했다(일곱째는 승인하지 않음). 표의 문구만 고친다. 원문 "한 봉에서 손절과 신호 청산이 함께 걸리면 손절이 먼저다"는 **같은 봉 안에서 둘이 함께 걸린 경우만** 뜻하고, 앞 봉 마감에 정해져 다음 봉 시가에 체결되는 신호 청산에는 적용되지 않는다. 그래서 22번 행은 "플랫폼 고정"이고 승인이 필요 없다. | 22번 행의 시각 주장과 `step_open` 순서, 기본값의 한정, +14.57R이 비용 전 값(`r_gross`)이고 비용 반영 값(`r_net`)이 +13.08R이라는 것, 다음 봉이 이어져 있을 때라는 조건. |
+| 3 | 일곱째 회차를 승인했다(여덟째는 승인하지 않음). 20번 행과 22번 행만 고친다. 글쓰기 규칙을 더했다: "Engine의 동작 가운데 문서 6.3절의 다른 행이 이미 설명한 것은 다시 풀어 쓰지 말고 그 행을 가리킨다. 설정 이름과 기본값은 차이를 말하는 데 꼭 필요할 때만 적는다." | 20번 행의 강제 청산 문장, 22번 행의 슬리피지 기준. 작성 Agent가 6.3절 행을 가리키는 쪽으로 글을 줄였다. |
+| 4 | 여덟째 회차를 승인했다(아홉째는 승인하지 않음). 두 곳만 고친다(20번 행의 강제 청산 문장, 19번 행이 가리키는 6.3절 행 이름). 22번 행의 중복 서술은 그대로 둔다. | 20번 행의 문장 하나, 19번 행의 참조 이름. |
+| 5 | 아홉째 회차를 승인했다(열째는 승인하지 않음). 20번 행의 문장 하나만 고친다. 멈추는 조건을 한 가지 경우에 한해 풀었다. 아홉째 산출물의 확인이 Blocking 0이고 바뀐 문장에 사실 오류 지적이 없으면, 손대지 않은 문장에 대한 Non-blocking 지적은 사실 오류로 표시된 것이라도 멈추지 않고 이 절의 "검토하고 그대로 둔 항목"에 원문 그대로 적는다. | 20번 행의 문장 하나(funding 정산 조건). |
+| 6 | 열째 회차를 승인했다(열한째는 승인하지 않음). 다시 한 검산의 (c)절 1번만 고친다. 나머지 지적은 고치지 않고 그대로 둔다(나중에 고친다는 뜻이 아니라 고칠 필요가 없다는 판단이다). 열째 산출물의 Codex 확인이 Blocking 0이고 바뀐 문장에 사실 오류 지적이 없으면 표는 완료이고 검산은 다시 하지 않는다. | 20번 행의 문장 하나("손익이 약 -1R과 다르다"를 16건의 실측으로 바꿈). |
+
+**작성 Agent의 규칙 위반 하나.** 일곱째 회차의 Agent가 "git 조작 없음" 규칙을 어기고 읽기 전용 git 명령 둘(`git diff --stat`, `git show HEAD:<파일>`)을
+범위 확인에 썼다고 보고했다. 쓰기와 스테이징은 없었다고 했고, 저는 작업 트리(`git status`)와 커밋을 직접 확인해 범위 밖의 변경이 없음을 확인했다.
+이후 여덟째부터 열째 회차의 지시문에는 읽기 전용 git 명령도 쓰지 말라고 분명히 적었고, 범위 확인은 제가 했다. 이 규칙 위반으로 산출물이 바뀐 것은 없다.
+
+**다섯째부터 열째 산출물을 제가 확인한 방법.** 산출물마다 (1) 그대로 커밋했다. (2) 모듈은 docstring을 뺀 AST가 앞 산출물과 같은지, 문서는 1절부터 6절(바뀐
+회차에서는 6절을 뺀 나머지)이 바이트까지 같은지, 두 표가 39행이고 종류와 순서가 같고 승인 문구가 5, 17, 20, 30, 31번 행에만 있는지, 바뀐 행이 허용된
+행뿐인지 문장 단위로 견줬다. (3) QA와 `author_check` 9단계와 표본 내 BTC 해시를 다시 확인했다. (4) Codex 확인을 한 번 받았다. 모든 회차에서 해시는
+`51c41fa4715bf13b5fda722e0baf565ff45ab6fb895cb9aed8b55505f84b15a8`로 같았다.
 
 **6단계의 1시간봉 고정이 드러난 경위.** 회차 1에서 `author_check`의 6단계(`synthetic_dry_run.py`)가 모든
 전략을 1시간봉으로 돌렸다. Agent는 전략이 4시간봉만 지원한다고 선언한 채 1시간봉으로 선언을 바꿔 통과시키지
@@ -612,8 +642,27 @@ cd services/trading-plugins && ../../.venv/bin/python <scratch>/repro_read_input
 | warm-up 능력 항목의 코드 확인 | 0 |
 | 전략의 충실도와 코드 리뷰(xhigh) | Agent 산출물 2회차 뒤 2, 3회차 뒤 5, 4회차 뒤 0 |
 | main(#104) 병합 확인 | 0 |
+| 다섯째 산출물(681b5b9)의 확인(xhigh) | 1 |
+| 여섯째 산출물(0a119e4)의 확인(xhigh) | 2(하나는 비교 구간에 다른 커밋이 끼어 생긴 것이고 표의 문제가 아님) |
+| 일곱째 산출물(f488262)의 확인(xhigh) | 1 |
+| 여덟째 산출물(0fb982b)의 확인(xhigh) | 0 |
+| 아홉째 산출물(1874155)의 확인(xhigh) | 0 |
+| 열째 산출물(fabe0e6)의 확인(xhigh) | 0 |
 
 main(#106) 병합은 충돌이 `.claude/OBJECTIVE.md` 하나뿐이라 지시에 따라 Codex 확인을 하지 않았다.
+
+다섯째부터 열째 산출물의 Codex 확인은 모두 `gpt-6.2-sol`, reasoning effort xhigh이고 마지막 줄이 "Blocking count: N"이다. 출력은
+작업 폴더에 둔 `codex-seg3.txt`부터 `codex-seg8.txt`다. 회차별로 지적을 요약하면 아래와 같다. 원문은 이 절 끝의 "검토하고 그대로 둔
+항목"에 있다.
+
+| 산출물 | Blocking | Non-blocking |
+|---|---|---|
+| 다섯째(681b5b9) | 1: 새 22번 행이 "거래의 수, 방향, 시각은 바뀌지 않는다"고 적었지만 Engine은 신호 청산을 봉 시작 1ms 뒤에, 손절을 봉 마감에 기록한다. 시각 주장이 틀렸다. | 3: `step_open` 순서가 덜 적혀 있고 기본값을 실행 기본값이라고 한정하지 않았다. +14.57R이 비용 전 값이라는 표시와 "다음 봉이 이어져 있을 때"의 한정이 없었다. 22번 행의 종류 "플랫폼 고정"은 방어할 수 있다는 판단(§2.3이 대기 중인 청산에도 손절 우선을 뜻하면 승인이 필요하다는 조건부). |
+| 여섯째(0a119e4) | 2: 20번 행이 자료 공백과 실행 끝의 강제 청산을 잘못된 가지에 넣었다(전략이 `HOLD`를 내도 닫힌다. 사실 오류). 나머지 하나는 제가 Codex에 준 비교 구간에 `.claude/OBJECTIVE.md`를 바꾼 커밋이 끼어 생긴 것이고 표의 문제가 아니다. | 1: 22번 행이 `exit_slippage_rate`를 항상 적용되는 것처럼 적었다(고정 비율 모드에서만 기준이다. 사실 오류). |
+| 일곱째(f488262) | 1: 20번 행이 강제 청산 가격을 체결 봉의 종가로 적었다(종가는 기준 가격이고 체결가에는 슬리피지가 붙으며 기록은 종가 1ms 뒤다. 사실 오류). | 2: 19번 행이 6.3절의 옛 행 이름 "손절의 체결 가격"을 가리켰다(실제 이름은 "손절의 체결 가격과 시각". 사실 오류, 앞 회차부터 있던 것). 22번 행이 6.3절에 있는 내용을 다시 적었다(사실 오류 아님). |
+| 여덟째(0fb982b) | 0 | 1: 20번 행의 앞부터 있던 문장 "체결 봉 안에서 손절가에 닿은 포지션도 그 봉 마감에 포지션을 가진 채 전략에 넘겨진다"가 funding으로 증거금이 소진된 경우를 빼놓았다(사실 오류 표시, 앞부터 있던 문장). |
+| 아홉째(1874155) | 0 | 2: 체결 봉에서 포지션이 살아 있다고 한정 없이 말하는 앞 문장들(14번, 15번, 20번 행과 6.3절의 "한 봉 안의 순서")(사실 오류 표시, 앞부터 있던 문장). 새 문장의 funding 인용이 소진에서 강제청산으로 이어지는 규칙을 직접 적지 않는다(사실 오류 아님). |
+| 열째(fabe0e6) | 0 | 1: 20번 행에서 계속 열려 있는 포지션이 나중 funding 정산으로 증거금이 소진돼 `LIQUIDATION`으로 닫힐 수 있다는 것이 빠졌다(사실 오류 표시, 앞부터 있던 문장, 16건의 결과에는 영향이 없다고 적혀 있음). |
 
 **도구가 잡은 것과 잡지 못한 것.** 잡은 것: 합성 실행의 시간대 고정(`author_check` 6단계가 4시간봉 전략에서 실패),
 능력 목록에 없는 규칙 넷(Agent가 보고), scaffold의 `read_inputs`(Agent가 공통 규범 시험으로 확인), 체결가 기록과
@@ -634,7 +683,9 @@ M37c는 알려진 한계로 못 잡았으며 M33은 파괴 자체가 유효하�
 77 통과다. `ruff check`와 `ruff format --check`는 깨끗하고, mypy는 core-lib, backtest-service, trading-plugins,
 web-api, signal-service에서 모두 통과했다. `apps/web`의 `npm test`는 139 통과, `npm run typecheck`는 통과다.
 `python -m backtest_service.author_check bollinger-band-breakout`은 9단계 모두 passed이고 9단계(통합 시험)까지
-돌았다. 모두 종료 코드 0이다.
+돌았다. 모두 종료 코드 0이다. 열째 산출물(fabe0e6) 뒤에도 같은 여섯 명령을 다시 돌렸고 결과가 같다(2,925 통과, 65 건너뜀,
+`scripts/research/tests` 77 통과, ruff 두 명령 깨끗, trading-plugins mypy 통과, `author_check` 9단계 통과, 종료 코드 모두 0).
+표본 내 BTC의 해시는 DB에 쓰지 않고 다시 돌려 다섯째부터 열째 산출물 뒤에도 `51c41fa4...84b15a8`로 그대로임을 확인했다.
 
 **실행(아홉 번).** 등록 SQL(`init-scripts/signal-service/20261216/01-register-bollinger-band-breakout.sql`)을 개발
 `signal_db`에 적용해 `strategy_registry`가 7행에서 8행이 됐다. 실행 조건은 모든 실행이 같다. 4시간봉, 자본 10,000,
@@ -660,6 +711,12 @@ web-api, signal-service에서 모두 통과했다. `apps/web`의 `npm test`는 1
 표본 외 기간은 2025-01-01부터 2026-12-04 00:00(UTC)까지이고 마지막 봉은 2026-12-03 20:00에 열린 봉이다. 행 1부터 4의
 해시는 병합한 코드(f5c0d82)에서 데이터베이스에 쓰지 않고 `runner._engine`과 메모리 catalog로 다시 돌려 저장된
 해시와 같음을 확인했다. 행 6의 해시는 관리자가 #106 병합 전에 쓰지 않고 돌려 본 값(b60bc6f0...)과 같다.
+
+**청산 이유별 거래 수.** 아홉 실행의 Evidence `TRADE.exit_reason`을 제가 읽기 전용으로 세었다. 행 1 BTC 표본 내는
+`SIGNAL_EXIT` 116, `STOP_LOSS` 49, 행 2 ETH는 110과 52, 행 3 SOL은 103, 40과 `END_OF_DATA` 1, 행 4 XRP는 119, 53과
+`END_OF_DATA` 1, 행 5(행 1의 반복)는 행 1과 같다. 표본 외는 행 6 BTC가 79, 40과 `END_OF_DATA` 1, 행 7 ETH가 79, 32와
+`END_OF_DATA` 1, 행 8 SOL이 75와 32, 행 9 XRP가 73, 36과 `END_OF_DATA` 1이다. 반복을 한 번만 세면 여덟 실행의 1,093건이
+`SIGNAL_EXIT` 754, `STOP_LOSS` 334, `END_OF_DATA` 5다. 강제청산(`LIQUIDATION`)과 `DATA_GAP`은 한 건도 없다.
 
 **지원 대상 제외 기준(#104).** 실행에 쓴 4시간봉의 저가 최솟값은 아래이고 모두 0.001 USDT보다 크다. 기준은 1분봉 저가의
 최솟값이고 4시간봉 저가의 최솟값은 1분봉 저가의 최솟값 이상이라 이 표는 1분봉 값을 직접 본 것이 아니다. 가격이 0.001보다
@@ -715,9 +772,9 @@ BTC 120·120(119), ETH 113·112(111), SOL 107·107(107), XRP 111·110(110)이다
 1분봉에서 4시간봉으로 직접 묶어 만든 것의 해시가 아홉 실행의 `SOURCE_DATA_SNAPSHOT`과 같고, 지표 시리즈와 판단과 체결가·
 수수료·slippage·funding 정산·카탈로그 값을 문서의 규칙으로 따로 계산해 Evidence와 맞췄다(표본 내 BTC 165건 전부, 판단 6,576개
 전부 일치. 행 5는 행 1과 22개 표 56,759행이 식별자와 시각을 빼고 같음). 문서 7절의 차이 기록표 38행도 행마다 판정을 적었다.
-기록해 둘 발견은 다음과 같다. (1) 표 20행(체결 봉에서 손절을 검사하지 않음)의 영향이 표에 적힌 것보다 크다. 표본 내 BTC에서
+이 검산은 작성 Agent의 넷째 산출물(68eff63)의 표를 본 것이다. 기록해 둘 발견은 다음과 같다. (1) 표 20행(체결 봉에서 손절을 검사하지 않음)의 영향이 표에 적힌 것보다 크다. 표본 내 BTC에서
 문서대로면 손절됐을 거래가 신호 청산으로 닫히며 같은 봉의 반대 방향 진입이 사라졌고, 이것이 연구의 +14.57R 거래(위
-비교의 BTC 2024-02-26 연구에만 있는 거래)를 놓친 일이다. 이것이 BTC 표본 내 평균 R이 문서의 0.2114보다 낮은 0.1145인
+비교의 BTC 2024-02-26 연구에만 있는 거래. 비용을 빼기 전 값(`r_gross`)이고 연구 파일의 비용 반영 값(`r_net`)은 +13.08R이다)를 놓친 일이다. 이것이 BTC 표본 내 평균 R이 문서의 0.2114보다 낮은 0.1145인
 가장 큰 이유로 보인다(나머지 일곱 구간은 문서와 0.009R 안). (2) 21행(손절이 신호 청산보다 먼저)에는 표에 없는 예외가 열 건
 있다. 이전 봉 마감에 정해 둔 신호 청산이 이미 손절가를 넘은 시가에서 체결되어 `SIGNAL_EXIT`과 보통 slippage로 기록된 것이다.
 손절로 읽으면 slippage가 두 배라 합계 약 4.04 USDT가 달라진다. 플랫폼의 순서는 연구 계획 919행과 같고 코드 결함이 아니라
@@ -725,10 +782,116 @@ BTC 120·120(119), ETH 113·112(111), SOL 107·107(107), XRP 111·110(110)이다
 (상대 차이 최대 4.4e-7). 일부는 수량 단위까지 재현하지 못했다. (4) RSI 필터는 어느 실행에서도 돌파를 막지 않아 그 분기는 구현
 자체의 단위 시험으로만 보인다. (5) 행 3의 마지막 봉은 `DECISION`에 `skip`(`end_of_data`)으로 남고 `SIGNAL`에는 청산 신호가 있다.
 포지션은 어느 쪽이든 같은 종가에서 닫혔다. 확인하지 못한 것: 사용자 승인 자체, Evidence 해시 알고리즘의 재계산, 연구 문서의 R
-수치의 재현, 실행에서 일어나지 않은 경로(현물, `DATA_GAP`, 청산, 레버리지 한도 도달). 한계: 검산이 문서 해석과 구현 읽기를
+수치의 재현, 실행에서 일어나지 않은 경로(현물, `DATA_GAP`, 청산, 레버리지 한도 도달). 이 검산의 13절(확인하지 못한 것)에서 앞 판에
+빠졌던 둘을 수치와 함께 적는다. 첫째, SOL과 XRP의 진입 수량이 정책 요청 수량보다 작은 거래(표본 내 SOL 144건 중 47건, XRP 173건 중
+86건이고 표본 외 SOL 40건, XRP 51건)에서 검산이 세운 가설(위험 예산을 반올림한 손절 거리로 나눈 값으로 수량을 자른다)로 수량을 단위까지
+재현한 것은 표본 내 SOL 144건 중 135건, XRP 173건 중 92건이고, 재현하지 못한 것이 SOL 9건과 XRP 81건이다. 표본 외 SOL과 XRP는 이
+가설을 시험하지 않았다. 효과는 포지션 크기의 5e-7 아래다. 둘째, 아홉 실행 모두 카탈로그의 `gate_verdict`가 `not_promotable`이고
+`gate_passed`가 거짓, `envelope_result`가 `warning`, `decision_route`가 `retest`다. 검산은 이 경고의 원인을 진단하지 않았다. 표본 외 BTC의
+payoff 2.5506이 프로파일 하한 2.6 밑이라는 것만 확인했고 나머지 실행의 원인은 모른다. 저는 이 회차에서 원인을 따로 진단하지 않았다. 한계: 검산이 문서 해석과 구현 읽기를
 한 세션이 했으므로 같은 해석을 공유했을 수 있고, 독립 관문은 교차 모델 코드 리뷰다.
 
-**회차의 판정.** 절차와 도구는 글 한 편에서 아홉 번의 통과한 실행까지 닫혔다. 닫히는 동안 도구가 드러낸 빈자리는 합성 실행의
+**다시 한 검산(`verify-strategy`, 새 general-purpose Agent, Sonnet 5.5, effort xhigh).** 첫 검산의 두 발견(표 20행의 영향, 표 21행의
+예외)을 고친 표가 닫혔는지 보려고 같은 절차의 5번(선언과 현실)과 6번(차이 기록표 행별 판정과 docstring 대조)만 다시 했다. 대상은 아홉째
+산출물(1874155)의 표이고, 앞 검산의 발견과 Codex의 지적, 바뀐 행, 글쓰기 규칙을 알려 주지 않았다. 저장된 아홉 실행의 Evidence를 그대로 썼고 새
+실행은 하지 않았다. 보고는 작업 폴더의 `verify-seg7.md`다. 종합 판정 원문은 아래다.
+
+```text
+## Overall verdict
+
+Check 5 passes: the declaration (required indicators, min_history 1, timeframe 4h, profile, money-management support and defaults), the registration SQL, the dev `signal_db` registry row, the catalog rows of all nine runs and the Evidence agree with the code and with each other. Check 6: all 39 rows have the correct kind, all stated platform behaviours are true where I could test them (every capability id exists and says what the row uses it for; every 6.1 and 6.3 pointer names a row that exists), the numbers in rows 5, 20, 22, 30, 31 recompute, approval text sits exactly on rows 5, 17, 20, 30 and 31 in the document and in the docstring, kinds, row count and row order are identical in document and docstring, and the ninth commit changed exactly one sentence of row 20 (document and docstring) and nothing else. I found no false factual sentence in rows 19, 22 or in the sentence the ninth run changed. I found one overgeneralised sentence in row 20 (untouched this run), one unreproducible-at-HEAD pointer in row 5, a few places where the docstring leaves out something the document says, and one effect (the time at which a stop that was gap-filled at the open is recorded) that is described in 6.3 but not in row 19. Details are in sections (c) and (d). Because one session did both the interpretation and the check, any misreading shared by the table author and by me (for example of what "차이 없음" is supposed to cover) would not show up here; the numbers were recomputed from candles and Evidence, not from the table.
+```
+
+행별로는 39행 모두 종류가 맞고, 표가 말하는 플랫폼 동작은 시험할 수 있는 곳에서 모두 사실이었다. 13건의 연구 거래 차이는 모두 표로 설명된다(12건은 20번
+행, 1건은 17번 행). 22번 행은 열 건과 4.0352 USDT를 다시 세어 같았다. 이 검산 뒤에 열째 회차가 20번 행의 한 문장만 바꿨다. **사용자 결정에 따라
+열째 회차 뒤에는 검산을 다시 하지 않았고 Codex 확인만 받았다.** 따라서 이 검산이 본 표와 마지막 표는 20번 행의 그 한 문장만 다르다.
+
+검산 보고 (c)절(표의 틀리거나 불완전한 문장과 표에 없는 차이)의 원문 전부는 아래다.
+
+```text
+## (c) Differences not in the table, and sentences that are false or incomplete
+
+Severity is my judgement. Nothing was edited.
+
+1. Row 20, overgeneral (Low to Medium). Sentence, document line 279 and the same words in the docstring: "그래서 그 거래의 손익은 원문대로 손절됐을 때의 약 −1R과 다르다(더 큰 손실도, 더 작은 손실이나 이익도 될 수 있다)." Evidence: of the 16 trades that research stopped on their entry bar, the engine R multiples are -2.137, -1.935, -1.039, -1.028, -1.244, -1.057, -0.818, -1.547, -1.051, -1.260, -1.150, -1.427, -0.824, -1.466, -1.325, -1.134 against research net R of about -1.03 to -1.09. Six of the 16 are within 0.06R of the research value (XRP in-sample 2022-12-14, ETH in-sample 2022-07-14, BTC in-sample 2024-08-14, XRP in-sample 2023-10-04, BTC out-of-sample 2026-10-13, XRP out-of-sample 2026-04-27: differences 0.001, 0.001, 0.002, 0.008, 0.056, 0.050); the other ten differ by 0.19R to 1.09R. All 16 are losses; none of the 16 became a profit. So the main clause "다르다" is not true for every such trade (the parenthesis says "can", the main clause does not). The sentence was not touched by the ninth run.
+2. Row 5, pointer not reproducible at HEAD (Low). Sentence: "앞 회차 Engine 시험의 합성 경로에서 첫 판단 봉의 값은 앞 이력 60봉이면 RSI 34.8597과 ATR 2.31643, 51봉이면 RSI 35.4023과 ATR 2.30826이다". The numbers are true on the test path of commit `86fe3c4` (seed 20261216, price 100). The current test `services/backtest-service/tests/test_bollinger_band_breakout_engine.py` (seed 20261308, price 20,000) gives RSI 51.05 and 51.78 and ATR 391.10 and 394.17, and the four figures appear nowhere else in the repository. The sentence says "앞 회차", which is honest, but a reader of HEAD cannot reproduce it. In the same row, "(합성 경로에서 51봉으로 데운 상태만 돌파로 판정하는 종가를 재현했다)": I could not check the author's specific close; I reproduced the mechanism only (item 13).
+3. Row 5, cause only partly named (Low). Sentence: "중심선을 앞 봉들의 종가를 더하고 빼는 누적 합으로 계산하므로 중심선과 밴드의 부동소수 끝자리가 데운 이력에 따라 다를 수 있고". The band half-width (population standard deviation, add-and-remove moments in `_RollingPopulationStdev`) also depends on history; the indicator standard section 3.13 says both. The sentence names the running sum only. The conclusion is true.
+4. Rows 9 to 11 and row 2 (Info). The RSI branch, the equality-at-middle case and the trend start value 0 are not exercised by any of the nine runs (RSI never blocked an entry; trend never 0 after warm-up; no close equal to the middle). The rows are right per code and unit tests, not per Evidence.
+5. Row 19, effect not stated in the row (Low). Row 19 says "차이 없음" for 「봉의 시가가 이미 손절가를 넘어 있으면 시가에서 청산한다」. The price rule is the same, but the engine records such a stop at the close of the bar whose open was beyond the stop, not at the open: BTC out-of-sample trade 111, bar 2026-10-13 04:00 opens at 83299.9 (above the 83221.63 stop of the short), exit recorded 08:00:00.000. The document says this in 6.3 ("손절의 체결 가격과 시각" row) and, for funding, in row 31 ("시가에서 손절된 경우에도 정산"), and for the counterfactual in row 22, but row 19 itself only points to the 6.3 row. Research has no gap-filled stop in this combination (all 347 research STOP trades, 200 in-sample and 147 out-of-sample, are INTRABAR with gap flag false), so the difference never decided a compared trade.
+6. Row 30 docstring bullet (Low). The document's basis ends "8시간이 아닌 간격으로 기록된 funding 행(연구 계획 1절의 SOL 2022-11 예)과 측정값이 빠진 경계에서 결과가 갈린다"; the docstring bullet drops this sentence, so the docstring row 30 states the mechanism but not where results diverge. Rows 17, 20, 22, 31 keep their effect sentences in the docstring.
+7. Row 32, unmarked elision inside a quotation (Info). 「거래당 위험: 결과를 R로 셌다. 계좌 기준 참고 분석은 시작 자본의 1%」 omits "(손절 거리 한 칸의 손익)" and cuts before "를 거래당 위험으로 고정했다(복리 없음)". The omitted "(복리 없음)" is what the row's own sentence "플랫폼은 복리로 자기자본에 비율을 곱하고" refers to, so no meaning is lost.
+8. Row 1 docstring wording (Info). Docstring: "지표 표준 3.13절과 3.10절이며 연구가 쓴 함수와 같다". Document: "연구 계획 6.2절이 같은 정의를 썼다". The research used the batch function `bollinger_bands`; the platform series is `BollingerBreakoutState`, which the code comment says is built from the same two primitives in the same order. "같은 정의" is exact; "같은 함수" is slightly stronger.
+9. Docstring omissions of capability ids (Info): row 7 `run.decision_trigger`, row 12 `run.concurrent_directional_positions`.
+10. Unlisted platform behaviours not hit by any run (Info; not differences from the document in the nine runs): rejection of an entry whose required leverage exceeds the cap or whose liquidation precedes the stop or whose stop would be non-positive (row 33 and 34 name the cap and the liquidation rejection; the non-positive stop rule is only in the policy code); a strategy decision on the last bar is recorded as a skip (`end_of_data`), which happened once (SOL in-sample, final bar) and is described in 6.3.
+11. Nothing else found that the table fails to list. In particular all 13 differences between engine and research trades are covered (12 by row 20, 1 by row 17), and every number the table gives for the funding, slippage, fee and quantity rules matched.
+```
+
+검산 보고 (d)절(확인하지 못한 것)의 원문은 아래다.
+
+```text
+## (d) What I could not check
+
+1. The approval itself ("승인: 2026-12-17, 사용자") is a statement about a human decision outside the repository; I checked only that the text sits on the five rows and no others (it does, in document and docstring), and that the Segment 4 decision about row 22 in `.claude/OBJECTIVE.md` reads as the row says.
+2. No spot run, no DATA_GAP, no liquidation, no leverage above 1, no entry rejection by the platform, no row with trend 0, no RSI-blocked entry, and no close equal to the middle exist in the nine runs. Rows 10, 25, 33, 34 (rejection path), 36 (DATA_GAP part) and the 6.3 sentence about funding exhaustion at a fill bar rest on code, capability text and unit tests I read, not on Evidence. I did not run any unit test (the pytest cache write would touch the repository).
+3. The author's own "recreated close" in row 5 (item 13 reproduces the mechanism only), and the figures in row 5 at HEAD (reproduced only at commit `86fe3c4`).
+4. The screen behaviour in row 16 ("화면의 처음 값"): I verified the web-api default the screen reads, not the screen (no screen operation allowed).
+5. The Evidence hash algorithm; I compared stored hashes between catalog, Evidence and records.md (equal; rows 1 and 5 equal) but did not recompute them.
+6. Research figures beyond those recomputed above (the R figures for BTC 2024-02-26 and the section 4 means were recomputed from the trades files; the research plan statements were read, not rerun).
+7. The registration SQL was compared with the registry row and with the code declaration through `facts`; applying it is outside this pass.
+8. Shared-interpretation limit (skill requirement): one session did both the reading of the document and the checking. If the table author and I read the same source sentence the same wrong way (for example what 「진입한 봉부터 확인한다」 or 「한 봉에서」 covers), the recomputation would agree with the table and still miss it. The Evidence-based recomputations (items 1 to 12) do not depend on how I read the table, only on how I read the document rules for the replay, which is the same reading the table uses.
+```
+
+**검토하고 그대로 둔 항목.** 아래는 사용자가 2026-12-20에 "고칠 필요가 없다"고 판단한 항목과 그 까닭이다. 지적 원문은 이 표 밑에 둔다.
+
+| 항목 | 출처 | 사용자가 정한 까닭 |
+|---|---|---|
+| 14번, 15번, 20번 행과 6.3절의 문장들에 funding 강제청산 예외가 없음 | Codex 아홉째 확인, Non-blocking, 사실 오류 표시 | 예외는 20번 행과 능력 항목 `costs.funding_settlement`에 이미 적혀 있고 아홉 실행에서 강제청산은 0건이다(위 "청산 이유별 거래 수"). 문장마다 예외를 되풀이하지 않는 쪽이 글쓰기 규칙에 맞다. |
+| 5번 행의 RSI, ATR 수치가 이전 커밋 86fe3c4의 시험에서만 재현됨 | 검산 (c)절 2번 | 문장이 "앞 회차"라고 밝히고 있어 사실과 어긋나지 않는다. |
+| 19번 행이 시가에서 손절된 경우의 기록 시각 차이를 6.3절로만 가리킴 | 검산 (c)절 5번 | 글쓰기 규칙대로 쓴 것이다. |
+| docstring이 문서보다 덜 적은 곳 | 검산 (c)절 6번, 8번, 9번 | docstring은 문서 표를 줄여 옮긴 사본이고 행, 종류, 순서는 같다. |
+| 검산 (c)절의 나머지(3번, 4번, 7번, 10번) | 검산 (c)절 | 검산이 Low 또는 Info로 평가했고 결론이나 결과를 바꾸지 않는다. |
+| 22번 행이 6.3절에 있는 내용을 다시 적음 | Codex 일곱째 확인, 사실 오류 아님 | 6구간 결정대로 둔다(표현 제안이고 사실 오류가 아니다). |
+| 20번 행에서 계속 열려 있는 포지션이 나중 funding 정산으로 `LIQUIDATION`으로 닫힐 수 있다는 것이 빠짐 | Codex 열째 확인, Non-blocking, 사실 오류 표시 | **사용자 판단을 받지 않은 항목.** 열째 확인에서 새로 나왔고 앞부터 있던 문장에 대한 것이라 끝나는 조건에 따라 멈추지 않고 여기에 적는다. 16건의 결과에는 영향이 없다고 Codex도 적었다. 아홉 실행에서 강제청산은 0건이다. |
+
+Codex 지적 원문(여덟째, 아홉째, 열째 산출물의 확인에서 앞부터 있던 문장에 대한 것).
+
+```text
+**Non-blocking — Row 20, position state at the fill-bar strategy call. Factual error in table text: yes, pre-existing.**
+
+> 체결 봉 안에서 손절가에 닿은 포지션도 그 봉 마감에 포지션을 가진 채 전략에 넘겨진다
+
+Qualify this claim in both tables to positions that survive funding settlement. The Engine skips the fill-bar price-stop check, but funding can exhaust isolated margin before `step_close` calls the strategy. In that case the strategy receives no position. The new forced-close sentence correctly applies to positions still open after the bar. [Document row 20](/Users/vincent/Projects/trading-system-v2/docs/samples_for_strategy_agent/08.Bollinger_Band_Breakout_4h.md:279) · [Docstring row 20](/Users/vincent/Projects/trading-system-v2/services/trading-plugins/trading_plugins/strategies/bollinger_band_breakout.py:63) · [Funding liquidation](/Users/vincent/Projects/trading-system-v2/services/backtest-service/backtest_service/engine/engine.py:1890)
+```
+
+```text
+**Non-blocking — Unqualified fill-bar survival. Factual error in table text. Older wording.**
+
+> 체결 봉 안에서 손절에 닿아도 그 봉에서는 닫히지 않고, 포지션은 그 뒤 다른 보유 포지션과 같은 규칙으로 닫힌다.
+
+The older rationale in document row 20 still rules out a fill-bar close categorically. Row 15 in both copies and §6.3’s `한 봉 안의 순서` also state that the fill-bar strategy call receives an open position without qualifying it. The older re-entry explanations in rows 14 and 20 likewise apply only if the position survived funding. [Document row 20](/Users/vincent/Projects/trading-system-v2/docs/samples_for_strategy_agent/08.Bollinger_Band_Breakout_4h.md:279) · [Document row 15](/Users/vincent/Projects/trading-system-v2/docs/samples_for_strategy_agent/08.Bollinger_Band_Breakout_4h.md:274) · [Docstring row 15](/Users/vincent/Projects/trading-system-v2/services/trading_plugins/strategies/bollinger_band_breakout.py:49) · [§6.3 ordering](/Users/vincent/Projects/trading-system-v2/docs/samples_for_strategy_agent/08.Bollinger_Band_Breakout_4h.md:219)
+```
+
+```text
+**Non-blocking — Funding citation coverage. No factual error in table text. Changed sentence.** The new `funding 정산` pointer supports when settlement runs. The row leaves the exhaustion-to-liquidation rule implicit through its cited `costs.funding_settlement` capability, which states it explicitly. [Funding row](/Users/vincent/Projects/trading-system-v2/docs/samples_for_strategy_agent/08.Bollinger_Band_Breakout_4h.md:230) · [Funding capability](/Users/vincent/Projects/trading-system-v2/services/core-lib/core_lib/capabilities.py:485)
+```
+
+```text
+**Non-blocking — factual error in table text. Row 20 omits later funding liquidation.** This is older wording in both copies. The document sentence is:
+
+> 다음 봉이 이어져 있으면, 체결 봉의 종가가 중심선 반대쪽일 때 다음 봉 시가의 신호 청산으로 닫히고, 아니면 보유를 이어 가다 다음 봉부터의 손절(6.3절 "손절의 체결 가격과 시각" 행)이나 신호 청산으로, 또는 뒤에 오는 자료 공백이나 실행 끝에서 같은 "자료 끝과 공백" 행대로 닫힌다.
+
+A position that stays open can also close as `LIQUIDATION` if a later funding settlement exhausts its margin. This does not affect the 16-trade result. [Row 20](/Users/vincent/Projects/trading-system-v2/docs/samples_for_strategy_agent/08.Bollinger_Band_Breakout_4h.md:279) · [Engine liquidation path](/Users/vincent/Projects/trading-system-v2/services/backtest-service/backtest_service/engine/engine.py:1890)
+```
+
+**도구의 부족.** 다섯째부터 아홉째 산출물까지 다섯 번의 Codex 확인과 다시 한 검산이 매번 새 지적을 냈고, 뒤로 갈수록 그 회차가 손대지 않은 문장에서
+냈다. 앞 지적을 고치려고 더한 Engine 동작의 서술에서 새 사실 오류가 생기는 일이 다섯째부터 일곱째까지 세 번 이어졌다(시각, 강제 청산의 가지, 강제
+청산의 가격). 사용자가 글쓰기 규칙(일곱째), 고칠 곳을 줄이는 것(여덟째부터 열째), 끝나는 조건과 멈추지 않는 경우(아홉째, 열째)를 정해 준 뒤에야 표가
+닫혔다. 작성 절차(`author-strategy`와 규범 6.6절)에는 이 글쓰기 규칙도 끝나는 조건도 없다. 절차는 표를 어떻게 쓸지(행의 종류, 증거, 승인)는 정하지만
+다른 문서에 이미 있는 동작 서술을 반복하지 말라는 것도, 표를 몇 번 고치면 끝내는지도 정하지 않는다. 그리고 표의 문장이 사실인지 확인하는 일을 Codex와
+검산이 회차마다 새로 찾아내야 했다. 이 회차의 결과로 절차에 더해야 할 것은 사용자가 결정할 일이다.
+
+**회차의 판정.** 절차와 도구는 글 한 편에서 아홉 번의 통과한 실행까지 닫혔다. 다만 차이 기록표는 열 번을 돌려서야 사용자가 정한 끝나는
+조건(Blocking 0이고 마지막으로 바꾼 문장에 사실 오류 지적이 없음)에 닿았고, 표에는 위 "검토하고 그대로 둔 항목"이 남아 있다. 닫히는 동안 도구가 드러낸 빈자리는 합성 실행의
 시간대 고정, 능력 목록의 규칙 넷, 기록과 검사의 반올림 불일치(#104), 데이터베이스 잠금 한도(#106), scaffold의 `read_inputs`(고치지
 않음), 화면 실행 버튼의 종료일 조건(고치지 않음)이다. 이 회차의 결과로 전략의 수익성에 대해 말할 수 있는 것은 없다.
 
