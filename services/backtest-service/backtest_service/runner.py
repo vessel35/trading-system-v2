@@ -10,14 +10,14 @@ from typing import cast
 import psycopg
 from core_lib.ports import DataFeed
 from core_lib.strategy import AdapterManager
-from core_lib.types import MarketType
+from core_lib.types import Candle, MarketType
 from trading_plugins import build_strategy_registry, registered_money_management
 
 from backtest_service.adapters.broker import BacktestBroker
 from backtest_service.adapters.catalog_store import BacktestCatalogStore, WriteConnection
 from backtest_service.adapters.clock import BacktestClock
 from backtest_service.adapters.cost_model import BacktestCostModel
-from backtest_service.adapters.data_feed import BacktestDataFeed, ReadConnection
+from backtest_service.adapters.data_feed import BacktestDataFeed, BoundedHistory, ReadConnection
 from backtest_service.adapters.evidence_sink import BacktestEvidenceSink
 from backtest_service.adapters.money_management_registry import BacktestMoneyManagementRegistry
 from backtest_service.adapters.strategy_registry import BacktestStrategyRegistry
@@ -46,7 +46,7 @@ def _connection(
     except ValueError as error:
         raise ValueError("env.PGPORT must be an integer") from error
     options = "-c default_transaction_read_only=on" if read_only else ""
-    return psycopg.connect(
+    connection = psycopg.connect(
         host=env["PGHOST"],
         port=port,
         user=env["PGUSER"],
@@ -56,10 +56,17 @@ def _connection(
         # A read holds one lock per hypertable chunk it touches, and a chunk-per-day
         # table reaches four figures over a few years. Without autocommit those locks
         # are kept for the life of the connection, which spans a whole run, and
-        # concurrent runs then exhaust the server's shared lock table. Historical
-        # candles are immutable, so per-statement transactions lose no consistency.
+        # concurrent runs then exhaust the server's shared lock table. A run assumes the
+        # stored candles it reads do not change while it reads them, so per-statement
+        # transactions lose no consistency it relies on.
         autocommit=read_only,
     )
+    if read_only:
+        # A prepared statement that reaches a generic plan cannot exclude chunks while
+        # planning, so it locks every chunk of the hypertable. Planning each read with
+        # its own bounds keeps a statement to the chunks it touches.
+        connection.prepare_threshold = None
+    return connection
 
 
 def _manager(signal_connection: ReadConnection) -> AdapterManager:
@@ -69,6 +76,27 @@ def _manager(signal_connection: ReadConnection) -> AdapterManager:
         money_management_policies=registered_money_management(),
         money_management_registrations=BacktestMoneyManagementRegistry(signal_connection).list(),
     )
+
+
+def _clock_history(feed: DataFeed, config: RunConfig) -> list[Candle]:
+    """Read only the candles whose instants the Engine can step to.
+
+    The Engine steps the clock to evaluation candles only, and every one of them opens at
+    or after config.start, so config.start bounds what the schedule needs. The bound is
+    released before the Engine sets its own. A period with no closed candle reads the
+    whole history as before, so the Engine reports the same error.
+    """
+    bounded = feed if isinstance(feed, BoundedHistory) else None
+    if bounded is None:
+        return feed.candles(config.symbol, config.timeframe, config.end)
+    bounded.limit_history(config.start)
+    try:
+        history = feed.candles(config.symbol, config.timeframe, config.end)
+    finally:
+        bounded.limit_history(None)
+    if history:
+        return history
+    return feed.candles(config.symbol, config.timeframe, config.end)
 
 
 def _engine(
@@ -85,7 +113,7 @@ def _engine(
     feed: DataFeed = BacktestDataFeed(crypto_connection, exchange=config.exchange)
     if feed_decorator is not None:
         feed = feed_decorator(feed)
-    history = feed.candles(config.symbol, config.timeframe, config.end)
+    history = _clock_history(feed, config)
     costs = BacktestCostModel(
         config.cost_values,
         market_type=MarketType(config.market_type),
