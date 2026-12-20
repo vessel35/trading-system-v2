@@ -7,7 +7,7 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Protocol, cast
+from typing import Protocol, cast, runtime_checkable
 
 from core_lib.candles import resample_confirmed_ohlcv
 from core_lib.ports import DataFeed
@@ -15,6 +15,14 @@ from core_lib.types import Candle
 
 _LOGGER = logging.getLogger(__name__)
 _MINUTE = timedelta(minutes=1)
+# A read that touches c chunks held 8c + 5 locks while it ran, as measured on this
+# hypertable (every chunk compressed, three indexes, chunks cut at UTC midnight), plus a
+# catalog table and its index for a moment while a new chunk is first opened. A window of
+# at most seven UTC dates touches at most seven chunks only while every chunk boundary
+# falls on a UTC midnight. Seven chunks measured 61 resident locks (63 at the sampled peak)
+# against max_locks_per_transaction (64), however long the requested range is; these are
+# measurements on this table, not a guarantee for another chunk layout.
+_READ_WINDOW_DAYS = 7
 # Exchange rates are fixed at the boundary; crypto_data may timestamp their
 # collection a few milliseconds later. The coordinator-approved normalization
 # window is deliberately capped at one second so no later funding event can be
@@ -22,14 +30,11 @@ _MINUTE = timedelta(minutes=1)
 _FUNDING_COLLECTION_WINDOW = timedelta(seconds=1)
 _DERIVATIVE_SYMBOL = re.compile(r"^(?P<base>[A-Z0-9]+)/(?P<quote>[A-Z0-9]+)(?::[A-Z0-9]+)?$")
 
-_CANDLES_SQL = """
-SELECT time, open, high, low, close, volume, quote_volume, trade_count
-FROM public.ohlcv_futures
-WHERE symbol = %s
-  AND exchange = %s
-  AND timeframe = '1m'
-  AND time < %s
-ORDER BY time
+_EARLIEST_CHUNK_SQL = """
+SELECT min(range_start)
+FROM timescaledb_information.chunks
+WHERE hypertable_schema = 'public'
+  AND hypertable_name = 'ohlcv_futures'
 """
 _CANDLES_SINCE_SQL = """
 SELECT time, open, high, low, close, volume, quote_volume, trade_count
@@ -94,10 +99,38 @@ class ReadConnection(Protocol):
         """Execute one parameterized SELECT."""
 
 
+@runtime_checkable
+class BoundedHistory(Protocol):
+    """A feed whose source reads can be bounded below; Engine checks the same shape."""
+
+    def limit_history(self, floor: datetime | None) -> None:
+        """Bound source reads below, or release the bound when given ``None``."""
+
+
 def _utc(value: datetime, *, name: str) -> datetime:
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{name} must be timezone-aware")
     return value.astimezone(UTC)
+
+
+def read_windows(lower: datetime, upper: datetime) -> tuple[tuple[datetime, datetime], ...]:
+    """Split [lower, upper) into consecutive reads that each touch at most seven UTC days.
+
+    Every cut falls on a UTC midnight counted in whole weeks from the UTC date of
+    ``lower``, so the windows meet without gap or overlap, stay in time order, and only
+    the first and last window may start or end off midnight. An empty range yields none.
+    """
+    start = _utc(lower, name="lower")
+    end = _utc(upper, name="upper")
+    span = timedelta(days=_READ_WINDOW_DAYS)
+    edge = start.replace(hour=0, minute=0, second=0, microsecond=0)
+    windows: list[tuple[datetime, datetime]] = []
+    while start < end:
+        # edge + span is formed only when it falls before end, so it cannot overflow.
+        stop = edge + span if end - edge > span else end
+        windows.append((start, stop))
+        start = edge = stop
+    return tuple(windows)
 
 
 def _decimal(value: object, *, name: str) -> Decimal:
@@ -187,13 +220,11 @@ class BacktestDataFeed(DataFeed):
         source_key = (symbol, boundary, floor)
         rows = self._source_cache.get(source_key)
         if rows is None:
-            rows = tuple(
-                self._connection.execute(
-                    _CANDLES_SQL if floor is None else _CANDLES_SINCE_SQL,
-                    (symbol, self._exchange, boundary)
-                    if floor is None
-                    else (symbol, self._exchange, floor, boundary),
-                ).fetchall()
+            lower = floor if floor is not None else self._earliest_stored()
+            rows = (
+                ()
+                if lower is None
+                else self._read_minutes(_CANDLES_SINCE_SQL, symbol, lower, boundary)
             )
             self._source_cache[source_key] = rows
         if not rows:
@@ -235,10 +266,7 @@ class BacktestDataFeed(DataFeed):
         end = _utc(range_end, name="range_end")
         if start >= end:
             raise ValueError("source validation range must be positive")
-        rows = self._connection.execute(
-            _SOURCE_CANDLES_SQL,
-            (symbol, self._exchange, start, end),
-        ).fetchall()
+        rows = self._read_minutes(_SOURCE_CANDLES_SQL, symbol, start, end)
         result: list[Candle] = []
         for row in rows:
             if len(row) != 8 or not isinstance(row[0], datetime):
@@ -259,6 +287,30 @@ class BacktestDataFeed(DataFeed):
         ):
             raise ValueError("1m origin timestamps must be strictly increasing")
         return tuple(result)
+
+    def _read_minutes(
+        self,
+        sql: str,
+        symbol: str,
+        lower: datetime,
+        upper: datetime,
+    ) -> tuple[Sequence[object], ...]:
+        """Read [lower, upper) one bounded statement at a time and keep time order."""
+        rows: list[Sequence[object]] = []
+        for start, stop in read_windows(lower, upper):
+            rows.extend(
+                self._connection.execute(sql, (symbol, self._exchange, start, stop)).fetchall()
+            )
+        return tuple(rows)
+
+    def _earliest_stored(self) -> datetime | None:
+        """Return where stored history can begin, without touching any chunk."""
+        row = self._connection.execute(_EARLIEST_CHUNK_SQL, ()).fetchone()
+        if row is None or row[0] is None:
+            return None
+        if not isinstance(row[0], datetime):
+            raise TypeError("timescaledb_information.chunks.range_start must be datetime")
+        return _utc(row[0], name="range_start")
 
     def _build_candle(
         self,

@@ -86,7 +86,13 @@ def test_data_feed_resamples_complete_1m_rows_and_enforces_up_to() -> None:
     rows: list[Sequence[object]] = [
         _minute_row(base + timedelta(minutes=index), 100 + index) for index in range(6)
     ]
-    connection = StubConnection(lambda query, params: rows)
+
+    def handler(query: str, params: tuple[object, ...]) -> list[Sequence[object]]:
+        if "timescaledb_information.chunks" in query:
+            return [(base,)]
+        return rows
+
+    connection = StubConnection(handler)
     feed = BacktestDataFeed(connection)
     assert isinstance(feed, DataFeed)
 
@@ -104,10 +110,13 @@ def test_data_feed_resamples_complete_1m_rows_and_enforces_up_to() -> None:
     assert candle.volume == 5.0
     assert candle.quote_volume == 50.0
     assert candle.trade_count == 10
-    query, params = connection.calls[0]
+    chunk_query, chunk_params = connection.calls[0]
+    assert "timescaledb_information.chunks" in chunk_query
+    assert chunk_params == ()
+    query, params = connection.calls[1]
     assert query.lstrip().startswith("SELECT")
     assert "public.ohlcv_futures" in query
-    assert params == ("BTCUSDT", "binance", base + timedelta(minutes=5))
+    assert params == ("BTCUSDT", "binance", base, base + timedelta(minutes=5))
 
     minute_candles = feed.candles(
         "BTCUSDT",
@@ -115,7 +124,7 @@ def test_data_feed_resamples_complete_1m_rows_and_enforces_up_to() -> None:
         base + timedelta(minutes=5),
     )
     assert len(minute_candles) == 5
-    assert len(connection.calls) == 1
+    assert len(connection.calls) == 2
 
 
 def test_data_feed_discards_and_counts_absent_source_buckets(

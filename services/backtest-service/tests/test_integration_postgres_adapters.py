@@ -268,6 +268,8 @@ def _connect(database: str) -> psycopg.Connection[tuple[object, ...]]:
         password=values["PGPASSWORD"],
         dbname=database,
         options="-c default_transaction_read_only=on",
+        autocommit=True,
+        prepare_threshold=None,
     )
 
 
