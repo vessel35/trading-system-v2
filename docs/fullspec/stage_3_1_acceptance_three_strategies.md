@@ -573,7 +573,7 @@ docstring만 바꿨다. 마지막 산출물(커밋 fabe0e6)의 모듈은 docstri
 | 9 | 1874155 | 위 검토의 Non-blocking 하나(20번 행의 한 문장)만 고치게 했다. | Blocking 0 |
 | 10 | fabe0e6 | 다시 한 검산의 지적 하나(20번 행의 한 문장)만 고치게 했다. | Blocking 0 |
 
-**다섯째부터 열째 회차.** 첫 검산(위 "검산" 절의 보고 `verify-seg2.md`)은 12절 1번(표 20행의 영향 서술이 비어 있음)과 2번(표 21행에
+**다섯째부터 열째 회차.** 첫 검산(아래 "검산" 절의 보고 `verify-seg2.md`. 구현 쪽의 확인은 아홉 행 모두 통과했고 표만 실패했다)은 12절 1번(표 20행의 영향 서술이 비어 있음)과 2번(표 21행에
 표에 없는 예외 열 건)을 찾았고, `verify-strategy` 절차에 따라 이것을 **"표의 실패이고 author-strategy로 돌아가는 일"**로 판정했다. 차이가
 표에 없으면 표가 비어 있는 것이고 고치는 일은 작성 Agent의 몫이기 때문이다. 사용자는 2026-12-20에 아래 결정을 차례로 내렸다.
 
@@ -581,10 +581,10 @@ docstring만 바꿨다. 마지막 산출물(커밋 fabe0e6)의 모듈은 docstri
 |---|---|---|
 | 1 | 다섯째 회차 한 번을 승인했다(여섯째는 승인하지 않음). 차이 기록표의 위 두 빈자리만 고친다. | 20번 행에 재진입이 사라지는 영향을 더했고, 21번 행을 판단 봉 안의 경우로 좁혔으며, 앞 봉 마감에 정해진 신호 청산이 이미 손절가를 넘은 시가에 체결되는 경우를 새 22번 행(종류 "플랫폼 고정")으로 더했다. |
 | 2 | 여섯째 회차를 승인했다(일곱째는 승인하지 않음). 표의 문구만 고친다. 원문 "한 봉에서 손절과 신호 청산이 함께 걸리면 손절이 먼저다"는 **같은 봉 안에서 둘이 함께 걸린 경우만** 뜻하고, 앞 봉 마감에 정해져 다음 봉 시가에 체결되는 신호 청산에는 적용되지 않는다. 그래서 22번 행은 "플랫폼 고정"이고 승인이 필요 없다. | 22번 행의 시각 주장과 `step_open` 순서, 기본값의 한정, +14.57R이 비용 전 값(`r_gross`)이고 비용 반영 값(`r_net`)이 +13.08R이라는 것, 다음 봉이 이어져 있을 때라는 조건. |
-| 3 | 일곱째 회차를 승인했다(여덟째는 승인하지 않음). 20번 행과 22번 행만 고친다. 글쓰기 규칙을 더했다: "Engine의 동작 가운데 문서 6.3절의 다른 행이 이미 설명한 것은 다시 풀어 쓰지 말고 그 행을 가리킨다. 설정 이름과 기본값은 차이를 말하는 데 꼭 필요할 때만 적는다." | 20번 행의 강제 청산 문장, 22번 행의 슬리피지 기준. 작성 Agent가 6.3절 행을 가리키는 쪽으로 글을 줄였다. |
+| 3 | 일곱째 회차를 승인했다(여덟째는 승인하지 않음). 20번 행과 22번 행만 고친다(6절은 이 두 행에 맞추는 데 필요할 때만 고치고, 차이의 영향과 수치와 근거 인용은 지우지 않는다). 글쓰기 규칙을 더했다: "Engine의 동작 가운데 문서 6.3절의 다른 행이 이미 설명한 것은 다시 풀어 쓰지 말고 그 행을 가리킨다. 설정 이름과 기본값은 차이를 말하는 데 꼭 필요할 때만 적는다." | 20번 행의 강제 청산 문장, 22번 행의 슬리피지 기준. 작성 Agent가 6.3절 행을 가리키는 쪽으로 글을 줄였다. |
 | 4 | 여덟째 회차를 승인했다(아홉째는 승인하지 않음). 두 곳만 고친다(20번 행의 강제 청산 문장, 19번 행이 가리키는 6.3절 행 이름). 22번 행의 중복 서술은 그대로 둔다. | 20번 행의 문장 하나, 19번 행의 참조 이름. |
 | 5 | 아홉째 회차를 승인했다(열째는 승인하지 않음). 20번 행의 문장 하나만 고친다. 멈추는 조건을 한 가지 경우에 한해 풀었다. 아홉째 산출물의 확인이 Blocking 0이고 바뀐 문장에 사실 오류 지적이 없으면, 손대지 않은 문장에 대한 Non-blocking 지적은 사실 오류로 표시된 것이라도 멈추지 않고 이 절의 "검토하고 그대로 둔 항목"에 원문 그대로 적는다. | 20번 행의 문장 하나(funding 정산 조건). |
-| 6 | 열째 회차를 승인했다(열한째는 승인하지 않음). 다시 한 검산의 (c)절 1번만 고친다. 나머지 지적은 고치지 않고 그대로 둔다(나중에 고친다는 뜻이 아니라 고칠 필요가 없다는 판단이다). 열째 산출물의 Codex 확인이 Blocking 0이고 바뀐 문장에 사실 오류 지적이 없으면 표는 완료이고 검산은 다시 하지 않는다. | 20번 행의 문장 하나("손익이 약 -1R과 다르다"를 16건의 실측으로 바꿈). |
+| 6 | 열째 회차를 승인했다(열한째는 승인하지 않음). 다시 한 검산의 (c)절 1번만 고친다. 나머지 지적은 고치지 않고 그대로 둔다(나중에 고친다는 뜻이 아니라 고칠 필요가 없다는 판단이다). 열째 산출물의 Codex 확인이 Blocking 0이고 바뀐 문장에 사실 오류 지적이 없으면 표는 완료이고 검산은 다시 하지 않는다. 손대지 않은 문장에 대한 Non-blocking은 멈추지 않고 원문 그대로 적는다. | 20번 행의 문장 하나("손익이 약 -1R과 다르다"를 16건의 실측으로 바꿈). |
 
 **작성 Agent의 규칙 위반 하나.** 일곱째 회차의 Agent가 "git 조작 없음" 규칙을 어기고 읽기 전용 git 명령 둘(`git diff --stat`, `git show HEAD:<파일>`)을
 범위 확인에 썼다고 보고했다. 쓰기와 스테이징은 없었다고 했고, 저는 작업 트리(`git status`)와 커밋을 직접 확인해 범위 밖의 변경이 없음을 확인했다.
@@ -652,12 +652,13 @@ cd services/trading-plugins && ../../.venv/bin/python <scratch>/repro_read_input
 main(#106) 병합은 충돌이 `.claude/OBJECTIVE.md` 하나뿐이라 지시에 따라 Codex 확인을 하지 않았다.
 
 다섯째부터 열째 산출물의 Codex 확인은 모두 `gpt-6.2-sol`, reasoning effort xhigh이고 마지막 줄이 "Blocking count: N"이다. 출력은
-작업 폴더에 둔 `codex-seg3.txt`부터 `codex-seg8.txt`다. 회차별로 지적을 요약하면 아래와 같다. 원문은 이 절 끝의 "검토하고 그대로 둔
-항목"에 있다.
+작업 폴더에 둔 `codex-seg3.txt`부터 `codex-seg8.txt`다. 회차별로 지적을 요약하면 아래와 같다. 앞부터 있던 문장에 대한 여덟째, 아홉째, 열째 확인의 지적과 일곱째 확인의 22번 행 중복 서술 지적은 원문을 이 절
+끝의 "검토하고 그대로 둔 항목"에 둔다. 다섯째, 여섯째, 일곱째 확인의 나머지 지적은 그때 Agent에게 원문 그대로 건넸고(작업 폴더의 `findings-seg4.md`부터
+`findings-seg6.md`) 고쳐진 것이라 여기에는 요약만 둔다.
 
 | 산출물 | Blocking | Non-blocking |
 |---|---|---|
-| 다섯째(681b5b9) | 1: 새 22번 행이 "거래의 수, 방향, 시각은 바뀌지 않는다"고 적었지만 Engine은 신호 청산을 봉 시작 1ms 뒤에, 손절을 봉 마감에 기록한다. 시각 주장이 틀렸다. | 3: `step_open` 순서가 덜 적혀 있고 기본값을 실행 기본값이라고 한정하지 않았다. +14.57R이 비용 전 값이라는 표시와 "다음 봉이 이어져 있을 때"의 한정이 없었다. 22번 행의 종류 "플랫폼 고정"은 방어할 수 있다는 판단(§2.3이 대기 중인 청산에도 손절 우선을 뜻하면 승인이 필요하다는 조건부). |
+| 다섯째(681b5b9) | 1: 새 22번 행이 "거래의 수, 방향, 시각은 바뀌지 않는다"고 적었지만 Engine은 신호 청산을 봉 시작 1ms 뒤에, 손절을 봉 마감에 기록한다. 시각 주장이 틀렸다. | 2와 라벨 없는 조건부 평가 하나. 첫째, `step_open` 순서가 덜 적혀 있고 기본값을 실행 기본값이라고 한정하지 않았다. 둘째, +14.57R이 비용 전 값이라는 표시와 "다음 봉이 이어져 있을 때"의 한정이 없었다. 라벨이 없는 평가: 22번 행의 종류 "플랫폼 고정"은 방어할 수 있다는 판단이고, §2.3이 대기 중인 청산에도 손절 우선을 뜻하면 `능력 부재로 강제됨`이고 승인이 필요하다는 조건이 붙어 있었다(사용자가 6구간에서 읽기를 정했다). |
 | 여섯째(0a119e4) | 2: 20번 행이 자료 공백과 실행 끝의 강제 청산을 잘못된 가지에 넣었다(전략이 `HOLD`를 내도 닫힌다. 사실 오류). 나머지 하나는 제가 Codex에 준 비교 구간에 `.claude/OBJECTIVE.md`를 바꾼 커밋이 끼어 생긴 것이고 표의 문제가 아니다. | 1: 22번 행이 `exit_slippage_rate`를 항상 적용되는 것처럼 적었다(고정 비율 모드에서만 기준이다. 사실 오류). |
 | 일곱째(f488262) | 1: 20번 행이 강제 청산 가격을 체결 봉의 종가로 적었다(종가는 기준 가격이고 체결가에는 슬리피지가 붙으며 기록은 종가 1ms 뒤다. 사실 오류). | 2: 19번 행이 6.3절의 옛 행 이름 "손절의 체결 가격"을 가리켰다(실제 이름은 "손절의 체결 가격과 시각". 사실 오류, 앞 회차부터 있던 것). 22번 행이 6.3절에 있는 내용을 다시 적었다(사실 오류 아님). |
 | 여덟째(0fb982b) | 0 | 1: 20번 행의 앞부터 있던 문장 "체결 봉 안에서 손절가에 닿은 포지션도 그 봉 마감에 포지션을 가진 채 전략에 넘겨진다"가 funding으로 증거금이 소진된 경우를 빼놓았다(사실 오류 표시, 앞부터 있던 문장). |
@@ -782,11 +783,12 @@ BTC 120·120(119), ETH 113·112(111), SOL 107·107(107), XRP 111·110(110)이다
 (상대 차이 최대 4.4e-7). 일부는 수량 단위까지 재현하지 못했다. (4) RSI 필터는 어느 실행에서도 돌파를 막지 않아 그 분기는 구현
 자체의 단위 시험으로만 보인다. (5) 행 3의 마지막 봉은 `DECISION`에 `skip`(`end_of_data`)으로 남고 `SIGNAL`에는 청산 신호가 있다.
 포지션은 어느 쪽이든 같은 종가에서 닫혔다. 확인하지 못한 것: 사용자 승인 자체, Evidence 해시 알고리즘의 재계산, 연구 문서의 R
-수치의 재현, 실행에서 일어나지 않은 경로(현물, `DATA_GAP`, 청산, 레버리지 한도 도달). 이 검산의 13절(확인하지 못한 것)에서 앞 판에
-빠졌던 둘을 수치와 함께 적는다. 첫째, SOL과 XRP의 진입 수량이 정책 요청 수량보다 작은 거래(표본 내 SOL 144건 중 47건, XRP 173건 중
-86건이고 표본 외 SOL 40건, XRP 51건)에서 검산이 세운 가설(위험 예산을 반올림한 손절 거리로 나눈 값으로 수량을 자른다)로 수량을 단위까지
-재현한 것은 표본 내 SOL 144건 중 135건, XRP 173건 중 92건이고, 재현하지 못한 것이 SOL 9건과 XRP 81건이다. 표본 외 SOL과 XRP는 이
-가설을 시험하지 않았다. 효과는 포지션 크기의 5e-7 아래다. 둘째, 아홉 실행 모두 카탈로그의 `gate_verdict`가 `not_promotable`이고
+수치의 재현, 실행에서 일어나지 않은 경로(현물, `DATA_GAP`, 청산, 레버리지 한도 도달). 이 검산의 12절과 13절에서 앞 판에
+빠졌던 둘을 수치와 함께 적는다. 첫째(검산 12절 3번과 13절), SOL과 XRP에서 진입 수량이 정책 요청 수량보다 작은 거래가 표본 내 SOL 144건 중 47건, XRP 173건 중 86건이고
+표본 외 SOL 40건, XRP 51건이다. 검산은 원인을 위험 예산을 반올림한 손절 거리로 나눈 값으로 수량을 자르는 것으로 보고 이 가설로 표본 내 전체
+거래의 수량을 계산했다. 단위까지 맞은 것은 SOL 144건 중 135건, XRP 173건 중 92건이고, 맞지 않은 것이 SOL 9건과 XRP 81건이다(맞지 않은
+거래가 위 47건과 86건 안에 있는지는 보고에 적혀 있지 않다). 표본 외 SOL과 XRP는 이 가설을 시험하지 않았다. 효과는 포지션 크기의 5e-7
+아래다. 둘째(검산 12절 11번), 아홉 실행 모두 카탈로그의 `gate_verdict`가 `not_promotable`이고
 `gate_passed`가 거짓, `envelope_result`가 `warning`, `decision_route`가 `retest`다. 검산은 이 경고의 원인을 진단하지 않았다. 표본 외 BTC의
 payoff 2.5506이 프로파일 하한 2.6 밑이라는 것만 확인했고 나머지 실행의 원인은 모른다. 저는 이 회차에서 원인을 따로 진단하지 않았다. 한계: 검산이 문서 해석과 구현 읽기를
 한 세션이 했으므로 같은 해석을 공유했을 수 있고, 독립 관문은 교차 모델 코드 리뷰다.
@@ -802,7 +804,8 @@ payoff 2.5506이 프로파일 하한 2.6 밑이라는 것만 확인했고 나머
 Check 5 passes: the declaration (required indicators, min_history 1, timeframe 4h, profile, money-management support and defaults), the registration SQL, the dev `signal_db` registry row, the catalog rows of all nine runs and the Evidence agree with the code and with each other. Check 6: all 39 rows have the correct kind, all stated platform behaviours are true where I could test them (every capability id exists and says what the row uses it for; every 6.1 and 6.3 pointer names a row that exists), the numbers in rows 5, 20, 22, 30, 31 recompute, approval text sits exactly on rows 5, 17, 20, 30 and 31 in the document and in the docstring, kinds, row count and row order are identical in document and docstring, and the ninth commit changed exactly one sentence of row 20 (document and docstring) and nothing else. I found no false factual sentence in rows 19, 22 or in the sentence the ninth run changed. I found one overgeneralised sentence in row 20 (untouched this run), one unreproducible-at-HEAD pointer in row 5, a few places where the docstring leaves out something the document says, and one effect (the time at which a stop that was gap-filled at the open is recorded) that is described in 6.3 but not in row 19. Details are in sections (c) and (d). Because one session did both the interpretation and the check, any misreading shared by the table author and by me (for example of what "차이 없음" is supposed to cover) would not show up here; the numbers were recomputed from candles and Evidence, not from the table.
 ```
 
-행별로는 39행 모두 종류가 맞고, 표가 말하는 플랫폼 동작은 시험할 수 있는 곳에서 모두 사실이었다. 13건의 연구 거래 차이는 모두 표로 설명된다(12건은 20번
+행별로는 39행 모두 종류가 맞고, 표가 말하는 플랫폼 동작은 시험할 수 있는 곳에서 사실이었다. 예외는 20번 행의 한 문장("손익은 ... 약 -1R과 다르다")이고
+이것은 (c)절 1번으로 적혔으며 열째 회차가 고쳤다. 13건의 연구 거래 차이는 모두 표로 설명된다(12건은 20번
 행, 1건은 17번 행). 22번 행은 열 건과 4.0352 USDT를 다시 세어 같았다. 이 검산 뒤에 열째 회차가 20번 행의 한 문장만 바꿨다. **사용자 결정에 따라
 열째 회차 뒤에는 검산을 다시 하지 않았고 Codex 확인만 받았다.** 따라서 이 검산이 본 표와 마지막 표는 20번 행의 그 한 문장만 다르다.
 
@@ -841,9 +844,11 @@ Severity is my judgement. Nothing was edited.
 8. Shared-interpretation limit (skill requirement): one session did both the reading of the document and the checking. If the table author and I read the same source sentence the same wrong way (for example what 「진입한 봉부터 확인한다」 or 「한 봉에서」 covers), the recomputation would agree with the table and still miss it. The Evidence-based recomputations (items 1 to 12) do not depend on how I read the table, only on how I read the document rules for the replay, which is the same reading the table uses.
 ```
 
-**검토하고 그대로 둔 항목.** 아래는 사용자가 2026-12-20에 "고칠 필요가 없다"고 판단한 항목과 그 까닭이다. 지적 원문은 이 표 밑에 둔다.
+**검토하고 그대로 둔 항목.** 아래는 사용자가 2026-12-20에 "나머지 지적은 고치지 않고 그대로 둔다"고 정한 항목이다(`.claude/OBJECTIVE.md` 8구간 결정 2). 22번 행의 중복 서술을 그대로 두는 것은
+6구간 결정에도 적혀 있다. 항목별 까닭은 관리자가 전달한 지시문에 적힌 것을 옮겼고, 사용자가 항목마다 직접 말한 것인지는 이 기록에서 확인되지
+않는다. 지적 원문은 이 표 밑에 둔다.
 
-| 항목 | 출처 | 사용자가 정한 까닭 |
+| 항목 | 출처 | 적힌 까닭 |
 |---|---|---|
 | 14번, 15번, 20번 행과 6.3절의 문장들에 funding 강제청산 예외가 없음 | Codex 아홉째 확인, Non-blocking, 사실 오류 표시 | 예외는 20번 행과 능력 항목 `costs.funding_settlement`에 이미 적혀 있고 아홉 실행에서 강제청산은 0건이다(위 "청산 이유별 거래 수"). 문장마다 예외를 되풀이하지 않는 쪽이 글쓰기 규칙에 맞다. |
 | 5번 행의 RSI, ATR 수치가 이전 커밋 86fe3c4의 시험에서만 재현됨 | 검산 (c)절 2번 | 문장이 "앞 회차"라고 밝히고 있어 사실과 어긋나지 않는다. |
@@ -853,7 +858,12 @@ Severity is my judgement. Nothing was edited.
 | 22번 행이 6.3절에 있는 내용을 다시 적음 | Codex 일곱째 확인, 사실 오류 아님 | 6구간 결정대로 둔다(표현 제안이고 사실 오류가 아니다). |
 | 20번 행에서 계속 열려 있는 포지션이 나중 funding 정산으로 `LIQUIDATION`으로 닫힐 수 있다는 것이 빠짐 | Codex 열째 확인, Non-blocking, 사실 오류 표시 | **사용자 판단을 받지 않은 항목.** 열째 확인에서 새로 나왔고 앞부터 있던 문장에 대한 것이라 끝나는 조건에 따라 멈추지 않고 여기에 적는다. 16건의 결과에는 영향이 없다고 Codex도 적었다. 아홉 실행에서 강제청산은 0건이다. |
 
-Codex 지적 원문(여덟째, 아홉째, 열째 산출물의 확인에서 앞부터 있던 문장에 대한 것).
+Codex 지적 원문(일곱째 확인의 22번 행 중복 서술, 그리고 여덟째, 아홉째, 열째 확인에서 앞부터 있던 문장에 대한 것. 아홉째의 funding 인용 항목은 바뀐
+문장에 대한 것이고 사실 오류가 아니라고 표시되어 있다).
+
+```text
+2. **Non-blocking — Row 22 still repeats §6.3. Factual error in table text: no.** Both versions restate the pending-order precedence and fill timestamps. The document repeats the signal-exit timestamp twice, despite the revised §6 bullet saying the rows refer readers to the existing descriptions. Keep the citations and the measured effects. [Section 6 bullet](/Users/vincent/Projects/trading-system-v2/docs/samples_for_strategy_agent/08.Bollinger_Band_Breakout_4h.md:153) · [Document row 22](/Users/vincent/Projects/trading-system-v2/docs/samples_for_strategy_agent/08.Bollinger_Band_Breakout_4h.md:281) · [Docstring row 22](/Users/vincent/Projects/trading-system-v2/services/trading-plugins/trading_plugins/strategies/bollinger_band_breakout.py:80)
+```
 
 ```text
 **Non-blocking — Row 20, position state at the fill-bar strategy call. Factual error in table text: yes, pre-existing.**
