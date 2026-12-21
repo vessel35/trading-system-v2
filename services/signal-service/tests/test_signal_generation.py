@@ -2596,3 +2596,198 @@ def test_a_flat_band_in_a_signal_window_is_accepted_like_the_engine() -> None:
     service, _ = _probe_session(nan, {("BTCUSDT", "1h"): _probe_hours(16)})
     with pytest.raises(ValueError, match="NAN_PROBE emitted a non-finite value"):
         service.start(_config(), _hour(11))
+
+
+def _hand_wilder_atr(candles: Sequence[Candle], period: int) -> list[float]:
+    """Return Wilder ATR written out by hand, without core_lib's ATR state.
+
+    True Range is high minus low on the first candle; after it, the largest of high minus
+    low and the absolute distances of the high and the low from the previous close. The
+    first ATR is the plain mean of the first ``period`` true ranges, and each later ATR
+    moves one ``period``-th of the way from the previous ATR to the new true range. One
+    value is returned for each candle from the ``period``-th on.
+    """
+    true_ranges: list[float] = []
+    previous_close: float | None = None
+    for candle in candles:
+        if previous_close is None:
+            true_ranges.append(candle.high - candle.low)
+        else:
+            true_ranges.append(
+                max(
+                    candle.high - candle.low,
+                    abs(candle.high - previous_close),
+                    abs(candle.low - previous_close),
+                )
+            )
+        previous_close = candle.close
+    average = sum(true_ranges[:period]) / period
+    values = [average]
+    for true_range in true_ranges[period:]:
+        average = average + (true_range - average) / period
+        values.append(average)
+    return values
+
+
+def test_a_signal_policy_reads_the_deciding_value_of_a_series_the_strategy_reads_as_a_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Signal generation's counterpart of the Engine test of the same rule.
+
+    The strategy declares the manual policy's ATR at depth 3. The strategy receives the
+    window, and the policy sizes and protects the entry from the deciding bar's ATR.
+    """
+    atr_key = "atr:period=14@1h"
+    volatilities: list[object] = []
+    original = SignalGenerationService._materialize_decision
+
+    def materialize(
+        self: SignalGenerationService,
+        decision: DecisionIntent,
+        candle: Candle,
+        indicators: Mapping[str, object],
+    ) -> TradingSignal:
+        volatilities.append(indicators[atr_key])
+        return original(self, decision, candle, indicators)
+
+    monkeypatch.setattr(SignalGenerationService, "_materialize_decision", materialize)
+    # Record what the policy itself is handed and what it returns, so the test sees the
+    # ATR that sets the stop rather than only the value offered to the handoff.
+    markets: list[MarketSnapshot] = []
+    plans: list[MoneyManagementPlan] = []
+    original_plan_entry = ManualMoneyManagement.plan_entry
+
+    def plan_entry(
+        self: ManualMoneyManagement,
+        decision: DecisionIntent,
+        market: MarketSnapshot,
+        account: AccountRiskSnapshot,
+        global_limits: RiskLimits,
+    ) -> MoneyManagementPlan:
+        markets.append(market)
+        plan = original_plan_entry(self, decision, market, account, global_limits)
+        plans.append(plan)
+        return plan
+
+    monkeypatch.setattr(ManualMoneyManagement, "plan_entry", plan_entry)
+    candles = _probe_hours(40, close=lambda index: 100.0 + index + 2.0 * (index % 3))
+    strategy = _window_strategy(
+        [{"name": "ATR", "params": {"period": 14}, "history_depth": 3}],
+        base=_ManualWindowProbeStrategy,
+        ENTER_AT=_hour(36),
+    )
+    service, _ = _probe_session(strategy, {("BTCUSDT", "1h"): candles})
+    cycle = service.start(_config(), _hour(36))
+    assert isinstance(service._money_management, ManualMoneyManagement)
+    assert [(spec.identifier, spec.history_depth) for spec in service._specs] == [
+        ("ATR(period=14)", 3)
+    ]
+    assert cycle.signal is not None and cycle.signal.intent is SignalIntent.ENTER
+
+    # The session seeds 14 bars (indices 19 to 32) and updates bars 33 and 34 before the
+    # decision bar, index 35. The expected ATRs are computed by hand, not by core_lib.
+    expected = tuple(_hand_wilder_atr(candles[19:36], 14)[1:])
+    # Cross-check of the hand arithmetic: closes move by 3 every bar and each wick is 1,
+    # so the first seed true range is 2 and every later one is 4. The seed mean is
+    # 54/14 = 27/7, and n bars later the ATR is 4 - (1/7) * (13/14) ** n.
+    assert expected == pytest.approx((4 - 13 / 98, 4 - 169 / 1372, 4 - 2197 / 19208), rel=1e-12)
+    assert len(set(expected)) == 3
+    window = cast(Mapping[str, object], strategy.observed[0]["indicators"])[atr_key]
+    assert isinstance(window, tuple)
+    assert window == pytest.approx(expected, rel=1e-12)
+    assert len(volatilities) == 1 and isinstance(volatilities[0], float)
+    assert volatilities[0] == pytest.approx(expected[-1], rel=1e-12)
+    assert volatilities[0] == window[-1]
+    money = cast(Mapping[str, object], cycle.signal.signal.metadata["money_management"])
+    assert money["volatility"] == pytest.approx(expected[-1], rel=1e-12)
+
+    # The policy itself must be handed the deciding bar's ATR, not an older window element.
+    assert len(markets) == 1 and len(plans) == 1
+    market = markets[0]
+    assert market.volatility == pytest.approx(expected[-1], rel=1e-12)
+    assert market.volatility_name == atr_key
+    assert market.volatility_timestamp == _hour(36)
+    # The deciding bar is index 35: close 100 + 35 + 2 * (35 % 3) = 139.
+    assert candles[35].close_time == _hour(36) and candles[35].close == 139.0
+    assert market.reference_price == 139.0
+    # With the manual defaults (ATR stop multiple 2, reward-to-risk 2) a long entry's stop
+    # sits 2 ATR below the close and its target 4 ATR above it, from the deciding ATR.
+    assert money["resolved_config"] == {
+        "mode": "manual",
+        "leverage": 1,
+        "reward_risk": 2.0,
+        "atr_stop_multiple": 2.0,
+    }
+    hand_stop = 139.0 - 2.0 * expected[-1]
+    hand_target = 139.0 + 4.0 * expected[-1]
+    assert plans[0].stop_loss == pytest.approx(hand_stop, rel=1e-12)
+    assert plans[0].take_profit == pytest.approx(hand_target, rel=1e-12)
+    assert cycle.signal.signal.stop_loss == pytest.approx(hand_stop, rel=1e-12)
+    assert cycle.signal.signal.take_profit == pytest.approx(hand_target, rel=1e-12)
+
+
+def test_a_run_timeframe_signal_series_without_a_window_passes_the_very_object_its_state_returned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An undeclared or depth-1 series on the run timeframe keeps main's object rule."""
+    returned: list[OrderedDict[str, float]] = []
+
+    def ordered_update(self: _HistoryProbeState, candle: Candle) -> OrderedDict[str, float]:
+        self.seen += 1
+        value = OrderedDict(close=candle.close, seen=float(self.seen))
+        returned.append(value)
+        return value
+
+    monkeypatch.setattr(_HistoryProbeState, "update", ordered_update)
+    stream = ("BTCUSDT", "1h")
+    for declaration in (_PROBE_DECLARATION, {**_PROBE_DECLARATION, "history_depth": 1}):
+        returned.clear()
+        strategy = _window_strategy([declaration])
+        service, feed = _probe_session(strategy, {stream: _probe_hours(11)})
+        service.start(_config(), _hour(11))
+        for count in (12, 13):
+            feed.streams[stream] = _probe_hours(count)
+            service.poll(_hour(count))
+        received = [
+            cast(Mapping[str, object], item["indicators"])[_PROBE] for item in strategy.observed
+        ]
+        # The start only seeds this series, so the three updates are the decisions' bars.
+        assert len(returned) == 3 and len(received) == 3, declaration
+        assert all(type(value) is OrderedDict for value in received), declaration
+        assert all(
+            value is state_value for value, state_value in zip(received, returned, strict=True)
+        ), declaration
+        assert [cast(Mapping[str, float], value)["close"] for value in received] == [
+            110.0,
+            111.0,
+            112.0,
+        ], declaration
+
+
+def test_a_depth_one_signal_series_keeps_refusing_an_undefined_output() -> None:
+    """Only a windowed series takes the Engine's rule for an output the registry leaves undefined.
+
+    A flat Bollinger band leaves ``percent_b`` undefined. At depth 1 signal generation keeps
+    its stricter check and refuses the bar; at depth 2 the window accepts it as a backtest does.
+    """
+    flat = _probe_hours(32, close=lambda index: 100.0)
+    declaration: dict[str, object] = {
+        "name": "Bollinger Bands",
+        "params": {"period": 20, "multiplier": 2.0},
+    }
+
+    for depth_one in (declaration, {**declaration, "history_depth": 1}):
+        strategy = _window_strategy([depth_one])
+        service, _ = _probe_session(strategy, {("BTCUSDT", "1h"): flat})
+        with pytest.raises(ValueError, match="emitted a non-finite value"):
+            service.start(_config(), _hour(30))
+        assert strategy.observed == []
+
+    windowed = _window_strategy([{**declaration, "history_depth": 2}])
+    service, _ = _probe_session(windowed, {("BTCUSDT", "1h"): flat})
+    service.start(_config(), _hour(30))
+    window = cast(
+        Mapping[str, tuple[Mapping[str, float], ...]], windowed.observed[0]["indicators"]
+    )[_BANDS]
+    assert len(window) == 2
+    assert all(math.isnan(element["percent_b"]) for element in window)

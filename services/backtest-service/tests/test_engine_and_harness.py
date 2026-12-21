@@ -9216,6 +9216,70 @@ def test_a_policy_reads_the_deciding_value_of_a_series_the_strategy_reads_as_a_w
     assert json.loads(str(features[0][0]))[atr] == window[-1]
 
 
+def test_a_run_timeframe_series_without_a_window_passes_the_very_object_its_state_returned(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An undeclared or depth-1 series on the run timeframe keeps main's object rule.
+
+    The state returns a new ``OrderedDict`` per update. Each decision must receive the
+    very object the state returned for its bar, not a copy and not a plain ``dict``.
+    """
+    _use_probe_registry(monkeypatch)
+    returned: list[OrderedDict[str, float]] = []
+
+    def ordered_update(self: _HistoryProbeState, candle: Candle) -> OrderedDict[str, float]:
+        self.seen += 1
+        value = OrderedDict(close=candle.close, seen=float(self.seen))
+        returned.append(value)
+        return value
+
+    monkeypatch.setattr(_HistoryProbeState, "update", ordered_update)
+    candles = _probe_hours(16)
+    for name, declaration in (
+        ("undeclared", _PROBE_DECLARATION),
+        ("depth-one", {**_PROBE_DECLARATION, "history_depth": 1}),
+    ):
+        returned.clear()
+        strategy = _window_strategy([declaration])
+        result = _probe_run(tmp_path / name, strategy, candles, start_index=10, last_index=14)
+        received = [
+            cast(Mapping[str, object], item["indicators"])[_PROBE] for item in strategy.observed
+        ]
+        assert len(received) == 5, name
+        assert all(type(value) is OrderedDict for value in received), name
+        # The preload only seeds this series, so the five updates are the decisions' bars.
+        assert len(returned) == 5, name
+        assert all(
+            value is state_value for value, state_value in zip(received, returned, strict=True)
+        ), name
+        assert [cast(Mapping[str, float], value)["close"] for value in received] == [
+            candle.close for candle in candles[10:15]
+        ], name
+        assert result.integrity_status == "passed"
+
+
+def test_duplicate_declarations_reach_the_strategy_with_the_deepest_window(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The deepest of two declarations of one series wins whichever comes first."""
+    _use_probe_registry(monkeypatch)
+    for name, depths in (("shallow-first", (2, 4)), ("deep-first", (4, 2))):
+        strategy = _window_strategy(
+            [{**_PROBE_DECLARATION, "history_depth": depth} for depth in depths]
+        )
+        result = _probe_run(
+            tmp_path / name, strategy, _probe_hours(14), start_index=10, last_index=12
+        )
+        assert [_probe_window(item) for item in strategy.observed] == [
+            _closes_and_seen((107, 108, 109, 110), (4, 5, 6, 7)),
+            _closes_and_seen((108, 109, 110, 111), (5, 6, 7, 8)),
+            _closes_and_seen((109, 110, 111, 112), (6, 7, 8, 9)),
+        ], name
+        assert _entry_names(result) == [("HISTORY_PROBE", {}, 4)], name
+
+
 def test_the_engine_stops_when_a_history_window_is_out_of_step(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
