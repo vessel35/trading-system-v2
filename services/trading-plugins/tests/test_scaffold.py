@@ -387,3 +387,109 @@ def test_a_failing_statement_builder_leaves_nothing_behind(root: Path) -> None:
     assert not (root / "init-scripts/signal-service/20260927").exists() or not list(
         (root / "init-scripts/signal-service/20260927").iterdir()
     )
+
+
+# --- issue #66: a series declared with history_depth ----------------------------------------
+
+
+def _ruff_clean(path: Path) -> None:
+    for command in (["check"], ["format", "--check"]):
+        run = subprocess.run(
+            [sys.executable, "-m", "ruff", *command, "--config", str(_PLUGINS_CONFIG), str(path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert run.returncode == 0, run.stdout + run.stderr
+
+
+def _unwrapped(source: str) -> str:
+    """The source with ruff format's line wrapping undone, for matching one call."""
+    return " ".join(source.split()).replace("( ", "(").replace(" )", ")")
+
+
+def _generated_tests_hold(result: ScaffoldResult, spec: ScaffoldSpec) -> ModuleType:
+    """Run the generated declaration and decision tests; the registration one needs real SQL."""
+    name = f"_generated_{spec.module_name}_tests"
+    module = _load(result.test_module, name)
+    try:
+        module.test_the_declaration_is_what_the_scaffold_was_given()
+        module.test_the_scaffold_holds_until_the_decision_is_written()
+    finally:
+        sys.modules.pop(name, None)
+    return module
+
+
+def test_a_series_declared_with_history_depth_is_scaffolded_with_a_window(root: Path) -> None:
+    band_params: dict[str, object] = {"multiplier": 2.0, "period": 20}
+    bands: dict[str, object] = {"name": "Bollinger Bands", "params": band_params}
+    spec = _spec(
+        strategy_id="window-scaffold",
+        class_name="WindowScaffold",
+        series=[{**bands, "history_depth": 4}, {"name": "EMA", "params": {"period": 9}}],
+        supported_timeframes=["1h"],
+    )
+    result, cls = _write(root, spec)
+    try:
+        source = result.strategy_module.read_text()
+        assert (
+            'self.series_history(inputs, "Bollinger Bands", {"multiplier": 2.0, "period": 20})'
+            in _unwrapped(source)
+        )
+        assert 'self.series(inputs, "EMA", {"period": 9})' in source
+        assert 'self.series(inputs, "Bollinger Bands"' not in source
+        for path in (result.strategy_module, result.test_module):
+            _ruff_clean(path)
+        test_source = result.test_module.read_text()
+        assert (
+            'series_key_of("Bollinger Bands", {"multiplier": 2.0, "period": 20}, _TIMEFRAME): ('
+            in test_source
+        )
+        assert 'series_key_of("EMA", {"period": 9}, _TIMEFRAME): 1.0' in test_source
+        generated = _generated_tests_hold(result, spec)
+        market = generated._market_data(generated._candle(0, 100.0))
+        candles = market["candles"]
+        assert len(candles) == 4 and candles[-1] is market["candle"]
+        assert [candle.close_time for candle in candles] == sorted(
+            {candle.close_time for candle in candles}
+        )
+        window = market["indicators"][series_key_of("Bollinger Bands", band_params, "1h")]
+        assert window == (1.0, 1.0, 1.0, 1.0)
+        assert author_check.stage_declaration(spec.strategy_id, cls).status == "passed"
+    finally:
+        sys.modules.pop(f"trading_plugins.strategies.{spec.module_name}", None)
+
+    with pytest.raises(ValueError, match="series must be a list"):
+        _spec(series=[{**bands, "depth": 4}])
+    for declared, message in (
+        ({**bands, "timeframe": "4h", "history_depth": 3}, "is backtest-only"),
+        (
+            {"name": "EMA", "params": {"period": 9}, "timeframe": "15m", "history_depth": 2},
+            "does not resolve",
+        ),
+    ):
+        with pytest.raises(ValueError, match=message):
+            _spec(strategy_id="refused-window", series=[declared], supported_timeframes=["1h"])
+    strategies = root / "services/trading-plugins/trading_plugins/strategies"
+    assert not (strategies / "refused_window.py").exists()
+
+    one = _spec(
+        strategy_id="depth-one-scaffold",
+        class_name="DepthOneScaffold",
+        series=[{**bands, "history_depth": 1}],
+        supported_timeframes=["1h"],
+    )
+    result, _ = _write(root, one)
+    try:
+        source = result.strategy_module.read_text()
+        assert 'self.series(inputs, "Bollinger Bands"' in _unwrapped(source)
+        assert "series_history" not in source
+        test_source = result.test_module.read_text()
+        assert (
+            'series_key_of("Bollinger Bands", {"multiplier": 2.0, "period": 20}, _TIMEFRAME): 1.0,'
+            in test_source
+        )
+        generated = _generated_tests_hold(result, one)
+        assert len(generated._market_data(generated._candle(0, 100.0))["candles"]) == 1
+    finally:
+        sys.modules.pop(f"trading_plugins.strategies.{one.module_name}", None)

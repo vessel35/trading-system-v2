@@ -48,6 +48,7 @@ from typing import Final
 
 from core_lib.candles import TIMEFRAME_PATTERN
 from core_lib.identifiers import PLUGIN_IDENTIFIER_PATTERN
+from core_lib.series import MAX_SERIES_HISTORY_DEPTH
 
 __all__ = [
     "PLATFORM_CAPABILITIES",
@@ -267,17 +268,70 @@ PLATFORM_CAPABILITIES: Final[Mapping[str, Capability]] = _entries(
     Capability(
         id="series.history_depth",
         statement=(
-            "A strategy receives one value per registered series: the value at the deciding "
-            "bar. Earlier values of a series are not passed and a strategy cannot keep state, "
-            "so a crossing of two indicators, or of price and an indicator, is not judged "
-            "directly; it can only be written as a relation that holds on the deciding bar. "
-            "Every confirmed candle is passed, so a crossing of candle values is something "
-            "the strategy can judge. The shape of one value is what series.value_shapes states."
+            "A strategy receives one value per registered series, the value at the deciding bar, "
+            "unless its declaration sets history_depth above 1; history_depth 1 is the same as "
+            "leaving it out. A series whose declarations on one timeframe set a largest "
+            "history_depth D of 2 or more arrives as a tuple of D values in time order: the "
+            "last is the deciding bar's value and each earlier one is the value the series "
+            "produced when that earlier bar of its own timeframe closed. "
+            "D runs up to the value recorded here. The series then needs its registered warm-up "
+            "plus D - 1 bars, which raises its stream's warm-up when that is the largest "
+            "requirement there, so the tuple is full from the first evaluated bar. A longer "
+            "warm-up seeds every other single-symbol series on that stream, indicator or "
+            "pattern and including one a policy reads, from more bars, so the declaring "
+            "strategy's other values can differ from a run without the depth. A paired series "
+            "is still seeded from its last matched bar pairs, as many as its registered warm-up, "
+            "and is unaffected, as is every series of a strategy that declares no depth. "
+            "A depth above 1 is refused "
+            "for a paired series, on a timeframe shorter than the run's, in an explicit series "
+            "selection, and when the run's indicator mode would not compute that series. Signal "
+            "generation passes a tuple only for a series on the run's own timeframe and refuses a "
+            "depth above 1 on any other timeframe; author_check refuses that declaration as well, "
+            "so a window on another timeframe is for direct backtests only. "
+            "Signal generation's policy below is the policy of the runtime it builds in manual "
+            "mode: the manual policy when the strategy supports money management (signal "
+            "generation does not start when manual is not among the supported modes or the "
+            "strategy declares the TradingSignal decision contract), and no policy when the "
+            "strategy does not. Signal generation passes the same tuple as a backtest at a "
+            "decision when all five of these hold: (1) the same strategy class and version, "
+            "params, symbol, run timeframe and registry; (2) the backtest's selection adds no "
+            "series on the run's timeframe, meaning its indicator mode is auto, or explicit "
+            "with a list that picks there only the strategy's declarations and the series the "
+            "backtest's money-management policy requires on the strategy timeframe (indicator "
+            "mode all adds every registered indicator there and breaks this), and with that "
+            "selection the backtest computes on the run's timeframe the same series that "
+            "signal generation resolves there, which are the strategy's declarations and the "
+            "series its policy requires on the strategy timeframe, resolved in indicator mode "
+            "auto, or the strategy's declarations alone when it has no policy; (3) the "
+            "backtest's money-management policy requires the same warm-up on the run's "
+            "timeframe as signal generation's policy, a side without a policy requiring none, "
+            "so with (1) and (2) both seed from the same number of bars; (4) the backtest "
+            "starts at the open time of the bar the session decided when it last started or "
+            "rewarmed, so both seed from the same bars; (5) both receive the same candles from "
+            "the first seed bar to the decision, and the decision comes before the session's "
+            "next rewarm. A run that breaks any of these can pass different values, as it "
+            "already can for the deciding value. "
+            "The tuple holds only that series' last D values; the strategy still keeps no state, "
+            "and every confirmed candle remains in its candles input. The shape of each element "
+            "is what series.value_shapes states."
         ),
-        value=1,
+        value=MAX_SERIES_HISTORY_DEPTH,
         proof=CapabilityProof.BEHAVIOR,
         verified_by=(
             f"{_ENGINE_TESTS}::test_a_strategy_receives_one_value_per_resolved_series_at_each_bar",
+            f"{_ENGINE_TESTS}"
+            "::test_a_declared_history_depth_passes_earlier_values_aligned_with_candles",
+            f"{_ENGINE_TESTS}::test_a_longer_timeframe_history_holds_only_closed_bars",
+            f"{_ENGINE_TESTS}::test_an_earlier_value_is_the_value_its_bar_produced",
+            f"{_ENGINE_TESTS}"
+            "::test_the_document_07_retest_rule_is_expressible_within_a_history_depth",
+            f"{_ENGINE_TESTS}"
+            "::test_a_window_differs_from_signal_generation_when_a_parity_condition_breaks",
+            f"{_ENGINE_TESTS}::test_a_declared_depth_reseeds_the_other_series_of_its_stream",
+            f"{_CORE_TESTS}::test_history_depth_is_bounded_and_refused_on_a_shorter_timeframe",
+            f"{_SIGNAL_TESTS}"
+            "::test_signal_generation_passes_the_backtest_history_window_on_the_run_timeframe",
+            f"{_SIGNAL_TESTS}::test_signal_generation_refuses_a_history_depth_on_another_timeframe",
         ),
     ),
     Capability(
@@ -286,10 +340,11 @@ PLATFORM_CAPABILITIES: Final[Mapping[str, Capability]] = _entries(
             "In a backtest the Engine keeps as warm-up for the run's own timeframe only the "
             "last bars that closed at or before the run start. How many is the largest of the "
             "strategy's min_history, the registered warm-up of each series resolved on that "
-            "timeframe, including one a policy reads there such as the ATR behind an ATR "
+            "timeframe plus its declared history depth minus one, including one a policy reads "
+            "there such as the ATR behind an ATR "
             "stop, and the min_history of each policy requirement on that timeframe. Every "
             "series on the run's timeframe other than a paired series, which is computed from "
-            "two symbols, is seeded from those bars, and the strategy's "
+            "two symbols, is computed from those bars, and the strategy's "
             "candle list starts with them; neither those series nor that list uses an earlier "
             "bar, even when the data feed holds one. Neither a series declaration nor the run "
             "configuration has a warm-up setting. A series that carries state forward, such "

@@ -111,6 +111,35 @@ def test_an_unregistered_parameter_combination_is_refused() -> None:
     assert capability("series.registration_unit").value == "name and parameter combination"
 
 
+def test_history_depth_is_bounded_and_refused_on_a_shorter_timeframe() -> None:
+    from core_lib.indicators import DEFAULT_REGISTRY
+    from core_lib.patterns import DEFAULT_PATTERN_REGISTRY
+    from core_lib.series import MAX_SERIES_HISTORY_DEPTH
+    from core_lib.series_resolution import series_specs_from_descriptors
+
+    def resolve(descriptor: dict[str, object]) -> list[tuple[str, int]]:
+        return [
+            (item.timeframe, item.history_depth)
+            for item in series_specs_from_descriptors(
+                [descriptor],
+                DEFAULT_REGISTRY,
+                DEFAULT_PATTERN_REGISTRY,
+                execution_timeframe="1h",
+            )
+        ]
+
+    ema = {"name": "EMA", "params": {"period": 9}}
+    assert capability("series.history_depth").value == MAX_SERIES_HISTORY_DEPTH == 100
+    assert resolve({**ema, "history_depth": MAX_SERIES_HISTORY_DEPTH}) == [("1h", 100)]
+    with pytest.raises(ValueError, match="between 1 and 100"):
+        resolve({**ema, "history_depth": MAX_SERIES_HISTORY_DEPTH + 1})
+    with pytest.raises(ValueError, match="at least as long as 1h"):
+        resolve({**ema, "timeframe": "15m", "history_depth": 2})
+    assert resolve({**ema, "timeframe": "15m"}) == [("15m", 1)]
+    assert resolve({**ema, "timeframe": "15m", "history_depth": 1}) == [("15m", 1)]
+    assert resolve({**ema, "timeframe": "60m", "history_depth": 2}) == [("60m", 2)]
+
+
 def test_a_series_value_is_a_number_or_named_numbers() -> None:
     assert get_args(SeriesValue) == (float, dict[str, float])
     assert capability("series.value_shapes").value == ("float", "dict[str, float]")

@@ -40,12 +40,12 @@ from core_lib.identifiers import PLUGIN_IDENTIFIER_PATTERN, is_plugin_identifier
 from core_lib.indicators import DEFAULT_REGISTRY
 from core_lib.money_management import MoneyManagementBase, MoneyManagementFactory
 from core_lib.patterns import DEFAULT_PATTERN_REGISTRY
-from core_lib.series import series_key_of
+from core_lib.series import series_history_depth, series_key_of
 from core_lib.series_resolution import series_specs_from_descriptors
 from core_lib.strategy import FieldSpec, MoneyManagementSupport, ParameterSchema, StrategyProfile
 
 from . import facts
-from .author_check import MONEY_MANAGEMENT_OWNED_PARAMETERS
+from .author_check import MONEY_MANAGEMENT_OWNED_PARAMETERS, history_window_refusal
 from .discovery import discover_money_management
 
 __all__ = [
@@ -159,10 +159,12 @@ class ScaffoldSpec:
             and isinstance(item.get("name"), str)
             and item["name"]
             and isinstance(item.get("params"), dict)
-            and set(item) <= {"name", "params", "timeframe"}
+            and set(item) <= {"name", "params", "timeframe", "history_depth"}
             for item in series
         ):
-            raise ValueError("series must be a list of {name, params[, timeframe]} objects")
+            raise ValueError(
+                "series must be a list of {name, params[, timeframe][, history_depth]} objects"
+            )
         timeframes = data["supported_timeframes"]
         if (
             not isinstance(timeframes, list)
@@ -246,8 +248,9 @@ class ScaffoldSpec:
         """Refuse what pre-deployment stages 2 and 3 would refuse, before any file is written.
 
         Every timeframe must be well formed, every series must resolve in the registries for
-        every supported timeframe, every mode must be deployed with its declared settings
-        accepted, and a policy that requires signal exits needs a strategy that emits them.
+        every supported timeframe, a ``history_depth`` above 1 must sit on the strategy's own
+        timeframe, every mode must be deployed with its declared settings accepted, and a
+        policy that requires signal exits needs a strategy that emits them.
         """
         for timeframe in self.supported_timeframes:
             try:
@@ -270,6 +273,9 @@ class ScaffoldSpec:
                         f"series {descriptor} does not resolve at {timeframe}: "
                         f"{type(error).__name__}: {error}"
                     ) from error
+            refusal = history_window_refusal(descriptor)
+            if refusal is not None:
+                raise ValueError(f"series {descriptor} is refused: {refusal}")
         deployed = discover_money_management()[0] if policies is None else policies
         for mode in self.supported_modes:
             policy_class = deployed.get(mode)
@@ -361,14 +367,54 @@ def _series_label(descriptor: Mapping[str, Any]) -> str:
     return label
 
 
+def _series_read_key(spec: ScaffoldSpec, descriptor: Mapping[str, Any]) -> str:
+    """The key a declaration is read by; ``"strategy"`` and no timeframe are the same key."""
+    declared = descriptor.get("timeframe")
+    own = declared if isinstance(declared, str) and declared != "strategy" else None
+    return series_key_of(
+        descriptor["name"], descriptor["params"], own or spec.supported_timeframes[0]
+    )
+
+
+def _merged_depths(spec: ScaffoldSpec) -> dict[str, int]:
+    """Each read key's depth: the largest ``history_depth`` among the declarations behind it."""
+    depths: dict[str, int] = {}
+    for item in spec.series:
+        key = _series_read_key(spec, item)
+        depths[key] = max(depths.get(key, 1), series_history_depth(item))
+    return depths
+
+
+def _series_reads(spec: ScaffoldSpec) -> str:
+    """One read per declaration, and one window read per key whose merged depth is above 1."""
+    depths = _merged_depths(spec)
+    windows_read: set[str] = set()
+    lines: list[str] = []
+    for item in spec.series:
+        key = _series_read_key(spec, item)
+        helper = "series"
+        if depths[key] > 1:
+            if key in windows_read:
+                continue
+            windows_read.add(key)
+            helper = "series_history"
+        lines.append(
+            f"            {_literal(_series_label(item))}: self.{helper}("
+            f"inputs, {_literal(item['name'])}, {_literal(item['params'])}"
+            f"{_read_timeframe(item)}),\n"
+        )
+    return "".join(lines)
+
+
 def render_strategy_module(spec: ScaffoldSpec) -> str:
     """The strategy module: declaration as given, decision left at the marked place."""
     generated = datetime.now(UTC).strftime("%Y-%m-%d")
     series_lines = "".join(f"                {_literal(item)},\n" for item in spec.series)
-    reads = "".join(
-        f"            {_literal(_series_label(item))}: self.series("
-        f"inputs, {_literal(item['name'])}, {_literal(item['params'])}{_read_timeframe(item)}),\n"
-        for item in spec.series
+    reads = _series_reads(spec)
+    reads_comment = (
+        "the declared series at the deciding bar, read by name and parameters"
+        if max(_merged_depths(spec).values(), default=1) == 1
+        else "the declared series at the deciding bar, or a window ending there"
     )
     profile = spec.profile
     capabilities = "".join(
@@ -467,7 +513,7 @@ class {spec.class_name}(StrategyBase):
         current_position: Position | None,
     ) -> DecisionIntent | None:
         inputs = self.read_inputs(market_data)
-        # [series 3] the declared series at the deciding bar, read by name and parameters
+        # [series 3] {reads_comment}
         series: dict[str, object] = {{
 {reads}        }}
         # 여기부터 판단: replace the HOLD below with the document's rule, using ``series``,
@@ -499,13 +545,17 @@ def _field_arguments(spec: Mapping[str, Any]) -> str:
 def render_test_module(spec: ScaffoldSpec, registration_relative: str) -> str:
     """The test module: the declaration, the registration file, and the decision's empty place."""
     timeframe = spec.supported_timeframes[0]
+    depths = _merged_depths(spec)
     indicator_lines = "".join(
         "            series_key_of("
         f"{_literal(item['name'])}, {_literal(item['params'])}, {_timeframe_literal(item)}"
-        "): 1.0,\n"
+        f"): {_placeholder(depths[_series_read_key(spec, item)])},\n"
         for item in spec.series
     )
     declared = _literal([dict(item) for item in spec.series])
+    longest = max(depths.values(), default=1)
+    dataclasses_import = "from dataclasses import replace\n" if longest > 1 else ""
+    market_data = _market_data_source(longest, indicator_lines)
     return f'''"""Tests for the scaffold: the declaration, the registration file, and the decision.
 
 {spec.class_name} was generated by ``python -m trading_plugins.scaffold``. The first two tests
@@ -517,7 +567,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, datetime, timedelta
+{dataclasses_import}from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from core_lib.series import series_key_of
@@ -560,18 +610,7 @@ def _candle(index: int, close: float) -> Candle:
     )
 
 
-def _market_data(candle: Candle) -> dict[str, object]:
-    """One deciding bar with a placeholder value for every declared series; fill in real ones."""
-    return {{
-        "candles": [candle],
-        "candle": candle,
-        "symbol": candle.symbol,
-        "timeframe": _TIMEFRAME,
-        "market_type": "futures",
-        "indicators": {{
-{indicator_lines}        }},
-    }}
-
+{market_data}
 
 def test_the_declaration_is_what_the_scaffold_was_given() -> None:
     metadata = {spec.class_name}.get_metadata()
@@ -615,6 +654,55 @@ def test_the_scaffold_holds_until_the_decision_is_written() -> None:
     assert isinstance(decision, DecisionIntent)
     assert decision.action is DecisionAction.HOLD
     assert decision.reason == "scaffold"
+'''
+
+
+def _placeholder(depth: int) -> str:
+    """The test's stand-in value: one ``1.0``, or a tuple of ``depth`` of them for a window."""
+    if depth == 1:
+        return "1.0"
+    return "(" + ", ".join(["1.0"] * depth) + ")"
+
+
+def _market_data_source(longest: int, indicator_lines: str) -> str:
+    """The generated ``_market_data``; its candles end at the deciding bar, one per window value."""
+    if longest == 1:
+        return f'''def _market_data(candle: Candle) -> dict[str, object]:
+    """One deciding bar with a placeholder value for every declared series; fill in real ones."""
+    return {{
+        "candles": [candle],
+        "candle": candle,
+        "symbol": candle.symbol,
+        "timeframe": _TIMEFRAME,
+        "market_type": "futures",
+        "indicators": {{
+{indicator_lines}        }},
+    }}
+'''
+    return f'''def _market_data(candle: Candle) -> dict[str, object]:
+    """One deciding bar and the {longest - 1} before it, with placeholder series values.
+
+    A series declared with ``history_depth`` holds a tuple ending at the deciding bar's value;
+    fill in real ones.
+    """
+    width = candle.close_time - candle.open_time
+    earlier = [
+        replace(
+            candle,
+            open_time=candle.open_time - width * back,
+            close_time=candle.close_time - width * back,
+        )
+        for back in range({longest - 1}, 0, -1)
+    ]
+    return {{
+        "candles": [*earlier, candle],
+        "candle": candle,
+        "symbol": candle.symbol,
+        "timeframe": _TIMEFRAME,
+        "market_type": "futures",
+        "indicators": {{
+{indicator_lines}        }},
+    }}
 '''
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -54,7 +54,16 @@ from core_lib.patterns import (
     PatternSpec,
 )
 from core_lib.ports import Broker, CatalogStore, Clock, CostModel, DataFeed, EvidenceSink
-from core_lib.series import PairedSeriesState, SeriesState, series_key_of
+from core_lib.series import (
+    PairedSeriesState,
+    SeriesHistoryWindows,
+    SeriesState,
+    SeriesValue,
+    capture_series_value,
+    check_series_value,
+    seed_and_buffer,
+    series_key_of,
+)
 from core_lib.series_resolution import (
     ResolvedSeriesSpec,
     resolve_series_specs,
@@ -376,6 +385,7 @@ class Engine:
         self._indicator_states: dict[str, SeriesState | PairedSeriesState] = {}
         self._indicator_values: dict[str, object] = {}
         self._indicator_source_candles: dict[str, Candle] = {}
+        self._history_windows = SeriesHistoryWindows({})
         self._series_histories: dict[CandleStream, list[Candle]] = {}
         self._series_preloads: dict[CandleStream, list[Candle]] = {}
         self._series_positions: dict[CandleStream, int] = {}
@@ -527,6 +537,11 @@ class Engine:
                     "params": dict(resolved_spec.params),
                     "timeframe": resolved_spec.timeframe,
                     "version": resolved_spec.version,
+                    **(
+                        {"history_depth": resolved_spec.history_depth}
+                        if resolved_spec.history_depth > 1
+                        else {}
+                    ),
                 }
                 for resolved_spec in self._indicator_specs
             ]
@@ -590,6 +605,12 @@ class Engine:
         self._indicator_values = {}
         self._indicator_source_candles = {}
         execution_timeframe = self._config().timeframe
+        self._history_windows = SeriesHistoryWindows(
+            {
+                series_key(resolved.spec, resolved.timeframe): resolved.history_depth
+                for resolved in self._indicator_specs
+            }
+        )
         for resolved in self._indicator_specs:
             key = series_key(resolved.spec, resolved.timeframe)
             state = self._indicator_states[key]
@@ -605,22 +626,36 @@ class Engine:
                 )
                 self._indicator_values[key] = value
                 self._indicator_source_candles[key] = primary[-1]
-            else:
-                single_state = cast(SeriesState, state)
-                preload = self._series_preloads[(self._config().symbol, resolved.timeframe)]
-                if resolved.timeframe == execution_timeframe:
-                    single_state.seed(preload)
-                else:
-                    single_state.seed(preload[:-1])
-                    value = single_state.update(preload[-1])
-                    self._assert_finite_indicator(
-                        value, resolved.identifier, resolved.undefined_outputs
-                    )
-                    self._indicator_values[key] = value
-                    self._indicator_source_candles[key] = preload[-1]
-            if not state.warmed_up:
-                raise ValueError("indicator state did not warm up after required preload")
+                if not paired_state.warmed_up:
+                    raise ValueError("indicator state did not warm up after required preload")
+                continue
+            preload = self._series_preloads[(self._config().symbol, resolved.timeframe)]
+            buffered = seed_and_buffer(
+                cast(SeriesState, state),
+                preload,
+                resolved.preload_updates(execution_timeframe),
+                self._series_check(resolved),
+                windowed=key in self._history_windows,
+            )
+            if resolved.timeframe != execution_timeframe:
+                source, current = buffered[-1]
+                self._indicator_values[key] = current
+                self._indicator_source_candles[key] = source
+            if key in self._history_windows:
+                self._history_windows.extend(
+                    key, [(source.close_time, value) for source, value in buffered]
+                )
+                for source, value in buffered:
+                    self._record_indicator_snapshot(key, value, source, is_warmup=True)
         return list(self._preload)
+
+    def _series_check(self, resolved: ResolvedSeriesSpec) -> Callable[[SeriesValue], None]:
+        """Return the Engine's finiteness check bound to one resolved series."""
+
+        def check(value: SeriesValue) -> None:
+            self._assert_finite_indicator(value, resolved.identifier, resolved.undefined_outputs)
+
+        return check
 
     def step_open(self, candle: Candle) -> None:
         """Charge open boundary, execute orders, charge crossings, then trigger."""
@@ -696,7 +731,7 @@ class Engine:
                 "symbol": self._config().symbol,
                 "timeframe": self._config().timeframe,
                 "market_type": self._config().market_type,
-                "indicators": dict(self._indicator_values),
+                "indicators": self._history_windows.strategy_indicators(self._indicator_values),
             },
             self._current_position(),
         )
@@ -1933,7 +1968,7 @@ class Engine:
         warmups = {(config.symbol, config.timeframe): strategy_min_history}
         for resolved in self._indicator_specs:
             primary = (config.symbol, resolved.timeframe)
-            warmups[primary] = max(warmups.get(primary, 0), resolved.min_history)
+            warmups[primary] = max(warmups.get(primary, 0), resolved.required_bars)
             if resolved.needs_reference_series:
                 if config.reference_symbol is None:
                     raise ValueError("reference_symbol is required by a paired series")
@@ -2279,6 +2314,7 @@ class Engine:
 
     def _update_indicators(self, candle: Candle) -> None:
         values: dict[str, object] = {}
+        produced: dict[str, list[tuple[object, Candle]]] = {}
         config = self._config()
         execution_timeframe = self._config().timeframe
         primary_streams = {
@@ -2314,8 +2350,13 @@ class Engine:
                     self._assert_finite_indicator(
                         value, resolved.identifier, resolved.undefined_outputs
                     )
+                    if key in self._history_windows:
+                        value = capture_series_value(value)
                     self._indicator_values[key] = value
                     self._indicator_source_candles[key] = source_candle
+                    if key in self._history_windows:
+                        self._history_windows.append(key, source_candle.close_time, value)
+                        produced.setdefault(key, []).append((value, source_candle))
 
         for resolved in self._indicator_specs:
             if not resolved.needs_reference_series:
@@ -2336,6 +2377,12 @@ class Engine:
                 self._indicator_source_candles[key] = primary_candle
             self._paired_positions[key] = end
 
+        # A window that took more than one value at this bar keeps the earlier ones in
+        # Evidence; the last one is the deciding value recorded below.
+        for key, items in produced.items():
+            for earlier_value, source in items[:-1]:
+                self._record_indicator_snapshot(key, earlier_value, source, is_warmup=True)
+
         for resolved in self._indicator_specs:
             key = series_key(resolved.spec, resolved.timeframe)
             recorded_value = self._indicator_values.get(key)
@@ -2343,26 +2390,39 @@ class Engine:
             if recorded_value is None or recorded_candle is None:
                 raise ValueError(f"series {key} has no finalized value at {candle.close_time}")
             values[key] = recorded_value
-            recordable = self._recordable_indicator_value(recorded_value)
-            self._sequence["indicator_snapshot"] += 1
-            self.evidence.record(
-                EvidenceRecord(
-                    "INDICATOR_SNAPSHOT",
-                    {
-                        "snapshot_seq": self._sequence["indicator_snapshot"],
-                        "indicator_key": key,
-                        "feature_ts": recorded_candle.close_time,
-                        "candle_open_time": recorded_candle.open_time,
-                        "candle_close_time": recorded_candle.close_time,
-                        "value": (
-                            recorded_value if isinstance(recorded_value, float | int) else None
-                        ),
-                        "value_json": recordable if isinstance(recordable, Mapping) else None,
-                        "is_warmup": False,
-                    },
-                )
-            )
+            self._record_indicator_snapshot(key, recorded_value, recorded_candle, is_warmup=False)
         self._indicator_values = values
+
+    def _record_indicator_snapshot(
+        self,
+        key: str,
+        value: object,
+        source_candle: Candle,
+        *,
+        is_warmup: bool,
+    ) -> None:
+        """Record one series value at the bar that produced it.
+
+        ``is_warmup`` marks a value kept for a ``history_depth`` window rather than a row of
+        the deciding-bar grid.
+        """
+        recordable = self._recordable_indicator_value(value)
+        self._sequence["indicator_snapshot"] += 1
+        self.evidence.record(
+            EvidenceRecord(
+                "INDICATOR_SNAPSHOT",
+                {
+                    "snapshot_seq": self._sequence["indicator_snapshot"],
+                    "indicator_key": key,
+                    "feature_ts": source_candle.close_time,
+                    "candle_open_time": source_candle.open_time,
+                    "candle_close_time": source_candle.close_time,
+                    "value": value if isinstance(value, float | int) else None,
+                    "value_json": recordable if isinstance(recordable, Mapping) else None,
+                    "is_warmup": is_warmup,
+                },
+            )
+        )
 
     @staticmethod
     def _assert_finite_indicator(
@@ -2377,18 +2437,11 @@ class Engine:
         A few outputs are undefined by the standard itself for degenerate windows
         (Bollinger %B when the band collapses, §3.10), and the registry names
         those. Forcing a number into them would put an invented value where the
-        standard refuses to define one, so they are allowed through as NaN.
+        standard refuses to define one, so they are allowed through as NaN. The rule
+        lives in core-lib so signal generation applies it to history windows as well.
         """
 
-        named = value.items() if isinstance(value, Mapping) else ((None, value),)
-        for key, item in named:
-            if isinstance(item, bool) or not isinstance(item, float | int):
-                raise ValueError(f"indicator {identifier} emitted a non-numeric value")
-            if math.isfinite(float(item)):
-                continue
-            if key is not None and key in undefined_outputs:
-                continue
-            raise ValueError(f"indicator {identifier} emitted a non-finite value")
+        check_series_value(value, identifier, undefined_outputs)
 
     @staticmethod
     def _recordable_indicator_value(value: object) -> object:

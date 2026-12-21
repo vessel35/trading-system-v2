@@ -29,7 +29,7 @@ from core_lib.strategy import (
     StrategyMetadata,
     reconcile_strategy_entry,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 from trading_plugins import registered_money_management
 
 from web_api.database import CatalogConnection, CryptoConnection, SignalConnection, get_settings
@@ -256,6 +256,33 @@ def _declared_money_management_json(mode: str, declared_json: str) -> str | None
             mode,
         )
         return base
+
+
+# The type of ``StrategyOption.required_indicators``: a row's declarations are checked
+# and serialized through it the way the response is, before they are put in the response.
+_REGISTERED_DECLARATIONS: Final = TypeAdapter(list[dict[str, object]])
+
+
+def _registered_declarations(strategy_id: str, entries: object) -> list[dict[str, object]]:
+    """Return a row's declarations for a strategy whose code does not describe it.
+
+    The database checks only that the column holds an array, so an entry may be any JSON
+    value, nested deeper than a response can be serialized. Such a row is already
+    unrunnable; when its entries do not validate and serialize as the response field
+    does, it shows no declarations, so one row cannot stop the whole listing.
+    """
+    try:
+        declarations = _REGISTERED_DECLARATIONS.validate_python(entries)
+        _REGISTERED_DECLARATIONS.dump_python(declarations, mode="json")
+    except Exception:  # noqa: BLE001 - isolate one registered row
+        _LOGGER.warning(
+            "strategy %s registers required_indicators the response cannot carry; "
+            "it is listed without them",
+            strategy_id,
+            exc_info=True,
+        )
+        return []
+    return declarations
 
 
 def _money_management_options(
@@ -740,12 +767,7 @@ class StrategyRepository:
             required_indicators=(
                 metadata.required_indicators
                 if metadata is not None
-                else list(
-                    cast(
-                        list[dict[str, object]],
-                        row["required_indicators_json"],
-                    )
-                )
+                else _registered_declarations(strategy_id, row["required_indicators_json"])
             ),
             min_history=(
                 metadata.min_history if metadata is not None else int(cast(int, row["min_history"]))

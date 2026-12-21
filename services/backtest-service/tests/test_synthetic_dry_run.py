@@ -44,7 +44,7 @@ from backtest_service.diagnostics.synthetic_dry_run import (
 from backtest_service.engine import Engine, RunResult
 from core_lib.money_management import turtle_n_series
 from core_lib.ports import DataFeed
-from core_lib.strategy import AdapterClass, StrategyMetadata
+from core_lib.strategy import AdapterClass, ParameterSchema, StrategyMetadata
 from core_lib.types import Candle
 from trading_plugins import discover_money_management, discover_strategies
 from trading_plugins.author_check import representative_settings
@@ -802,3 +802,58 @@ def test_a_1m_only_strategy_runs_on_its_minute_path(monkeypatch: pytest.MonkeyPa
     for config, _ in runs:
         assert config.start == BASE
         assert config.end == BASE + timedelta(minutes=240)
+
+
+class _HistoryDepthProbe:
+    """A test-only strategy declaring two history windows; it never decides anything."""
+
+    VERSION = "1.0.0"
+
+    def __init__(self, config: object) -> None:
+        self.config = config
+
+    @classmethod
+    def get_metadata(cls) -> StrategyMetadata:
+        base = discover_strategies()[0][_VESSEL].get_metadata()
+        return StrategyMetadata(
+            required_indicators=[
+                {"name": "EMA", "params": {"period": 200}, "history_depth": 100},
+                {
+                    "name": "Bollinger Bands",
+                    "params": {"period": 20, "multiplier": 2.0},
+                    "history_depth": 6,
+                },
+            ],
+            min_history=1,
+            supported_timeframes=["1h"],
+            profile=base.profile,
+        )
+
+    @classmethod
+    def get_parameter_schema(cls) -> ParameterSchema:
+        return ParameterSchema(fields={})
+
+    def analyze(self, market_data: dict[str, object], current_position: object) -> None:
+        indicators = market_data["indicators"]
+        assert isinstance(indicators, Mapping)
+        assert len(indicators["ema:period=200@1h"]) == 100
+        assert len(indicators["bollinger_bands:multiplier=2,period=20@1h"]) == 6
+        del current_position
+        return None
+
+
+def test_a_strategy_declaring_a_history_depth_dry_runs_with_matching_hashes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    found = dict(discover_strategies()[0])
+    found["history-depth-probe"] = cast(AdapterClass, _HistoryDepthProbe)
+    monkeypatch.setattr(synthetic_dry_run, "_discovered", lambda: found)
+
+    report = dry_run("history-depth-probe", "manual")
+
+    assert report.integrity_status == "passed"
+    assert report.warmup_candles == 299
+    assert report.hashes_match is True
+    assert report.trade_count == 0
+    assert list(tmp_path.glob("synthetic-dry-run-*")) == []

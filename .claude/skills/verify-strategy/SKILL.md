@@ -30,6 +30,48 @@ owns it - `docs/references/technical_indicators_calc_spec.md` for indicators,
 timeframe it was computed on, so `ema:period=200@4h` and `ema:period=200@15m` are different
 series and a strategy reading the wrong one still runs.
 
+For a series that passes a window, also check the window at a few decisions. Take its length D
+from the run's Evidence, not from the strategy's declarations: the series' entry in
+`BACKTEST_RUN_LOCAL.resolved_indicators_json` records the effective `history_depth` the run used,
+which is the largest of every declaration of that series on that timeframe, the money-management
+policy's included, and an entry without `history_depth` passes one value. The window is the
+values of the last D distinct `candle_close_time` rows of that key at or before the decision, counting the rows marked `is_warmup`, with each `null` output read as an
+undefined value. Before comparing such a window with signal generation's output, check the
+conditions under which the two are the same: Signal generation's policy below is the policy of
+the runtime it builds in manual mode: the manual policy when the strategy supports money
+management (signal generation does not start when manual is not among the supported modes or the
+strategy declares the TradingSignal decision contract), and no policy when the strategy does
+not. Signal generation passes the same tuple as a backtest at a decision when all five of these
+hold: (1) the same strategy class and version, params, symbol, run timeframe and registry; (2)
+the backtest's selection adds no series on the run's timeframe, meaning its indicator mode is
+auto, or explicit with a list that picks there only the strategy's declarations and the series
+the backtest's money-management policy requires on the strategy timeframe (indicator mode all
+adds every registered indicator there and breaks this), and with that selection the backtest
+computes on the run's timeframe the same series that signal generation resolves there, which are
+the strategy's declarations and the series its policy requires on the strategy timeframe,
+resolved in indicator mode auto, or the strategy's declarations alone when it has no policy; (3)
+the backtest's money-management policy requires the same warm-up on the run's timeframe as
+signal generation's policy, a side without a policy requiring none, so with (1) and (2) both
+seed from the same number of bars; (4) the backtest starts at the open time of the bar the
+session decided when it last started or rewarmed, so both seed from the same bars; (5) both
+receive the same candles from the first seed bar to the decision, and the decision comes before
+the session's next rewarm. A run that breaks any of these can pass different values, as it
+already can for the deciding value. In Evidence, check (2) against the run-timeframe entries of
+`resolved_indicators_json`, leaving out the entries the Engine appends at the end of that list
+for the money-management policy's requirements on `1d` (one per such requirement, today only
+turtle's `TURTLE_N`), because on a daily run their timeframe is the run's as well. That
+comparison is a necessary test: entries that differ from what signal generation resolves show
+(2) broken, but a match does not by itself show (2) holds, because the backtest's
+money-management policy and signal generation's policy can bring different series to the run's
+timeframe, so a series an explicit list adds can coincide with one signal generation's policy
+brings (an explicit `ATR` with period 14 on a daily turtle run, for one). (2) holds when the
+entries match and the run's `indicator_mode` is auto, or it is explicit and the remaining
+entries are only the strategy's declarations on the run's timeframe and the series that the
+policy recorded under `_money_management` in `params_json` requires on the strategy timeframe.
+Check the warm-up that (1) to (3) fix against `warmup_candles`, and (4) against `period_start`.
+A run that breaks a condition can pass different values, so a difference there is not by itself
+a finding against the strategy.
+
 ### 2. Representative decisions
 
 Take one entry and one exit and work them by hand from the document's rule. Confirm the bar

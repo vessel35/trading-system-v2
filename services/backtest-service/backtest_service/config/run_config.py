@@ -478,6 +478,13 @@ class RunConfig(BaseModel):
                 name, params, timeframe = series_descriptor_parts(item)
             except (TypeError, ValueError) as error:
                 raise ValueError(f"explicit_indicators[{index}]: {error}") from error
+            # The rebuilt descriptor below keeps only known keys, so a depth would vanish
+            # silently. How many values a strategy reads is the strategy's to declare.
+            if "history_depth" in item:
+                raise ValueError(
+                    f"explicit_indicators[{index}]: history_depth is declared by the strategy, "
+                    "not selected by the run"
+                )
             descriptor: dict[str, object] = {"name": name, "params": dict(params)}
             if "timeframe" in item:
                 descriptor["timeframe"] = timeframe

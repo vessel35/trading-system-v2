@@ -23,8 +23,10 @@ from core_lib.strategy import (
     StrategyReconciliationState,
 )
 from core_lib.types import Position, TradingSignal
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from web_api.database import SignalConnection
+from web_api.main import app, strategy_repository
 from web_api.models import StrategyOption, StrategyProfileResponse
 from web_api.repository import StrategyRepository
 
@@ -734,3 +736,174 @@ def test_read_failure_and_membership_findings_are_also_rejected_by_manager() -> 
         AdapterManager(_Catalog([]), allowlist_registry, money_management_policies={}).create(
             "allowlist-only", {"strategy_id": "allowlist-only", "params": {}}
         )
+
+
+# --- issue #66: a declared history_depth in the registered row ------------------------------
+
+_EMA_55: dict[str, object] = {"name": "EMA", "params": {"period": 55}}
+
+
+class _DepthFourStrategy(_FixtureStrategy):
+    """The fixture strategy with its one series declared at ``history_depth`` 4."""
+
+    @classmethod
+    def get_metadata(cls) -> StrategyMetadata:
+        metadata = super().get_metadata()
+        metadata.required_indicators = [{**_EMA_55, "history_depth": 4}]
+        return metadata
+
+
+class _DepthThreeAndFiveStrategy(_FixtureStrategy):
+    """The same series declared twice, at 3 and at 5; its effective depth is 5."""
+
+    @classmethod
+    def get_metadata(cls) -> StrategyMetadata:
+        metadata = super().get_metadata()
+        metadata.required_indicators = [
+            {**_EMA_55, "history_depth": 3},
+            {**_EMA_55, "history_depth": 5},
+        ]
+        return metadata
+
+
+def test_a_malformed_registered_depth_leaves_the_listing_and_other_rows_intact() -> None:
+    malformed: list[object] = ["4", 0, 101, True, 4.0, None]
+    entries = [("healthy", _FixtureStrategy), ("deep", _DepthFourStrategy)]
+    entries += [(f"malformed-{index}", _DepthFourStrategy) for index in range(len(malformed))]
+    registry = _register(*entries)
+    rows = [
+        _row("healthy"),
+        _row(
+            "deep",
+            adaptee_class=_DepthFourStrategy,
+            required_indicators_json=[{**_EMA_55, "history_depth": 4}],
+        ),
+        *(
+            _row(
+                f"malformed-{index}",
+                adaptee_class=_DepthFourStrategy,
+                required_indicators_json=[{**_EMA_55, "history_depth": depth}],
+            )
+            for index, depth in enumerate(malformed)
+        ),
+    ]
+
+    options = {option.strategy_id: option for option in _repository(rows, registry).list().data}
+
+    assert options["healthy"].runnable is True
+    assert options["healthy"].unrunnable_reason is None
+    assert options["deep"].runnable is True
+    assert options["deep"].required_indicators == [{**_EMA_55, "history_depth": 4}]
+    for index in range(len(malformed)):
+        option = options[f"malformed-{index}"]
+        assert option.unrunnable_reason is StrategyReconciliationState.DECLARATION_MISMATCH
+        assert option.runnable is False
+        _assert_bidirectional_pair(option)
+
+
+@pytest.mark.parametrize(
+    ("adaptee_class", "registered", "runnable"),
+    [
+        (_DepthFourStrategy, [dict(_EMA_55)], False),
+        (_DepthFourStrategy, [{**_EMA_55, "history_depth": 3}], False),
+        (_DepthFourStrategy, [{**_EMA_55, "history_depth": 4}], True),
+        (_DepthThreeAndFiveStrategy, [{**_EMA_55, "history_depth": 5}], True),
+    ],
+    ids=["row-without-depth", "row-depth-3", "row-depth-4", "code-3-and-5-row-5"],
+)
+def test_a_registered_depth_that_differs_from_the_code_is_unrunnable_and_refused_by_the_manager(
+    adaptee_class: type[_FixtureStrategy],
+    registered: list[dict[str, object]],
+    runnable: bool,
+) -> None:
+    registry = _register(("healthy", _FixtureStrategy), ("deep", adaptee_class))
+    row = _row("deep", adaptee_class=adaptee_class, required_indicators_json=registered)
+    options = {
+        option.strategy_id: option
+        for option in _repository([_row("healthy"), row], registry).list().data
+    }
+    manager = AdapterManager(_Catalog([row]), registry, money_management_policies={})
+
+    assert options["healthy"].runnable is True
+    assert options["deep"].runnable is runnable
+    if runnable:
+        assert options["deep"].unrunnable_reason is None
+        manager.create("deep", {"strategy_id": "deep", "params": {}})
+    else:
+        assert options["deep"].unrunnable_reason is StrategyReconciliationState.DECLARATION_MISMATCH
+        with pytest.raises(ValueError):
+            manager.create("deep", {"strategy_id": "deep", "params": {}})
+
+
+def test_a_row_without_a_readable_declaration_and_malformed_entries_stays_in_the_listing() -> None:
+    """A row the code cannot describe shows no declarations rather than breaking the list."""
+    registry = _register(("healthy", _FixtureStrategy), ("read-failed", _RuntimeReadFailure))
+    _RuntimeReadFailure.metadata_failure = RuntimeError("broken declaration")
+    malformed: list[object] = [42, {**_EMA_55, "history_depth": 4}]
+    rows = [
+        _row("healthy"),
+        _row("catalog-only", required_indicators_json=malformed),
+        _row(
+            "read-failed",
+            adaptee_class=_RuntimeReadFailure,
+            required_indicators_json=malformed,
+        ),
+        _row("catalog-only-deep", required_indicators_json=[{**_EMA_55, "history_depth": 4}]),
+    ]
+
+    options = {option.strategy_id: option for option in _repository(rows, registry).list().data}
+
+    assert list(options) == ["healthy", "catalog-only", "read-failed", "catalog-only-deep"]
+    assert options["healthy"].runnable is True
+    assert options["catalog-only"].unrunnable_reason is StrategyReconciliationState.CATALOG_ONLY
+    assert options["catalog-only"].required_indicators == []
+    assert (
+        options["read-failed"].unrunnable_reason
+        is StrategyReconciliationState.DECLARATION_READ_FAILED
+    )
+    assert options["read-failed"].required_indicators == []
+    assert options["catalog-only-deep"].required_indicators == [{**_EMA_55, "history_depth": 4}]
+    for option in options.values():
+        _assert_bidirectional_pair(option)
+
+
+def _nested_parameter(depth: int) -> object:
+    nested: object = 55
+    for _ in range(depth):
+        nested = {"inner": nested}
+    return nested
+
+
+def test_a_catalog_only_row_with_a_deeply_nested_parameter_stays_in_the_http_listing() -> None:
+    """A declaration the response cannot serialize shows no declarations, not HTTP 500."""
+    registry = _register(("healthy", _FixtureStrategy), ("read-failed", _RuntimeReadFailure))
+    _RuntimeReadFailure.metadata_failure = RuntimeError("broken declaration")
+    deep = [{"name": "EMA", "params": {"period": _nested_parameter(1000)}}]
+    shallow = [{"name": "EMA", "params": {"period": _nested_parameter(20)}}]
+    rows = [
+        _row("healthy"),
+        _row("catalog-only-nested", required_indicators_json=deep),
+        _row("read-failed", adaptee_class=_RuntimeReadFailure, required_indicators_json=deep),
+        _row("catalog-only-shallow", required_indicators_json=shallow),
+    ]
+    app.dependency_overrides[strategy_repository] = lambda: _repository(rows, registry)
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/v1/strategies")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    options = {item["strategy_id"]: item for item in response.json()["data"]}
+    assert list(options) == [
+        "healthy",
+        "catalog-only-nested",
+        "read-failed",
+        "catalog-only-shallow",
+    ]
+    assert options["healthy"]["runnable"] is True
+    assert options["catalog-only-nested"]["unrunnable_reason"] == "catalog_only"
+    assert options["catalog-only-nested"]["required_indicators"] == []
+    assert options["read-failed"]["unrunnable_reason"] == "declaration_read_failed"
+    assert options["read-failed"]["required_indicators"] == []
+    assert options["catalog-only-shallow"]["required_indicators"] == shallow

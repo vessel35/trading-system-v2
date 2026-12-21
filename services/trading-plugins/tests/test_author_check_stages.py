@@ -16,12 +16,15 @@ import sys
 import textwrap
 import uuid
 from collections.abc import Iterator, Mapping
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
+from typing import cast
 
 import pytest
 from core_lib.indicators.registry import build_default_registry
 from core_lib.patterns import TALIB_PATTERN_REGISTRY
+from core_lib.strategy import AdapterClass, StrategyMetadata
 from trading_plugins import author_check, discovery, registered_money_management
 from trading_plugins.author_check import (
     MONEY_MANAGEMENT_OWNED_PARAMETERS,
@@ -288,6 +291,103 @@ def test_an_unregistered_series_combination_fails_stage_2(tmp_path: Path) -> Non
     }
 
 
+def _declaring_class(declarations: list[dict[str, object]]) -> AdapterClass:
+    """A class whose metadata is a deployed strategy's, with these series declared."""
+    base = discovery.discover_strategies()[0][_DEPLOYED[0]].get_metadata()
+
+    class _Declaring:
+        @classmethod
+        def get_metadata(cls) -> StrategyMetadata:
+            return replace(
+                base,
+                required_indicators=[dict(item) for item in declarations],
+                supported_timeframes=["1h"],
+            )
+
+    return cast(AdapterClass, _Declaring)
+
+
+def test_stage_two_reports_each_history_depth_refusal_by_rule() -> None:
+    bands = {"name": "Bollinger Bands", "params": {"period": 20, "multiplier": 2.0}}
+    passed = author_check.stage_declaration(
+        "history-fixture", _declaring_class([{**bands, "history_depth": 6}])
+    )
+    assert passed.status == "passed"
+
+    ema = {"name": "EMA", "params": {"period": 9}}
+    unregistered: list[tuple[dict[str, object], str]] = [
+        ({**ema, "history_depth": True}, "history_depth must be an int"),
+        ({**ema, "history_depth": "2"}, "history_depth must be an int"),
+        ({**ema, "history_depth": 0}, "between 1 and 100"),
+        ({**ema, "history_depth": 101}, "between 1 and 100"),
+        ({**ema, "timeframe": "15m", "history_depth": 2}, "at least as long as 1h"),
+        ({"name": "BETA", "params": {"period": 5}, "history_depth": 2}, "two symbols"),
+        ({"name": "NOT_A_SERIES", "params": {}, "history_depth": 3}, "either registry"),
+    ]
+    unsupported = [
+        {**ema, "timeframe": timeframe, "history_depth": 2}
+        for timeframe in (
+            "4h",
+            "1d",
+            "60m",
+        )
+    ]
+    declarations = [{**bands, "history_depth": 6}]
+    declarations += [item for item, _ in unregistered]
+    declarations += unsupported
+    result = author_check.stage_declaration("history-fixture", _declaring_class(declarations))
+    assert result.status == "failed"
+    findings = list(result.findings)
+    assert [finding.rule for finding in findings] == ["series-unregistered"] * len(unregistered) + [
+        "series-history-unsupported"
+    ] * len(unsupported)
+    for finding, (declared, cause) in zip(findings, unregistered, strict=False):
+        assert finding.data["declared"] == declared
+        assert cause in finding.detail
+    for finding, declared in zip(findings[len(unregistered) :], unsupported, strict=True):
+        assert finding.data["declared"] == declared
+        assert finding.detail == (
+            f"history_depth 2 on timeframe {declared['timeframe']} is backtest-only: "
+            "author_check's synthetic dry run and signal generation pass a history window "
+            "only on the strategy's own timeframe"
+        )
+
+
+def _declaring_class_on(
+    declarations: list[object], supported_timeframes: list[str]
+) -> AdapterClass:
+    """``_declaring_class`` with its own supported timeframes and unchecked declarations."""
+    declared = cast(list[dict[str, object]], declarations)
+    base = _declaring_class(declared).get_metadata()
+
+    class _Declaring:
+        @classmethod
+        def get_metadata(cls) -> StrategyMetadata:
+            return replace(base, supported_timeframes=list(supported_timeframes))
+
+    return cast(AdapterClass, _Declaring)
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        {"name": "EMA", "params": {"period": 9}, "history_depth": True},
+        {"name": "EMA", "params": {"period": 9}, "timeframe": "4h", "history_depth": 2},
+        {"name": "EMA"},
+    ],
+    ids=["malformed-depth", "other-timeframe-depth", "missing-params"],
+)
+def test_stage_two_reports_only_the_timeframe_when_no_supported_timeframe_is_valid(
+    declared: dict[str, object],
+) -> None:
+    result = author_check.stage_declaration(
+        "history-fixture", _declaring_class_on([declared], ["2x"])
+    )
+    assert result.status == "failed"
+    assert [finding.rule for finding in result.findings] == ["timeframe-format"]
+    assert result.findings[0].data == {"timeframe": "2x"}
+
+
 def test_a_malformed_timeframe_fails_stage_2(tmp_path: Path) -> None:
     mode = _deployed_mode()
     modules = {
@@ -445,6 +545,7 @@ def test_the_rule_vocabulary_is_fixed() -> None:
         "identifier-format",
         "timeframe-format",
         "series-unregistered",
+        "series-history-unsupported",
         "policy-mode-not-deployed",
         "policy-settings-required",
         "runtime-refused",

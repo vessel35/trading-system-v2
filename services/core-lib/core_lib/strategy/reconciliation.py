@@ -8,7 +8,7 @@ from enum import StrEnum
 from typing import cast
 
 from core_lib.ports import StrategyRegistry
-from core_lib.series import series_descriptor_parts
+from core_lib.series import series_descriptor_parts, series_history_depth
 
 from .base import StrategyMetadata
 from .registry import AdapterClass, InProcessStrategyRegistry
@@ -160,9 +160,21 @@ def catalog_declaration_mismatch(
             f"{registered_timeframes!r} != {list(metadata.supported_timeframes)!r}"
         )
     registered_indicators = catalog_entry.get("required_indicators_json")
-    if registered_indicators is not None and _indicator_identities(
-        cast(Sequence[Mapping[str, object]], registered_indicators)
-    ) != _indicator_identities(metadata.required_indicators):
+    if registered_indicators is None:
+        return None
+    # A malformed declaration on either side is a mismatch of this one strategy, not an
+    # error that stops every caller reading a whole catalog.
+    try:
+        registered = _indicator_identities(
+            cast(Sequence[Mapping[str, object]], registered_indicators)
+        )
+    except (TypeError, ValueError) as error:
+        return f"catalog required_indicators are malformed: {error}"
+    try:
+        declared = _indicator_identities(metadata.required_indicators)
+    except (TypeError, ValueError) as error:
+        return f"Adaptee required_indicators are malformed: {error}"
+    if registered != declared:
         return (
             "catalog required_indicators do not match the Adaptee: "
             f"{registered_indicators!r} != {list(metadata.required_indicators)!r}"
@@ -172,15 +184,29 @@ def catalog_declaration_mismatch(
 
 def _indicator_identities(
     requirements: Sequence[Mapping[str, object]],
-) -> tuple[tuple[str, tuple[tuple[str, object], ...], str], ...]:
-    """Compare requirements by name, parameters, and declared timeframe."""
+) -> tuple[tuple[str, tuple[tuple[str, object], ...], str, int], ...]:
+    """Compare requirements by name, parameters, declared timeframe, and effective depth.
+
+    Several declarations of one identity run as one series with the largest
+    ``history_depth``, so that largest depth is what is compared. Identities are kept in
+    a list and found by equality, never hashed, so a parameter value that cannot be
+    hashed still compares.
+    """
     identities: list[tuple[str, tuple[tuple[str, object], ...], str]] = []
+    depths: list[int] = []
     for requirement in requirements:
         name, params, timeframe = series_descriptor_parts(requirement)
         identity = (name, tuple(sorted(params.items())), timeframe)
-        if identity not in identities:
+        depth = series_history_depth(requirement)
+        if identity in identities:
+            index = identities.index(identity)
+            depths[index] = max(depths[index], depth)
+        else:
             identities.append(identity)
-    return tuple(sorted(identities))
+            depths.append(depth)
+    return tuple(
+        sorted((*identity, depth) for identity, depth in zip(identities, depths, strict=True))
+    )
 
 
 def _catalog_entries_by_id(

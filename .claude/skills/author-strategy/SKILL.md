@@ -68,8 +68,10 @@ Then write down two more things the document never states but the implementation
   checked (`execution.protection_checked_from_bar_after_fill`), what happens when stop and
   target are touched in one bar (`execution.simultaneous_stop_and_target`), how many positions
   a run holds (`run.concurrent_directional_positions`), and how much series history a strategy
-  sees (`series.history_depth`). Record each with its capability id under the kind
-  "플랫폼 고정". Where the source fixes the same thing differently, it is not a platform detail
+  can declare (`series.history_depth`: a series entry may set `history_depth` from 2 up to the
+  recorded value and then arrives as a tuple ending at the deciding bar; 1 or nothing gives one
+  value, and several entries for the same series on one timeframe use the largest). Record
+  each with its capability id under the kind "플랫폼 고정". Where the source fixes the same thing differently, it is not a platform detail
   but a difference of the kind "능력 부재로 강제됨".
 
 Then find the two kinds of hole:
@@ -88,6 +90,41 @@ just the first.
 | Blank value | The document has no number, or says `TODO`. | Ask. Do not choose a value yourself, and do not silently take a "typical" one. |
 | Missing material | A needed indicator/parameter combination or pattern is not registered, or is registered under a name whose definition differs. | Report what has to be built first. This is platform work, not strategy work. |
 | Missing capability | The document needs something `capabilities.py` records as unsupported. | Report it. Do not route around it. |
+
+**A rule that compares a registered series across bars is not a missing capability.** A crossing
+of two series, or a break of a band followed by a retest, is expressed by declaring a
+`history_depth` of 2 or more on each series it reads. The window length is a blank value unless
+the document bounds how many bars the pattern may take; record it under `빈 값을 정함`. A rule is
+`능력 부재로 강제됨` when it needs a window the platform does not pass, which is any of three: one
+longer than the recorded maximum, one on a paired series (a depth above 1 is refused there), or
+one on a series of a timeframe other than the strategy's own (author_check refuses it as
+`series-history-unsupported` because neither the synthetic dry run nor signal generation can
+pass that window, although a direct backtest can). A depth that lengthens its stream's warm-up
+also seeds the other single-symbol
+series of that stream, indicators and patterns and a policy's ATR included, from more bars, so
+those values can move for this strategy; record that when the strategy also reads them. A paired
+series is still seeded from its last matched bar pairs, as many as its registered warm-up, and
+does not move. When the strategy's signals are to be compared with a backtest, these are the
+conditions under which the window is the same: Signal generation's policy below is the policy of
+the runtime it builds in manual mode: the manual policy when the strategy supports money
+management (signal generation does not start when manual is not among the supported modes or the
+strategy declares the TradingSignal decision contract), and no policy when the strategy does
+not. Signal generation passes the same tuple as a backtest at a decision when all five of these
+hold: (1) the same strategy class and version, params, symbol, run timeframe and registry; (2)
+the backtest's selection adds no series on the run's timeframe, meaning its indicator mode is
+auto, or explicit with a list that picks there only the strategy's declarations and the series
+the backtest's money-management policy requires on the strategy timeframe (indicator mode all
+adds every registered indicator there and breaks this), and with that selection the backtest
+computes on the run's timeframe the same series that signal generation resolves there, which are
+the strategy's declarations and the series its policy requires on the strategy timeframe,
+resolved in indicator mode auto, or the strategy's declarations alone when it has no policy; (3)
+the backtest's money-management policy requires the same warm-up on the run's timeframe as
+signal generation's policy, a side without a policy requiring none, so with (1) and (2) both
+seed from the same number of bars; (4) the backtest starts at the open time of the bar the
+session decided when it last started or rewarmed, so both seed from the same bars; (5) both
+receive the same candles from the first seed bar to the decision, and the decision comes before
+the session's next rewarm. A run that breaks any of these can pass different values, as it
+already can for the deciding value.
 
 **A constraint the capability list does not record yet is platform work done in the same
 changeset.** When the document runs into a rule the platform fixes but `capabilities.py` does not
@@ -164,6 +201,12 @@ Only with no blockages left, or with the deviations approved.
   writes the strategy module (declaration filled, `analyze` reading every declared series
   through the `StrategyBase` helpers and holding at the marked place), the test module, the
   registration SQL, and the `\ir` line; what is left to write is the decision and its tests.
+  Put a `history_depth` of 2 or more into the series entry of the scaffold input when the rule
+  needs earlier values. The generated `analyze` reads that series with
+  `self.series_history(...)`, which returns the whole tuple; `self.series(...)` still returns
+  the deciding value. The generated test gives that series a placeholder tuple of its length and
+  as many candles; replace the placeholders with real values. A series whose largest
+  `history_depth` is 1, written or left out, is generated with one value, as before.
 - **Declare no more than the document states.** `supported_timeframes` holds the timeframes
   the document tested, symbol and market scope follow the document, and a parameter exists
   only where the document names a value. Advertising a timeframe or a market the document
@@ -193,6 +236,18 @@ Only with no blockages left, or with the deviations approved.
   (the representative parameters). Then run the repository-root `pytest`. A strategy without
   its rows fails the first test of each suite, and that failure is yours to resolve, not a
   platform defect to report.
+  In the `_CASES` row of `test_strategy_contract_suite.py`, the value of each series key follows
+  its effective depth: the largest `history_depth` among the declarations of that key, where a
+  declaration that leaves `history_depth` out counts as 1 and a declaration that writes
+  `timeframe` `"strategy"` names the same key as one that leaves `timeframe` out. A key whose
+  effective depth is 2 or more supplies one tuple of that many values ending at the deciding
+  bar. A key whose effective depth is 1 supplies one value, not a tuple, even when a declaration
+  writes `history_depth: 1`. Declaring the same series with 3 and 5 therefore needs one tuple of
+  5 values. A key that a supported policy also requires on the strategy timeframe (the ATR of
+  `manual`, for one) keeps the row's value under every policy mode, as a run passes that series
+  to the strategy in the shape of its effective depth; the suite adds a policy's placeholder
+  value only for a key the strategy does not declare. The suite checks both shapes, on the row
+  and on the input each `analyze` call receives after the policy's keys are added.
 - Restart the services. A changed file that is already imported keeps its old body.
 
 ## 7. Finish at the screen

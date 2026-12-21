@@ -593,11 +593,17 @@ def _declared_specs(cls: AdapterClass, timeframe: str) -> dict[str, str]:
     for item in cls.get_metadata().required_indicators:
         name = str(item["name"])
         params = _params(item)
-        declared_timeframe = item.get("timeframe")
-        own = declared_timeframe if isinstance(declared_timeframe, str) else timeframe
-        key = series_key_of(name, params, own)
+        key = series_key_of(name, params, _declared_timeframe(item, timeframe))
         specs[_bare(key)] = key
     return specs
+
+
+def _declared_timeframe(item: Mapping[str, object], timeframe: str) -> str:
+    """The timeframe a declaration is keyed on: its own, or the run's when unset or "strategy"."""
+    declared = item.get("timeframe")
+    if isinstance(declared, str) and declared != "strategy":
+        return declared
+    return timeframe
 
 
 def _declared_keys(cls: AdapterClass, timeframe: str) -> set[str]:
@@ -627,6 +633,61 @@ def _policy_keys(cls: AdapterClass, mode: str, timeframe: str) -> dict[str, obje
     }
 
 
+def _with_policy_placeholders(
+    series: Mapping[str, object], extra: Mapping[str, object]
+) -> dict[str, object]:
+    """Add a policy's placeholder only for a key the strategy did not declare.
+
+    The run merges a strategy's and a policy's declaration of the same series into one
+    series at the strategy's effective depth, so on a shared key the strategy receives the
+    scenario's value, not the placeholder.
+    """
+    return {**series, **{key: value for key, value in extra.items() if key not in series}}
+
+
+def _strategy_series(
+    cls: AdapterClass, inputs: Inputs, timeframe: str, extra: Mapping[str, object]
+) -> dict[str, object]:
+    """The series mapping ``analyze`` receives, its value shapes checked after the merge."""
+    series = _with_policy_placeholders(inputs.indicators(cls, timeframe), extra)
+    _assert_series_shapes(cls, series, timeframe)
+    return series
+
+
+def _assert_series_shapes(cls: AdapterClass, series: Mapping[str, object], timeframe: str) -> None:
+    """Each declared key carries the shape of its effective ``history_depth``.
+
+    The effective depth of a key is the largest ``history_depth`` among the strategy's
+    declarations behind it, 1 when none sets one: a tuple of that length above 1, and one
+    value that is not a tuple at 1. A declared key missing from ``series`` and a key the
+    strategy did not declare are not looked at here.
+    """
+    depths: dict[str, int] = {}
+    for item in cls.get_metadata().required_indicators:
+        key = series_key_of(str(item["name"]), _params(item), _declared_timeframe(item, timeframe))
+        depth = item.get("history_depth", 1)
+        assert isinstance(depth, int), f"history_depth of {key} must be an int"
+        depths[key] = max(depths.get(key, 1), depth)
+    for key, depth in depths.items():
+        if key not in series:
+            continue
+        value = series[key]
+        shaped = (
+            isinstance(value, tuple) and len(value) == depth
+            if depth > 1
+            else not isinstance(value, tuple)
+        )
+        if not shaped:
+            received = (
+                f"a tuple of {len(value)}"
+                if isinstance(value, tuple)
+                else f"one {type(value).__name__}"
+            )
+            raise AssertionError(
+                f"series {key} has effective history_depth {depth} but the input carries {received}"
+            )
+
+
 def _market(
     cls: AdapterClass,
     case: Case,
@@ -638,7 +699,7 @@ def _market(
 ) -> dict[str, object]:
     """Build exactly the six keys the engine passes (capability ``run.strategy_inputs``)."""
     candles = inputs.candles(timeframe)
-    series: dict[str, object] = {**inputs.indicators(cls, timeframe), **(extra_series or {})}
+    series = _strategy_series(cls, inputs, timeframe, extra_series or {})
     return {
         "candles": candles,
         "candle": candles[-1],
@@ -810,6 +871,7 @@ def check_declared_series_are_registered(cls: AdapterClass, case: Case) -> None:
             assert set(inputs.indicators(cls, timeframe)) == _declared_keys(cls, timeframe), (
                 "the scenario must carry exactly the declared series"
             )
+            _assert_series_shapes(cls, inputs.indicators(cls, timeframe), timeframe)
         assert len(inputs.bars) > metadata.min_history, (
             "the scenario must carry the warm-up the strategy declares plus the deciding bar"
         )
@@ -944,7 +1006,7 @@ def check_declared_versus_accessed(cls: AdapterClass, case: Case, timeframe: str
     for inputs, side in case.steps:
         for mode in (None, *cls.get_metadata().money_management.supported):
             extra = {} if mode is None else _policy_keys(cls, mode, timeframe)
-            tracer = AccessTracer({**inputs.indicators(cls, timeframe), **extra})
+            tracer = AccessTracer(_strategy_series(cls, inputs, timeframe, extra))
             strategy = _instance(cls, case)
             params_tracer = AccessTracer(dict(strategy.config.params))
             object.__setattr__(strategy.config, "params", params_tracer)
@@ -1853,6 +1915,191 @@ def test_a_series_declared_on_its_own_timeframe_keeps_that_key() -> None:
     check_determinism(_HigherTimeframeStrategy, _FAULT_CASE, "1h")
     check_declared_versus_accessed(_HigherTimeframeStrategy, _FAULT_CASE, "1h")
     check_entry_and_exit_correspondence(_HigherTimeframeStrategy, _FAULT_CASE, "1h")
+
+
+# --- issue #66: the value shape of a series declared with history_depth ---------------------
+
+
+def _declaring_fault(declarations: list[dict[str, object]]) -> AdapterClass:
+    """``_FaultBase`` with only its declared series changed."""
+
+    class _DeclaringFault(_FaultBase):
+        @classmethod
+        def get_metadata(cls) -> StrategyMetadata:
+            metadata = _fault_metadata()
+            metadata.required_indicators = [dict(item) for item in declarations]
+            return metadata
+
+    return cast(AdapterClass, _DeclaringFault)
+
+
+def _shape_case(series: Mapping[str, object]) -> Case:
+    return Case(
+        strategy_id="fault-fixture",
+        params={},
+        timeframes=("1h",),
+        market_type="futures",
+        supported=("manual",),
+        default="manual",
+        signal_exit=True,
+        hold=_one(101.0, series),
+    )
+
+
+_EMA_9 = {"name": "EMA", "params": {"period": 9}}
+
+
+def test_each_declared_series_has_the_shape_of_its_effective_depth_in_every_case() -> None:
+    values = [
+        value
+        for case in _CASES.values()
+        for inputs, _side in case.steps
+        for value in inputs.series.values()
+    ]
+    assert len(values) == 44 and not any(isinstance(value, tuple) for value in values)
+    for strategy_id in _CASE_IDS:
+        check_declared_series_are_registered(_cls(strategy_id), _CASES[strategy_id])
+
+    def outcome(cls: AdapterClass, value: object) -> str:
+        try:
+            check_declared_series_are_registered(cls, _shape_case({"ema:period=9": value}))
+        except AssertionError as error:
+            return str(error)
+        return "passed"
+
+    three = _declaring_fault([{**_EMA_9, "history_depth": 3}])
+    assert outcome(three, (99.0, 100.0)) == (
+        "series ema:period=9@1h has effective history_depth 3 but the input carries a tuple of 2"
+    )
+    assert outcome(three, (98.0, 99.0, 100.0)) == "passed"
+    assert outcome(three, 100.0) == (
+        "series ema:period=9@1h has effective history_depth 3 but the input carries one float"
+    )
+
+    one = _declaring_fault([{**_EMA_9, "history_depth": 1}])
+    assert outcome(one, 100.0) == "passed"
+    assert "carries a tuple of 1" in outcome(one, (100.0,))
+    assert "carries a tuple of 3" in outcome(one, (98.0, 99.0, 100.0))
+
+    merged = _declaring_fault([{**_EMA_9, "history_depth": 3}, {**_EMA_9, "history_depth": 5}])
+    assert outcome(merged, (96.0, 97.0, 98.0, 99.0, 100.0)) == "passed"
+    assert "effective history_depth 5 but the input carries a tuple of 3" in outcome(
+        merged, (98.0, 99.0, 100.0)
+    )
+
+    spelled = _declaring_fault(
+        [{**_EMA_9, "timeframe": "strategy", "history_depth": 3}, {**_EMA_9, "history_depth": 5}]
+    )
+    assert _declared_keys(spelled, "1h") == {"ema:period=9@1h"}
+    assert outcome(spelled, (96.0, 97.0, 98.0, 99.0, 100.0)) == "passed"
+    assert "effective history_depth 5 but the input carries a tuple of 3" in outcome(
+        spelled, (98.0, 99.0, 100.0)
+    )
+
+    with pytest.raises(AssertionError, match="the scenario must carry exactly the declared series"):
+        check_declared_series_are_registered(three, _shape_case({}))
+
+
+_ATR_14 = {"name": "ATR", "params": {"period": 14}}
+_ATR_KEY = "atr:period=14@1h"
+_ATR_WINDOW = (6.0, 7.0, 8.0)
+
+
+class _SharedWindowStrategy(_FaultBase):
+    """Declares the ATR the manual policy also requires, as a window of three."""
+
+    @classmethod
+    def get_metadata(cls) -> StrategyMetadata:
+        metadata = _fault_metadata()
+        metadata.required_indicators = [dict(_EMA_9), {**_ATR_14, "history_depth": 3}]
+        return metadata
+
+    def analyze(
+        self, market_data: dict[str, object], current_position: Position | None
+    ) -> DecisionIntent | None:
+        candle, ema = self._read(market_data)
+        indicators = market_data["indicators"]
+        assert isinstance(indicators, Mapping)
+        window = indicators[_ATR_KEY]
+        if not (isinstance(window, tuple) and len(window) == 3):
+            raise ValueError(f"the ATR window arrived as {window!r}")
+        return self._judge(candle, ema, current_position)
+
+
+class _SharedValueStrategy(_FaultBase):
+    """Declares the ATR the manual policy also requires, as one value."""
+
+    @classmethod
+    def get_metadata(cls) -> StrategyMetadata:
+        metadata = _fault_metadata()
+        metadata.required_indicators = [dict(_EMA_9), dict(_ATR_14)]
+        return metadata
+
+
+def _shared_case(atr: object) -> Case:
+    def step(close: float) -> Inputs:
+        return _one(close, {"ema:period=9": 100.0, "atr:period=14": atr})
+
+    return Case(
+        strategy_id="fault-fixture",
+        params={},
+        timeframes=("1h",),
+        market_type="futures",
+        supported=("manual",),
+        default="manual",
+        signal_exit=True,
+        long=Direction(DecisionAction.ENTER_LONG, entry=step(101.0), exit=step(99.0)),
+        short=Direction(DecisionAction.ENTER_SHORT, entry=step(99.0), exit=step(101.0)),
+    )
+
+
+def test_a_series_the_strategy_and_its_policy_both_declare_keeps_the_strategy_shape(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window_cls = cast(AdapterClass, _SharedWindowStrategy)
+    case = _shared_case(_ATR_WINDOW)
+    extra = _policy_keys(window_cls, "manual", "1h")
+    assert extra[_ATR_KEY] == _POLICY_SERIES_VALUE
+    for inputs, _side in case.steps:
+        assert _strategy_series(window_cls, inputs, "1h", extra)[_ATR_KEY] == _ATR_WINDOW
+        market = _market(window_cls, case, inputs, "1h", extra_series=extra)
+        indicators = market["indicators"]
+        assert isinstance(indicators, Mapping) and indicators[_ATR_KEY] == _ATR_WINDOW
+    check_declared_series_are_registered(window_cls, case)
+    check_policy_independence(window_cls, case, "1h")
+    check_declared_versus_accessed(window_cls, case, "1h")
+
+    value_cls = cast(AdapterClass, _SharedValueStrategy)
+    value_case = _shared_case(7.0)
+    value_extra = _policy_keys(value_cls, "manual", "1h")
+    for inputs, _side in value_case.steps:
+        market = _market(value_cls, value_case, inputs, "1h", extra_series=value_extra)
+        indicators = market["indicators"]
+        assert isinstance(indicators, Mapping) and indicators[_ATR_KEY] == 7.0
+
+    plain = cast(AdapterClass, _FaultBase)
+    plain_extra = _policy_keys(plain, "manual", "1h")
+    for inputs, _side in _FAULT_CASE.steps:
+        market = _market(plain, _FAULT_CASE, inputs, "1h", extra_series=plain_extra)
+        indicators = market["indicators"]
+        assert isinstance(indicators, Mapping) and indicators[_ATR_KEY] == _POLICY_SERIES_VALUE
+    with pytest.raises(AssertionError, match="read undeclared series"):
+        check_declared_versus_accessed(cast(AdapterClass, _HiddenReadFault), _FAULT_CASE, "1h")
+    with pytest.raises(AssertionError, match="enumerated the series mapping"):
+        check_declared_versus_accessed(cast(AdapterClass, _EnumeratingReadFault), _FAULT_CASE, "1h")
+
+    def placeholder_wins(
+        series: Mapping[str, object], extra: Mapping[str, object]
+    ) -> dict[str, object]:
+        return {**series, **extra}
+
+    monkeypatch.setitem(globals(), "_with_policy_placeholders", placeholder_wins)
+    check_declared_series_are_registered(window_cls, case)
+    with pytest.raises(
+        AssertionError,
+        match=f"series {_ATR_KEY} has effective history_depth 3 but the input carries one float",
+    ):
+        check_policy_independence(window_cls, case, "1h")
 
 
 def test_a_type_checking_only_helper_import_is_not_a_runtime_dependency() -> None:

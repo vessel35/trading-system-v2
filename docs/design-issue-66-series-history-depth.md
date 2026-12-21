@@ -2643,3 +2643,21 @@ web-api의 production 코드, `apps/web`, 모든 `pyproject.toml`의 판, 배포
 
 **사람의 판단이 필요한 것.** 3.4절의 결론(문서 07의 두 행은 "차이 없음"이 아니라 "빈 값을 정함"이 된다)과, 일치가 정의 P의 조건
 아래에서만 보장된다는 점(목표 문장의 "backtest와 signal 경로에서 같게"는 이 조건을 붙여 읽어야 한다)이다.
+
+### 11.1 코드 리뷰에서 확정되어 설계 본문과 달라진 것
+
+코드 리뷰(Codex, `gpt-6.2-sol`, xhigh)는 첫 회차에서 Blocking 3, 확인 회차에서 Blocking 2, 마지막 확인 회차에서 Blocking 0이었다.
+코드 리뷰의 지적을 고치면서 설계 본문(2절과 4절의 다이어그램)과 달라진 곳은 다음 셋이며, 구현을 읽는 사람은 본문 대신 이
+절을 따른다.
+
+1. **창의 값은 붙잡을 때 복사한다.** `core_lib.series.history`에 `capture_series_value(value)`(dict면 복사하고 숫자면 그대로)가 있고,
+   `seed_and_buffer(state, candles, updates, check, *, windowed)`가 `windowed`가 참일 때만 그것을 쓴다. Engine의 `_update_indicators`와
+   signal 생성의 `_process`도 창이 있는 key에만 같은 복사를 하고, 복사한 같은 객체를 현재 값, 창, 미뤄 둔 Evidence 행이 함께
+   쓴다. 이유는 상태가 돌려준 dict를 다음 `update`에서 다시 쓰는 구현이 앞 봉 값을 덮어쓸 수 있기 때문이다. 깊이를 선언하지 않았거나
+   1인 series는 지금처럼 상태가 돌려준 객체를 그대로 받는다(`OrderedDict`의 형식도 바뀌지 않는다).
+2. **등록 행이 전략 클래스 없이 잘못된 선언을 가진 경우.** `StrategyRepository._database_option`이 선언을 읽지 못한 행과 카탈로그에만 있는
+   행의 `required_indicators`를 응답 모델과 같은 검사(`TypeAdapter`로 검사하고 직렬화)에 통과시키고, 통과하지 못하면 경고를
+   남기고 빈 목록으로 보여 준다. 그 행은 기존 사유(`catalog_only` 또는 `declaration_read_failed`)를 그대로 갖고 다른 행에는
+   영향이 없다. 2.1절의 행 격리 규칙이 이 경우에도 성립하도록 한 결정이다.
+3. **author_check 단계 2.** 지원하는 timeframe이 모두 잘못된 경우 `timeframe-format` 발견만 돌려주고, 창 거부 검사는 해석에 성공한 선언에만
+   한다(5.6절의 "해석 성공" 가지와 같다).

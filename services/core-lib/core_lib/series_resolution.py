@@ -3,20 +3,24 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from inspect import signature
 from typing import cast
 
 from core_lib.indicators.registry import IndicatorRegistry
 from core_lib.patterns.registry import PatternRegistry
 from core_lib.series import (
+    DEFAULT_SERIES_HISTORY_DEPTH,
     PairedSeriesState,
     SeriesParam,
     SeriesSpec,
     SeriesState,
+    check_history_window_timeframe,
+    checked_history_depth,
     normalize_series_name,
     resolve_series_timeframe,
     series_descriptor_parts,
+    series_history_depth,
 )
 from core_lib.series import series_key as series_key
 
@@ -31,10 +35,24 @@ class SplitSeriesDescriptors:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedSeriesSpec:
-    """Bind one registry calculation to the concrete timeframe it runs on."""
+    """Bind one registry calculation to the concrete timeframe it runs on.
+
+    ``history_depth`` is how many values of the series a strategy receives: the deciding
+    bar's value and ``history_depth - 1`` earlier ones. It is 1 unless a declaration set it.
+    """
 
     spec: SeriesSpec
     timeframe: str
+    history_depth: int = DEFAULT_SERIES_HISTORY_DEPTH
+
+    def __post_init__(self) -> None:
+        checked_history_depth(self.history_depth)
+        if self.history_depth > DEFAULT_SERIES_HISTORY_DEPTH and self.spec.needs_reference_series:
+            raise ValueError(
+                f"series {self.spec.name} is computed from two symbols and cannot declare "
+                f"history_depth {self.history_depth}: a paired series passes only its "
+                "deciding value"
+            )
 
     @property
     def identifier(self) -> str:
@@ -63,6 +81,27 @@ class ResolvedSeriesSpec:
     @property
     def needs_reference_series(self) -> bool:
         return self.spec.needs_reference_series
+
+    @property
+    def required_bars(self) -> int:
+        """Return the bars this series needs on its stream: warm-up plus depth minus one."""
+        return self.spec.min_history + self.history_depth - 1
+
+    def preload_updates(self, execution_timeframe: str) -> int:
+        """Return how many preload bars are updated one by one after the seed.
+
+        A series on the run's timeframe gets its deciding value from the first evaluated
+        bar, so it updates ``history_depth - 1`` preload bars. A series on another
+        timeframe also takes its current value from the preload, so it updates
+        ``history_depth`` bars. A paired series is preloaded from matched pairs instead.
+        """
+        if self.spec.needs_reference_series:
+            raise TypeError(
+                "a paired series is preloaded from matched pairs, not by preload_updates"
+            )
+        if self.timeframe == execution_timeframe:
+            return self.history_depth - 1
+        return self.history_depth
 
     def make_state(self) -> SeriesState:
         return self.spec.make_state()
@@ -153,7 +192,9 @@ def series_specs_from_descriptors(
     resolved: list[ResolvedSeriesSpec] = []
     for descriptor in descriptors:
         name, params, declared_timeframe = series_descriptor_parts(descriptor)
+        depth = series_history_depth(descriptor)
         timeframe = resolve_series_timeframe(declared_timeframe, execution_timeframe)
+        check_history_window_timeframe(name, depth, timeframe, execution_timeframe)
         split = split_series_descriptors(
             ({"name": name, "params": dict(params), "timeframe": declared_timeframe},),
             indicators,
@@ -166,7 +207,7 @@ def series_specs_from_descriptors(
         ]
         if len(specs) != 1:
             raise RuntimeError("one series descriptor must resolve to exactly one registry spec")
-        resolved.append(ResolvedSeriesSpec(cast(SeriesSpec, specs[0]), timeframe))
+        resolved.append(ResolvedSeriesSpec(cast(SeriesSpec, specs[0]), timeframe, depth))
     indicator_order = {spec.identifier: index for index, spec in enumerate(indicators.list())}
     resolved.sort(
         key=lambda item: (
@@ -179,13 +220,22 @@ def series_specs_from_descriptors(
             else (1, item.name.casefold(), item.timeframe)
         )
     )
+    deepest: dict[tuple[str, str], int] = {}
+    for item in resolved:
+        identity = (item.identifier, item.timeframe)
+        deepest[identity] = max(
+            deepest.get(identity, DEFAULT_SERIES_HISTORY_DEPTH), item.history_depth
+        )
     unique: list[ResolvedSeriesSpec] = []
     seen: set[tuple[str, str]] = set()
     for item in resolved:
         identity = (item.identifier, item.timeframe)
         if identity not in seen:
             seen.add(identity)
-            unique.append(item)
+            depth = deepest[identity]
+            unique.append(
+                item if item.history_depth == depth else replace(item, history_depth=depth)
+            )
     return unique
 
 
@@ -221,7 +271,60 @@ def resolve_series_specs(
         patterns,
         execution_timeframe=execution_timeframe,
     )
+    for descriptor in explicit:
+        if "history_depth" in descriptor:
+            raise ValueError(
+                "explicit series selection cannot set history_depth: "
+                f"{descriptor['name']} {dict(cast(Mapping[str, object], descriptor['params']))}"
+            )
 
+    selected = _selected_series_specs(
+        mode,
+        declared,
+        explicit,
+        indicators,
+        patterns,
+        execution_timeframe=execution_timeframe,
+    )
+    deep = [descriptor for descriptor in declared if series_history_depth(descriptor) > 1]
+    if not deep:
+        return selected
+    wanted = {
+        (spec.identifier, spec.timeframe): spec.history_depth
+        for spec in series_specs_from_descriptors(
+            deep,
+            indicators,
+            patterns,
+            execution_timeframe=execution_timeframe,
+        )
+    }
+    chosen = {(spec.identifier, spec.timeframe) for spec in selected}
+    missing = sorted(
+        f"{identifier}@{timeframe}" for identifier, timeframe in wanted.keys() - chosen
+    )
+    if missing:
+        raise ValueError(
+            f"indicator mode {mode} does not compute {', '.join(missing)}, "
+            "declared with history_depth above 1"
+        )
+    return [
+        spec
+        if wanted.get((spec.identifier, spec.timeframe), DEFAULT_SERIES_HISTORY_DEPTH)
+        <= spec.history_depth
+        else replace(spec, history_depth=wanted[(spec.identifier, spec.timeframe)])
+        for spec in selected
+    ]
+
+
+def _selected_series_specs(
+    mode: str,
+    declared: Collection[Mapping[str, object]],
+    explicit: Collection[Mapping[str, object]],
+    indicators: IndicatorRegistry,
+    patterns: PatternRegistry,
+    *,
+    execution_timeframe: str,
+) -> list[ResolvedSeriesSpec]:
     if mode == "auto":
         return series_specs_from_descriptors(
             declared,

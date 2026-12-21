@@ -1,6 +1,6 @@
 """Verify fake-Adaptee registration, creation sequence, and lifecycle."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -713,3 +713,135 @@ def test_runtime_refuses_a_declaration_the_policy_does_not_accept() -> None:
             {"strategy_id": "contract-fixture", "params": {"fast": 10}},
             {"mode": "manual"},
         )
+
+
+# --- issue #66: history_depth in the catalog comparison ---------------------------------------
+
+
+def _declaring(declarations: Sequence[Mapping[str, object]]) -> type[FakeAdaptee]:
+    class DepthDeclaringAdaptee(FakeAdaptee):
+        @classmethod
+        def get_metadata(cls) -> StrategyMetadata:
+            metadata = super().get_metadata()
+            metadata.required_indicators = [dict(item) for item in declarations]
+            return metadata
+
+    return DepthDeclaringAdaptee
+
+
+def _depth_manager(
+    declarations: Sequence[Mapping[str, object]],
+    registered: object,
+) -> AdapterManager:
+    adaptee = _declaring(declarations)
+    plugins = InProcessStrategyRegistry()
+    plugins.register("depth-fixture", adaptee)
+    catalog = FakeCatalog([])
+    catalog.rows["depth-fixture"] = {
+        "strategy_id": "depth-fixture",
+        "class_name": adaptee.__name__,
+        "module_path": adaptee.__module__,
+        "required_indicators_json": registered,
+        "is_active": True,
+        "is_deprecated": False,
+    }
+    return AdapterManager(catalog, plugins, money_management_policies=_POLICIES)
+
+
+def _create(manager: AdapterManager) -> StrategyAdapter:
+    return manager.create("depth-fixture", {"strategy_id": "depth-fixture", "params": {"fast": 10}})
+
+
+_EMA: dict[str, object] = {"name": "EMA", "params": {"period": 9}}
+
+
+def test_catalog_comparison_uses_the_effective_history_depth() -> None:
+    mismatches: list[tuple[list[dict[str, object]], list[dict[str, object]]]] = [
+        ([{**_EMA, "history_depth": 4}], [_EMA]),
+        ([{**_EMA, "history_depth": 4}], [{**_EMA, "history_depth": 3}]),
+    ]
+    matches: list[tuple[list[dict[str, object]], list[dict[str, object]]]] = [
+        ([{**_EMA, "history_depth": 4}], [{**_EMA, "history_depth": 4}]),
+        ([_EMA], [{**_EMA, "history_depth": 1}]),
+        (
+            [{**_EMA, "history_depth": 3}, {**_EMA, "history_depth": 5}],
+            [{**_EMA, "history_depth": 5}],
+        ),
+    ]
+    for code, row in mismatches:
+        metadata = _declaring(code).get_metadata()
+        message = strategy_reconciliation_module.catalog_declaration_mismatch(
+            {"required_indicators_json": row}, metadata
+        )
+        assert message is not None and "do not match the Adaptee" in message
+        manager = _depth_manager(code, row)
+        with pytest.raises(
+            ValueError, match="catalog required_indicators do not match the Adaptee"
+        ):
+            _create(manager)
+        assert [finding.state for finding in manager.reconcile_catalog()] == [
+            StrategyReconciliationState.DECLARATION_MISMATCH
+        ]
+    for code, row in matches:
+        metadata = _declaring(code).get_metadata()
+        assert (
+            strategy_reconciliation_module.catalog_declaration_mismatch(
+                {"required_indicators_json": row}, metadata
+            )
+            is None
+        )
+        manager = _depth_manager(code, row)
+        _create(manager)
+        assert manager.reconcile_catalog() == ()
+
+
+def test_catalog_comparison_does_not_hash_parameter_values() -> None:
+    from core_lib.indicators import DEFAULT_REGISTRY
+    from core_lib.patterns import DEFAULT_PATTERN_REGISTRY
+    from core_lib.series_resolution import resolve_series_specs
+
+    listed = {"name": "EMA", "params": {"period": [9]}}
+    for declared in ([listed], [{**listed, "history_depth": 3}]):
+        metadata = _declaring(declared).get_metadata()
+        assert (
+            strategy_reconciliation_module.catalog_declaration_mismatch(
+                {"required_indicators_json": declared}, metadata
+            )
+            is None
+        )
+    manager = _depth_manager([listed], [listed])
+    _create(manager)
+    assert manager.reconcile_catalog() == ()
+    # Checked against the code before history_depth existed: the same result.
+    selected = resolve_series_specs(
+        "all",
+        [listed],
+        (),
+        DEFAULT_REGISTRY,
+        DEFAULT_PATTERN_REGISTRY,
+        execution_timeframe="1h",
+    )
+    assert [spec.identifier for spec in selected] == [
+        spec.identifier for spec in DEFAULT_REGISTRY.list()
+    ]
+    message = strategy_reconciliation_module.catalog_declaration_mismatch(
+        {"required_indicators_json": [{"name": "EMA", "params": {"period": [10]}}]},
+        _declaring([listed]).get_metadata(),
+    )
+    assert message is not None and "do not match the Adaptee" in message
+
+
+def test_a_malformed_declared_depth_is_a_declaration_mismatch() -> None:
+    for depth in (True, "2", 0, 101):
+        manager = _depth_manager([_EMA], [{**_EMA, "history_depth": depth}])
+        with pytest.raises(ValueError, match="catalog required_indicators are malformed"):
+            _create(manager)
+        assert [finding.state for finding in manager.reconcile_catalog()] == [
+            StrategyReconciliationState.DECLARATION_MISMATCH
+        ]
+    manager = _depth_manager([{**_EMA, "history_depth": 0}], [_EMA])
+    with pytest.raises(ValueError, match="Adaptee required_indicators are malformed"):
+        _create(manager)
+    assert [finding.state for finding in manager.reconcile_catalog()] == [
+        StrategyReconciliationState.DECLARATION_MISMATCH
+    ]
