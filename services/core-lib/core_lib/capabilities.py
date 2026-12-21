@@ -111,6 +111,7 @@ _SIGNAL_TESTS: Final = "services/signal-service/tests/test_signal_generation.py"
 _ENGINE_TESTS: Final = "services/backtest-service/tests/test_engine_and_harness.py"
 _MANAGER_TESTS: Final = "services/core-lib/tests/test_strategy_manager.py"
 _EXECUTION_TESTS: Final = "services/core-lib/tests/test_execution.py"
+_COST_TESTS: Final = "services/core-lib/tests/test_costs_and_sizing.py"
 _IDENTIFIER_TESTS: Final = "services/core-lib/tests/test_identifiers.py"
 _RUN_CONFIG_TESTS: Final = "services/backtest-service/tests/test_run_config.py"
 _DISCOVERY_TESTS: Final = "services/trading-plugins/tests/test_discovery.py"
@@ -280,6 +281,34 @@ PLATFORM_CAPABILITIES: Final[Mapping[str, Capability]] = _entries(
         ),
     ),
     Capability(
+        id="series.warmup_is_the_longest_requirement",
+        statement=(
+            "In a backtest the Engine keeps as warm-up for the run's own timeframe only the "
+            "last bars that closed at or before the run start. How many is the largest of the "
+            "strategy's min_history, the registered warm-up of each series resolved on that "
+            "timeframe, including one a policy reads there such as the ATR behind an ATR "
+            "stop, and the min_history of each policy requirement on that timeframe. Every "
+            "series on the run's timeframe other than a paired series, which is computed from "
+            "two symbols, is seeded from those bars, and the strategy's "
+            "candle list starts with them; neither those series nor that list uses an earlier "
+            "bar, even when the data feed holds one. Neither a series declaration nor the run "
+            "configuration has a warm-up setting. A series that carries state forward, such "
+            "as Wilder-smoothed RSI and ATR or an output that keeps its previous value, can "
+            "therefore differ from the value a longer continuous history gives. Evidence "
+            "records each series' registered warm-up, and the number of bars kept as "
+            "warmup_candles. The Turtle daily N is not one of these series: it is computed "
+            "over every daily bar the data feed returned for the run."
+        ),
+        value="longest_requirement_per_stream",
+        proof=CapabilityProof.BEHAVIOR,
+        verified_by=(
+            f"{_ENGINE_TESTS}::test_series_are_seeded_from_the_longest_warmup_on_their_stream",
+            f"{_ENGINE_TESTS}::test_warmup_counts_are_kept_per_timeframe_and_policy_minimum_wins",
+            f"{_ENGINE_TESTS}"
+            "::test_indicator_mode_changes_selection_and_longest_history_owns_warmup",
+        ),
+    ),
+    Capability(
         id="candles.kinds",
         statement=(
             "Candles are exchange-confirmed OHLCV, optionally regrouped into a longer "
@@ -376,6 +405,39 @@ PLATFORM_CAPABILITIES: Final[Mapping[str, Capability]] = _entries(
         verified_by=(f"{_CORE_TESTS}::test_a_policy_plans_once_and_cannot_revise_protection",),
     ),
     Capability(
+        id="money_management.protection_anchored_at_decision_price",
+        statement=(
+            "A policy plans its stop, and its target when it plans one, once, at the close of "
+            "the bar that decided, from the decision's reference_price. StrategyBase.decide "
+            "sets that price to the deciding bar's close, which the authoring contract names as "
+            "the usual value, but a strategy may give another price; the Engine gives the "
+            "policy no other price. The entry then fills on the next bar: the fill's reference "
+            "price is that bar's open, entry slippage is applied to it, and it executes at "
+            "least one millisecond after the deciding close. Under risk_based sizing the "
+            "requested quantity is the plan's; under pct sizing, which turtle does not accept, "
+            "the Engine computes it from cash, position_size_pct, and the signal price instead. "
+            "The fill may still reduce it to fit the available margin in either mode, and, "
+            "under risk_based sizing only, to fit the risk budget: equity times "
+            "risk_per_trade divided by the distance from the decision's reference_price to the "
+            "planned stop, a distance that is not measured from the fill. An entry that would "
+            "be liquidated before its stop at the fill price is refused. Once filled, "
+            "the Engine keeps the planned stop and target, rounded to the price tick, as the "
+            "position's protection; they are not re-derived from the fill, and a stop the "
+            "execution layer recomputes for its own quantity check does not replace them. So "
+            "when the next bar opens away from the reference price, the stop and target sit at "
+            "their planned distance from that price, not from the fill; an entry that fills "
+            "farther from its stop than the reference price can lose more than the risk "
+            "budget when the stop is hit, and a document that measures the stop and target "
+            "from the entry price is only approximated."
+        ),
+        value="decision_reference_price",
+        proof=CapabilityProof.BEHAVIOR,
+        verified_by=(
+            f"{_ENGINE_TESTS}"
+            "::test_protection_is_planned_at_the_decision_price_and_kept_after_the_fill",
+        ),
+    ),
+    Capability(
         id="money_management.live_signal_requirements",
         statement=(
             "Running under signal generation asks more of a policy than backtesting does: "
@@ -419,6 +481,33 @@ PLATFORM_CAPABILITIES: Final[Mapping[str, Capability]] = _entries(
             f"{_EXECUTION_TESTS}::test_simultaneous_stop_and_take_profit_resolves_to_stop_loss",
         ),
     ),
+    # ----- costs ---------------------------------------------------------------
+    Capability(
+        id="costs.funding_settlement",
+        statement=(
+            "A futures position settles funding, paying or receiving it, only at the UTC "
+            "00:00, 08:00, and 16:00 boundaries, at most once per boundary; a spot position "
+            "never settles funding. A boundary inside a bar or at its close is settled at the "
+            "start of that bar, after orders fill at that bar's open and before its stop and "
+            "target are checked, so a position stopped inside that bar still settles it. An "
+            "entry that fills at or after a boundary does not settle that boundary. Each "
+            "boundary uses the rate the data feed measured for it; when the feed has none, the "
+            "run's funding_fallback_rate in cost_values is used, which is 0.0001 (0.01 percent) "
+            "unless the run sets another value. Every settlement is recorded as measured or "
+            "fallback, and a settlement that exhausts the position's margin liquidates the "
+            "position one millisecond after that boundary."
+        ),
+        value=("00:00", "08:00", "16:00"),
+        proof=CapabilityProof.BEHAVIOR,
+        verified_by=(
+            f"{_ENGINE_TESTS}"
+            "::test_funding_settles_only_at_utc_boundaries_with_measured_or_fallback_rates",
+            f"{_ENGINE_TESTS}::test_funding_margin_exhaustion_liquidates_without_negative_cash",
+            f"{_COST_TESTS}::test_funding_is_discrete_at_utc_boundaries_and_directional",
+            f"{_COST_TESTS}"
+            "::test_funding_boundaries_cover_coarse_intervals_without_double_charging",
+        ),
+    ),
     # ----- exits ---------------------------------------------------------------
     Capability(
         id="exit.partial",
@@ -439,6 +528,28 @@ PLATFORM_CAPABILITIES: Final[Mapping[str, Capability]] = _entries(
         value=False,
         proof=CapabilityProof.BEHAVIOR,
         verified_by=(f"{_CORE_TESTS}::test_matching_a_trailing_stop_is_refused",),
+    ),
+    Capability(
+        id="exit.forced_close_at_last_close",
+        statement=(
+            "A position still open after the last bar of a run is closed by the Engine with "
+            "reason END_OF_DATA. When a later bar follows whose open_time is not a bar's "
+            "close_time, a position still open after that bar is processed, its stop, target, "
+            "and liquidation checks included, is closed with reason DATA_GAP; a position that "
+            "bar's protection already closed keeps that exit. Bars missing "
+            "at the very end are not a gap: the run ends at the last bar it has. Both exits use "
+            "the close of the last confirmed bar as the reference price and execute one "
+            "millisecond after that bar closes; exit slippage and fee apply as for any exit, "
+            "and the Engine sets the reason on the fill. The open of the bar after a gap is "
+            "never used. A decision on that last bar, or on the bar before a gap, that would "
+            "need the next bar to fill an order is recorded as a skip (end_of_data or "
+            "next_candle_gap) instead of being filled."
+        ),
+        value=("END_OF_DATA", "DATA_GAP"),
+        proof=CapabilityProof.BEHAVIOR,
+        verified_by=(
+            f"{_ENGINE_TESTS}::test_end_of_data_and_a_data_gap_close_at_the_last_confirmed_close",
+        ),
     ),
     # ----- risk ----------------------------------------------------------------
     Capability(

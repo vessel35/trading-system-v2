@@ -51,6 +51,7 @@ from core_lib.money_management import (
 )
 from core_lib.patterns import TALIB_FUNCTIONS, TALIB_SOURCE_VERSION
 from core_lib.ports import CatalogStore, DataFeed, StrategyRegistry
+from core_lib.series import series_descriptor_parts
 from core_lib.series_resolution import ResolvedSeriesSpec
 from core_lib.strategy import (
     AdapterManager,
@@ -76,6 +77,7 @@ from core_lib.types import (
     PositionSide,
     TradingSignal,
 )
+from pydantic import ValidationError
 from trading_plugins import registered_money_management
 from trading_plugins.strategies.vessel_reference import STRATEGY_ID as VESSEL_STRATEGY_ID
 from trading_plugins.strategies.vessel_reference import VesselReference
@@ -6900,6 +6902,744 @@ def test_a_run_without_a_trade_records_the_new_entry_without_trade_features(
     assert len(observed) == 4
     assert [indicators[_BREAKOUT_KEY] for indicators in observed] == expected
     assert result.integrity_status == "passed"
+
+
+# Issue 69: three capability entries record behavior the Engine already has. The tests below
+# follow docs/design-issue-69-dry-run-declared-timeframe.md, tests T11 to T13.
+
+_TRUE_RANGE_FIVE = (100.0, 102.5, 97.5, 100.0)
+_DECISION_REFERENCE = 102.0
+
+
+def _managed_entry_for(mode: str) -> type:
+    """DecisionIntent ENTER_LONG at _BASE with reference_price _DECISION_REFERENCE (102), which
+    is neither the deciding close nor the next open, declaring ``mode`` as its only policy."""
+
+    class _ManagedEntry(_ManagedLiquidationStrategy):
+        @classmethod
+        def get_metadata(cls) -> StrategyMetadata:
+            metadata = _ManagedLiquidationStrategy.get_metadata()
+            metadata.money_management = MoneyManagementSupport(
+                supported=(mode,),
+                default=mode,
+                supports_external_stop=True,
+                supports_external_take_profit=True,
+                supports_signal_exit=True,
+            )
+            return metadata
+
+        def analyze(
+            self,
+            market_data: dict[str, object],
+            current_position: Position | None,
+        ) -> DecisionIntent | None:
+            decision = super().analyze(market_data, current_position)
+            if decision is None:
+                return None
+            return replace(decision, reference_price=_DECISION_REFERENCE)
+
+    return _ManagedEntry
+
+
+_PROTECTION_STOP_ROWS = (
+    _TRUE_RANGE_FIVE,
+    (104.0, 105.0, 103.0, 104.0),
+    (104.0, 104.5, 93.0, 93.5),
+    (93.5, 94.0, 91.0, 91.5),
+)
+_PROTECTION_TARGET_ROWS = (
+    _TRUE_RANGE_FIVE,
+    (104.0, 105.0, 103.0, 104.0),
+    (104.0, 122.5, 103.5, 122.0),
+    (122.0, 122.5, 121.5, 122.0),
+)
+
+
+@pytest.mark.parametrize(
+    ("mode", "settings", "rows", "take_profit"),
+    [
+        pytest.param(
+            "signal-exit-atr",
+            {"atr_period": 14, "atr_stop_multiple": 2.0},
+            _PROTECTION_STOP_ROWS,
+            None,
+            id="signal-exit-atr-stop",
+        ),
+        pytest.param(
+            "manual",
+            {"atr_stop_multiple": 2.0, "reward_risk": 10.0},
+            _PROTECTION_STOP_ROWS,
+            202.0,
+            id="manual-stop",
+        ),
+        pytest.param(
+            "manual",
+            {"atr_stop_multiple": 2.0, "reward_risk": 2.0},
+            _PROTECTION_TARGET_ROWS,
+            122.0,
+            id="manual-target",
+        ),
+    ],
+)
+def test_protection_is_planned_at_the_decision_price_and_kept_after_the_fill(
+    tmp_path: Path,
+    mode: str,
+    settings: Mapping[str, object],
+    rows: Sequence[tuple[float, float, float, float]],
+    take_profit: float | None,
+) -> None:
+    # Every bar has a true range of 5, so ATR(14) is 5 and the planned stop distance is 10.
+    # The decision's reference price is 102, the deciding close 100, and the next open 104.
+    # Planned from the reference: stop 92, targets 122 and 202. Planned from the close: stop
+    # 90, which the bar reaching 91 never touches, and target 120. Planned from the fill: stop
+    # 94, which the bar reaching 93 would touch, and target 124, which no bar reaches.
+    candles = _probe_candles(rows, preload_row=_TRUE_RANGE_FIVE, preload=20)
+    money_management = RunConfig.model_validate(
+        {**_config().model_dump(), "money_management": {"mode": mode, **settings}}
+    ).money_management
+
+    result, _, _ = _run_liquidation_probe(
+        tmp_path, _managed_entry_for(mode), candles, money_management=money_management
+    )
+
+    with sqlite3.connect(result.evidence_path) as connection:
+        assert connection.execute(
+            "SELECT stop_price, take_profit_price FROM DECISION WHERE action = 'enter'"
+        ).fetchall() == [(92.0, take_profit)]
+        assert connection.execute(
+            "SELECT price, stop_loss, take_profit FROM SIGNAL"
+        ).fetchall() == [(102.0, 92.0, take_profit)]
+        executions = connection.execute(
+            """
+            SELECT execution_ts, reference_price, quantity, exit_reason
+            FROM EXECUTION
+            ORDER BY execution_id
+            """
+        ).fetchall()
+        trades = connection.execute("SELECT exit_reason, gross_pnl FROM TRADE").fetchall()
+    entry, exit_ = executions
+    # The risk budget is 100 and the quantity is the budget over the reference-to-stop
+    # distance 10, not over the fill-to-stop distance 12.
+    assert (entry[0], _decimal(entry[1]), _decimal(entry[2]), entry[3]) == (
+        _ms(_BASE + timedelta(hours=1)) + 1,
+        Decimal("104"),
+        Decimal("10"),
+        None,
+    )
+    if take_profit == 122.0:
+        # The target 122 is touched inside the bar that opens at _BASE + 2h.
+        assert (exit_[0], _decimal(exit_[1]), exit_[3]) == (
+            _ms(_BASE + timedelta(hours=3)),
+            Decimal("122"),
+            "TAKE_PROFIT",
+        )
+        assert [reason for reason, _ in trades] == ["TAKE_PROFIT"]
+    else:
+        # Nothing closes on the bar at _BASE + 2h (low 93); the stop 92 closes the position
+        # inside the bar that opens at _BASE + 3h (low 91). The loss, 10 x (104 - 92) = 120
+        # before costs, exceeds the risk budget of 100 in this fixture.
+        assert (exit_[0], _decimal(exit_[1]), exit_[3]) == (
+            _ms(_BASE + timedelta(hours=4)),
+            Decimal("92"),
+            "STOP_LOSS",
+        )
+        assert [(reason, _decimal(gross)) for reason, gross in trades] == [
+            ("STOP_LOSS", Decimal("-120"))
+        ]
+    _assert_six_checks_pass(result)
+    assert (
+        capability("money_management.protection_anchored_at_decision_price").value
+        == "decision_reference_price"
+    )
+
+
+class _FundingMeasuredAt16Feed(_Feed):
+    """Measures funding 0.0003 at the 16:00 UTC boundary only; other boundaries have none."""
+
+    def funding(self, symbol: str, at: datetime) -> Decimal:
+        del symbol
+        if at.hour == 16:
+            return Decimal("0.0003")
+        raise LookupError("no measured funding at this boundary")
+
+
+def _run_funding_probe(
+    root: Path,
+    signals: Mapping[int, tuple[float | None, float | None, int]],
+    rows: Sequence[tuple[float, float, float, float]],
+    *,
+    hours: int,
+    market_type: MarketType = MarketType.FUTURES,
+    fallback_rate: Decimal | None = None,
+) -> RunResult:
+    """Run _liquidation_probe(signals) on _FLAT_ROW preload and ``rows`` with zero fees and
+    _FundingMeasuredAt16Feed; funding_fallback_rate is left out of cost_values unless given."""
+    candles = _probe_candles(rows, preload_row=_FLAT_ROW)
+    base = _config(run_name="funding-probe")
+    cost_values = {
+        name: value for name, value in base.cost_values.items() if name != "funding_fallback_rate"
+    }
+    if fallback_rate is not None:
+        cost_values["funding_fallback_rate"] = fallback_rate
+    config = base.model_copy(
+        update={
+            "strategy_id": "hold-fixture",
+            "cost_values": cost_values,
+            "end": _BASE + timedelta(hours=hours),
+            "market_type": market_type.value,
+        }
+    )
+    adaptee = _liquidation_probe(signals, market_type=market_type)
+    costs = BacktestCostModel(config.cost_values)
+    plugins = InProcessStrategyRegistry()
+    plugins.register("hold-fixture", adaptee)
+    root.mkdir(parents=True, exist_ok=True)
+    return Engine(
+        _FundingMeasuredAt16Feed(candles),
+        _Broker(costs),
+        BacktestClock.from_candles(candles),
+        costs,
+        BacktestEvidenceSink(root),
+        _Catalog(),
+        AdapterManager(
+            _HoldStrategyCatalog(adaptee),
+            plugins,
+            money_management_policies=registered_money_management(),
+        ),
+        prereg=_prereg(),
+    ).run(config)
+
+
+def _settlements(result: RunResult) -> list[tuple[datetime, float, str]]:
+    with sqlite3.connect(result.evidence_path) as connection:
+        rows = connection.execute(
+            """
+            SELECT settled_at, funding_rate, rate_source
+            FROM FUNDING_SETTLEMENT
+            ORDER BY settled_at
+            """
+        ).fetchall()
+    return [
+        (datetime.fromtimestamp(settled_at / 1000, tz=UTC), float(rate), str(source))
+        for settled_at, rate, source in rows
+    ]
+
+
+def _trade_exits(result: RunResult) -> list[str]:
+    with sqlite3.connect(result.evidence_path) as connection:
+        return [str(row[0]) for row in connection.execute("SELECT exit_reason FROM TRADE")]
+
+
+def test_funding_settles_only_at_utc_boundaries_with_measured_or_fallback_rates(
+    tmp_path: Path,
+) -> None:
+    flat_day = [_FLAT_ROW] * 24
+    sixteen = datetime(2026, 1, 1, 16, tzinfo=UTC)
+    midnight = datetime(2026, 1, 2, tzinfo=UTC)
+
+    # The entry decided on the bar closing at 08:00 fills at 08:00:00.001, after that boundary.
+    entered_at_eight = _run_funding_probe(
+        tmp_path / "after-eight", {6: (80.0, None, 1)}, flat_day, hours=24
+    )
+    assert _settlements(entered_at_eight) == [
+        (sixteen, 0.0003, "measured"),
+        (midnight, 0.0001, "fallback"),
+    ]
+    assert _trade_exits(entered_at_eight) == ["END_OF_DATA"]
+
+    # The 08:00 boundary is the close of the bar that stops the position: it settles first.
+    stopped = _run_funding_probe(
+        tmp_path / "stopped",
+        {0: (80.0, None, 1)},
+        [_FLAT_ROW] * 6 + [(100.0, 100.5, 79.0, 79.5)] + [_FLAT_ROW] * 2,
+        hours=9,
+    )
+    assert _settlements(stopped) == [(datetime(2026, 1, 1, 8, tzinfo=UTC), 0.0001, "fallback")]
+    assert _trade_exits(stopped) == ["STOP_LOSS"]
+
+    spot = _run_funding_probe(
+        tmp_path / "spot",
+        {6: (80.0, None, 1)},
+        flat_day,
+        hours=24,
+        market_type=MarketType.SPOT,
+    )
+    assert _settlements(spot) == []
+    assert _trade_exits(spot) == ["END_OF_DATA"]
+
+    other_fallback = _run_funding_probe(
+        tmp_path / "other-fallback",
+        {6: (80.0, None, 1)},
+        flat_day,
+        hours=24,
+        fallback_rate=Decimal("0.0002"),
+    )
+    assert _settlements(other_fallback) == [
+        (sixteen, 0.0003, "measured"),
+        (midnight, 0.0002, "fallback"),
+    ]
+
+    for result in (entered_at_eight, stopped, spot, other_fallback):
+        assert result.integrity_status == "passed"
+        for settled_at, _, _ in _settlements(result):
+            assert settled_at.hour in {0, 8, 16}
+            assert (settled_at.minute, settled_at.second, settled_at.microsecond) == (0, 0, 0)
+    assert BacktestCostModel().funding_rate(datetime(2026, 1, 1, 8, tzinfo=UTC)) == Decimal(
+        "0.0001"
+    )
+    assert capability("costs.funding_settlement").value == ("00:00", "08:00", "16:00")
+
+
+_FORCED_CLOSE_ROWS = (
+    (100.0, 100.5, 99.5, 100.0),
+    (101.0, 101.5, 100.5, 101.25),
+    (102.0, 103.0, 101.5, 102.75),
+    (103.0, 104.0, 102.5, 103.5),
+)
+_FORCED_CLOSE_COSTS = {
+    "futures_taker_fee_rate": Decimal("0.0004"),
+    "exit_slippage_rate": Decimal("0.0001"),
+}
+
+
+def _forced_close_run(
+    root: Path,
+    signals: Mapping[int, tuple[float | None, float | None, int]],
+    *,
+    missing_hour: int | None = None,
+    rows: Sequence[tuple[float, float, float, float]] = _FORCED_CLOSE_ROWS,
+) -> tuple[RunResult, list[tuple[object, ...]], list[tuple[object, ...]]]:
+    """Run ``rows`` (the four _FORCED_CLOSE_ROWS unless given, without the bar at _BASE +
+    missing_hour, ending at _BASE + len(rows) hours) with a 0.0004 fee and 0.0001 exit
+    slippage; return the result, the executions with prices restored, and the decisions."""
+    candles = _probe_candles(rows, preload_row=_FLAT_ROW)
+    if missing_hour is not None:
+        missing = _BASE + timedelta(hours=missing_hour)
+        candles = [candle for candle in candles if candle.open_time != missing]
+    root.mkdir(parents=True, exist_ok=True)
+    result, _, _ = _run_liquidation_probe(
+        root,
+        _liquidation_probe(signals),
+        candles,
+        cost_values=_FORCED_CLOSE_COSTS,
+        end=_BASE + timedelta(hours=len(rows)),
+    )
+    with sqlite3.connect(result.evidence_path) as connection:
+        executions = [
+            (
+                row[0],
+                row[1],
+                *(_decimal(value) for value in row[2:7]),
+                row[7],
+            )
+            for row in connection.execute(
+                """
+                SELECT decision_id, execution_ts, reference_price, price, quantity, fee,
+                       slippage, exit_reason
+                FROM EXECUTION
+                ORDER BY execution_id
+                """
+            )
+        ]
+        decisions = connection.execute(
+            """
+            SELECT decision_id, decision_ts, action, skip_reason
+            FROM DECISION
+            ORDER BY decision_id
+            """
+        ).fetchall()
+    return result, executions, decisions
+
+
+def test_end_of_data_and_a_data_gap_close_at_the_last_confirmed_close(tmp_path: Path) -> None:
+    entry = (
+        1,
+        _ms(_BASE + timedelta(hours=1)) + 1,
+        Decimal("101"),
+        Decimal("101"),
+        Decimal("5"),
+        Decimal("0.202"),
+        Decimal("0"),
+        None,
+    )
+
+    result, executions, _ = _forced_close_run(tmp_path / "end", {0: (80.0, None, 1)})
+    assert executions == [
+        entry,
+        (
+            None,
+            _ms(_BASE + timedelta(hours=4)) + 1,
+            Decimal("103.5"),
+            Decimal("103.48965"),
+            Decimal("5"),
+            Decimal("0.2069793"),
+            Decimal("0.05175"),
+            "END_OF_DATA",
+        ),
+    ]
+    _assert_six_checks_pass(result)
+
+    result, executions, decisions = _forced_close_run(
+        tmp_path / "gap", {0: (80.0, None, 1)}, missing_hour=2
+    )
+    gap_exit = (
+        2,
+        _ms(_BASE + timedelta(hours=2)) + 1,
+        Decimal("101.25"),
+        Decimal("101.239875"),
+        Decimal("5"),
+        Decimal("0.20247975"),
+        Decimal("0.050625"),
+        "DATA_GAP",
+    )
+    assert executions == [entry, gap_exit]
+    assert decisions[1] == (2, _ms(_BASE + timedelta(hours=2)), "exit", None)
+    _assert_six_checks_pass(result)
+
+    # An exit decided on the bar before the gap needs the missing bar: it is a skip, and the
+    # Engine's own DATA_GAP exit still closes the position.
+    result, executions, decisions = _forced_close_run(
+        tmp_path / "gap-exit-signal", {0: (80.0, None, 1), 1: (None, None, 1)}, missing_hour=2
+    )
+    assert decisions[1:] == [
+        (2, _ms(_BASE + timedelta(hours=2)), "skip", "next_candle_gap"),
+        (3, _ms(_BASE + timedelta(hours=2)), "exit", None),
+    ]
+    assert [row[-1] for row in executions] == [None, "DATA_GAP"]
+    assert executions[1][1:] == gap_exit[1:]
+    _assert_six_checks_pass(result)
+
+    result, executions, decisions = _forced_close_run(
+        tmp_path / "end-exit-signal", {0: (80.0, None, 1), 3: (None, None, 1)}
+    )
+    assert decisions[1:] == [(2, _ms(_BASE + timedelta(hours=4)), "skip", "end_of_data")]
+    assert [row[-1] for row in executions] == [None, "END_OF_DATA"]
+    _assert_six_checks_pass(result)
+
+    # Bars missing at the very end are not a gap: the run ends at the last bar it has.
+    result, executions, _ = _forced_close_run(
+        tmp_path / "tail", {0: (80.0, None, 1)}, missing_hour=3
+    )
+    assert executions == [
+        entry,
+        (
+            None,
+            _ms(_BASE + timedelta(hours=3)) + 1,
+            Decimal("102.75"),
+            Decimal("102.739725"),
+            Decimal("5"),
+            Decimal("0.20547945"),
+            Decimal("0.051375"),
+            "END_OF_DATA",
+        ),
+    ]
+    _assert_six_checks_pass(result)
+
+    # The bar before a gap is processed first: its stop closes the position, so no DATA_GAP.
+    result, executions, _ = _forced_close_run(
+        tmp_path / "stopped-before-gap",
+        {0: (80.0, None, 1)},
+        missing_hour=3,
+        rows=(
+            *_FORCED_CLOSE_ROWS[:2],
+            (102.0, 103.0, 79.0, 79.5),
+            _FORCED_CLOSE_ROWS[3],
+            _FORCED_CLOSE_ROWS[3],
+        ),
+    )
+    assert [row[-1] for row in executions] == [None, "STOP_LOSS"]
+    _assert_six_checks_pass(result)
+    assert capability("exit.forced_close_at_last_close").value == ("END_OF_DATA", "DATA_GAP")
+
+
+# Issue 69: the capability entry series.warmup_is_the_longest_requirement records how the
+# Engine warms series on the run's timeframe. The test below follows section 11 of
+# docs/design-issue-69-dry-run-declared-timeframe.md, test T16.
+
+_WARMUP_PRELOAD = 120
+_WARMUP_EVALUATION = 6
+_WARMUP_RSI = "rsi:period=14@1h"
+_WARMUP_ATR = "atr:period=14@1h"
+_WARMUP_RSI_DESCRIPTOR = {"name": "RSI", "params": {"period": 14}}
+
+_PriceRow = tuple[float, float, float, float]
+
+
+def _warmup_wave_rows() -> list[_PriceRow]:
+    """120 warm-up candidates and six evaluation bars on a wave whose closes never repeat."""
+    rows: list[_PriceRow] = []
+    previous: float | None = None
+    for index in range(_WARMUP_PRELOAD + _WARMUP_EVALUATION):
+        close = round(100 + 8 * math.sin(index / 6) + 3 * math.sin(index / 2.3), 4)
+        open_price = close if previous is None else previous
+        high = round(max(open_price, close) + 0.5 + (index % 4) * 0.25, 4)
+        low = round(min(open_price, close) - 0.5 - (index % 3) * 0.25, 4)
+        rows.append((open_price, high, low, close))
+        previous = close
+    return rows
+
+
+def _warmup_trend_rows() -> list[_PriceRow]:
+    """60 rising bars, then 60 flat warm-up candidates and four flat evaluation bars."""
+    rising = [(100.0 + index, 101.0 + index, 99.0 + index, 100.5 + index) for index in range(60)]
+    return rising + [(159.5, 160.0, 159.0, 159.5)] * 64
+
+
+def _warmup_candles(rows: Sequence[_PriceRow]) -> list[Candle]:
+    """Hourly BTCUSDT candles whose bar 120 opens at _BASE."""
+    first = _BASE - timedelta(hours=_WARMUP_PRELOAD)
+    return [
+        Candle(
+            symbol="BTCUSDT",
+            exchange="binance",
+            timeframe="1h",
+            open_time=first + timedelta(hours=index),
+            close_time=first + timedelta(hours=index + 1),
+            open=open_price,
+            high=high,
+            low=low,
+            close=close,
+            volume=100.0,
+            quote_volume=10_000.0,
+            trade_count=10,
+        )
+        for index, (open_price, high, low, close) in enumerate(rows)
+    ]
+
+
+class _WarmupRecordingStrategy(_ManagedLiquidationStrategy):
+    observed_open_times: ClassVar[list[list[datetime]]] = []
+    observed_indicators: ClassVar[list[dict[str, object]]] = []
+
+
+def _warmup_strategy(
+    series: Sequence[Mapping[str, object]], min_history: int
+) -> type[_WarmupRecordingStrategy]:
+    """Declare ``series`` and ``min_history`` under signal-exit-atr only; record the open
+    times of the candles and the indicator mapping received at every bar, and never trade."""
+
+    class _WarmupStrategy(_WarmupRecordingStrategy):
+        observed_open_times: ClassVar[list[list[datetime]]] = []
+        observed_indicators: ClassVar[list[dict[str, object]]] = []
+
+        @classmethod
+        def get_metadata(cls) -> StrategyMetadata:
+            metadata = _ManagedLiquidationStrategy.get_metadata()
+            metadata.required_indicators = [dict(item) for item in series]
+            metadata.min_history = min_history
+            metadata.money_management = MoneyManagementSupport(
+                supported=("signal-exit-atr",),
+                default="signal-exit-atr",
+                supports_external_stop=True,
+                supports_external_take_profit=True,
+                supports_signal_exit=True,
+            )
+            return metadata
+
+        def analyze(
+            self,
+            market_data: dict[str, object],
+            current_position: Position | None,
+        ) -> DecisionIntent | None:
+            del current_position
+            candles = market_data["candles"]
+            indicators = market_data["indicators"]
+            assert isinstance(candles, list)
+            assert isinstance(indicators, Mapping)
+            type(self).observed_open_times.append([candle.open_time for candle in candles])
+            type(self).observed_indicators.append(dict(indicators))
+            return None
+
+    return _WarmupStrategy
+
+
+def _warmup_run(
+    root: Path, strategy: type[_WarmupRecordingStrategy], candles: list[Candle]
+) -> tuple[RunResult, int, int, list[tuple[str, int]]]:
+    """Run under signal-exit-atr through the last bar; return the result, warmup_candles,
+    warmup_start, and the INDICATOR_DEFINITION (indicator_key, min_history) rows by key."""
+    money_management = RunConfig.model_validate(
+        {**_config().model_dump(), "money_management": {"mode": "signal-exit-atr"}}
+    ).money_management
+    result, _, _ = _run_liquidation_probe(
+        root,
+        strategy,
+        candles,
+        money_management=money_management,
+        end=_BASE + timedelta(hours=len(candles) - _WARMUP_PRELOAD),
+    )
+    with sqlite3.connect(result.evidence_path) as connection:
+        warmup_candles, warmup_start = connection.execute(
+            "SELECT warmup_candles, warmup_start FROM BACKTEST_RUN_LOCAL"
+        ).fetchone()
+        definitions = connection.execute(
+            "SELECT indicator_key, min_history FROM INDICATOR_DEFINITION ORDER BY indicator_key"
+        ).fetchall()
+    _assert_six_checks_pass(result)
+    return result, warmup_candles, warmup_start, definitions
+
+
+def _seeded(
+    name: str, params: Mapping[str, float], candles: Sequence[Candle], kept: int, through: int
+) -> object:
+    """The registered state seeded with the last ``kept`` warm-up candidates and then updated
+    with candles 120 to ``through``: the value the Engine passes at bar ``through``."""
+    state = DEFAULT_REGISTRY.get(name, params).make_state()
+    state.seed(candles[_WARMUP_PRELOAD - kept : _WARMUP_PRELOAD])
+    value: object = None
+    for candle in candles[_WARMUP_PRELOAD : through + 1]:
+        value = state.update(candle)
+    return value
+
+
+def _number(value: object) -> float:
+    assert isinstance(value, float)
+    return value
+
+
+def test_series_are_seeded_from_the_longest_warmup_on_their_stream(tmp_path: Path) -> None:
+    wave = _warmup_candles(_warmup_wave_rows())
+    rsi_params = {"period": 14}
+    atr_params = {"period": 14}
+    declared = [_BREAKOUT_DESCRIPTOR, _WARMUP_RSI_DESCRIPTOR]
+
+    # (a) The longest registered warm-up, Bollinger Breakout(50) at 51 bars, sets the count.
+    # The policy's ATR(14) is seeded from the same 51 bars, not from its own 14.
+    strategy = _warmup_strategy(declared, 1)
+    _, warmup_candles, warmup_start, definitions = _warmup_run(tmp_path / "longest", strategy, wave)
+    assert (warmup_candles, warmup_start) == (51, _ms(_BASE - timedelta(hours=51)))
+    assert definitions == [(_WARMUP_ATR, 14), (_BREAKOUT_KEY, 51), (_WARMUP_RSI, 15)]
+    assert len(strategy.observed_open_times) == _WARMUP_EVALUATION
+    for bar in range(_WARMUP_EVALUATION):
+        through = _WARMUP_PRELOAD + bar
+        assert strategy.observed_open_times[bar] == [
+            candle.open_time for candle in wave[_WARMUP_PRELOAD - 51 : through + 1]
+        ]
+        indicators = strategy.observed_indicators[bar]
+        assert indicators[_WARMUP_RSI] == _seeded("RSI", rsi_params, wave, 51, through)
+        assert indicators[_WARMUP_ATR] == _seeded("ATR", atr_params, wave, 51, through)
+    first = strategy.observed_indicators[0]
+    # Observed: RSI 82.0589 against 80.4829 and ATR 2.826423 against 2.816755 from 120 bars.
+    longer_rsi = _seeded("RSI", rsi_params, wave, 120, _WARMUP_PRELOAD)
+    longer_atr = _seeded("ATR", atr_params, wave, 120, _WARMUP_PRELOAD)
+    assert abs(_number(first[_WARMUP_RSI]) - _number(longer_rsi)) > 1.0
+    assert abs(_number(first[_WARMUP_ATR]) - _number(longer_atr)) > 0.005
+
+    # (b) The strategy's min_history lengthens the warm-up of every series on the stream.
+    strategy = _warmup_strategy(declared, 120)
+    _, warmup_candles, warmup_start, _ = _warmup_run(tmp_path / "min-history", strategy, wave)
+    assert (warmup_candles, warmup_start) == (120, _ms(_BASE - timedelta(hours=120)))
+    for bar in range(_WARMUP_EVALUATION):
+        through = _WARMUP_PRELOAD + bar
+        assert strategy.observed_open_times[bar] == [
+            candle.open_time for candle in wave[: through + 1]
+        ]
+        indicators = strategy.observed_indicators[bar]
+        assert indicators[_WARMUP_RSI] == _seeded("RSI", rsi_params, wave, 120, through)
+        assert indicators[_WARMUP_ATR] == _seeded("ATR", atr_params, wave, 120, through)
+
+    # (c) A shorter requirement follows the largest: RSI(14) needs 15, so ATR(14) gets 15 too.
+    strategy = _warmup_strategy([_WARMUP_RSI_DESCRIPTOR], 1)
+    _, warmup_candles, _, _ = _warmup_run(tmp_path / "rsi-only", strategy, wave)
+    assert warmup_candles == 15
+    for bar in range(_WARMUP_EVALUATION):
+        through = _WARMUP_PRELOAD + bar
+        indicators = strategy.observed_indicators[bar]
+        assert indicators[_WARMUP_RSI] == _seeded("RSI", rsi_params, wave, 15, through)
+        assert indicators[_WARMUP_ATR] == _seeded("ATR", atr_params, wave, 15, through)
+    # Observed: ATR 2.690117 from 15 bars against 2.765944 from 14.
+    own_atr = _seeded("ATR", atr_params, wave, 14, _WARMUP_PRELOAD)
+    assert abs(_number(strategy.observed_indicators[0][_WARMUP_ATR]) - _number(own_atr)) > 0.05
+
+    # (d) An output that keeps its previous value depends on how far back the seed starts: 51
+    # flat bars leave the breakout trend at 0.0, 120 bars carry the rise forward as 1.0.
+    trend = _warmup_candles(_warmup_trend_rows())
+    for min_history, expected in ((1, 0.0), (120, 1.0)):
+        strategy = _warmup_strategy(declared, min_history)
+        _warmup_run(tmp_path / f"trend-{min_history}", strategy, trend)
+        trends = []
+        for indicators in strategy.observed_indicators:
+            breakout = indicators[_BREAKOUT_KEY]
+            assert isinstance(breakout, dict)
+            trends.append(breakout["trend"])
+        assert trends == [expected] * 4
+
+    # (f) The Turtle daily N is computed over every daily bar the feed returned, not only the
+    # last 20 before the start.
+    first_day = datetime(2025, 11, 22, tzinfo=UTC)
+    daily = []
+    for index in range(40):
+        width = 1.0 + (index % 7) * 1.5 if index < 20 else 2.0
+        daily.append(
+            Candle(
+                symbol="BTCUSDT",
+                exchange="binance",
+                timeframe="1d",
+                open_time=first_day + timedelta(days=index),
+                close_time=first_day + timedelta(days=index + 1),
+                open=100.0,
+                high=100.0 + width / 2,
+                low=100.0 - width / 2,
+                close=100.0,
+                volume=100.0,
+                quote_volume=None,
+                trade_count=None,
+            )
+        )
+    n_at = datetime(2026, 1, 1, tzinfo=UTC)
+    assert daily[-1].close_time == n_at
+    config = RunConfig.model_validate(
+        {
+            **_vessel_config(run_name="vessel-turtle").model_dump(),
+            "money_management": {
+                "mode": "turtle",
+                "n_period": 20,
+                "n_timeframe": "1d",
+                "stop_n_multiple": 2.0,
+                "leverage_cap": 10,
+            },
+        }
+    )
+    candles = _vessel_candles()
+    costs = BacktestCostModel(config.cost_values)
+    result = Engine(
+        _TurtleDailyFeed(candles, daily),
+        BacktestBroker(costs),
+        BacktestClock.from_candles(candles),
+        costs,
+        BacktestEvidenceSink(tmp_path / "turtle"),
+        _Catalog(),
+        _vessel_manager(),
+        prereg=_prereg(),
+    ).run(config)
+    with sqlite3.connect(result.evidence_path) as connection:
+        signals = connection.execute(
+            "SELECT metadata_json FROM SIGNAL WHERE derived_intent = 'enter'"
+        ).fetchall()
+    assert len(signals) == 1
+    plan = json.loads(signals[0][0])["money_management"]
+    every_day_n = dict(turtle_n_series(daily, period=20))[n_at]
+    last_twenty = [candle for candle in daily if candle.close_time <= config.start][-20:]
+    last_twenty_n = turtle_n_series(last_twenty, period=20)[-1][1]
+    # Observed: 3.174041395887976 over every daily bar, 2.0 over the last 20.
+    assert plan["volatility"] == every_day_n
+    assert datetime.fromisoformat(plan["volatility_timestamp"]) == n_at
+    assert plan["volatility"] != last_twenty_n
+    assert result.integrity_status == "passed"
+
+    # (g) Neither a series declaration nor the run configuration has a warm-up setting.
+    with pytest.raises(
+        ValueError,
+        match="series descriptor must contain exactly name, params, and optional timeframe",
+    ):
+        series_descriptor_parts({"name": "RSI", "params": {"period": 14}, "min_history": 120})
+    assert [name for name in RunConfig.model_fields if "warm" in name or "history" in name] == []
+    with pytest.raises(ValidationError):
+        RunConfig.model_validate({**_config().model_dump(), "warmup_candles": 120})
+
+    assert capability("series.warmup_is_the_longest_requirement").value == (
+        "longest_requirement_per_stream"
+    )
 
 
 # Rates whose product with a whole price is off the 8-place grid. This file's fixture prices
