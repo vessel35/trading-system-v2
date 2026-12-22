@@ -571,14 +571,16 @@ def check_strategy_inputs(run: RunArtifacts) -> None:
 def check_series_timestamps(run: RunArtifacts) -> None:
     """Every series value at a decision was finalized at or before the deciding bar closed.
 
-    ``INDICATOR_SNAPSHOT`` holds one row per defined series per evaluated bar, in ``snapshot_seq``
-    order, and the Engine records them immediately before it calls the strategy, so the k-th group
-    of rows belongs to the k-th observed call.
+    ``INDICATOR_SNAPSHOT`` holds one deciding-bar row (``is_warmup`` 0) per defined series per
+    evaluated bar, in ``snapshot_seq`` order, and the Engine records them immediately before it
+    calls the strategy, so the k-th group of rows belongs to the k-th observed call. Rows kept
+    for a ``history_depth`` window are marked ``is_warmup`` 1 and are not part of that grid.
     """
     resolved = _defined_series(run)
     rows = _rows(
         run.result.evidence_path,
-        "SELECT indicator_key, feature_ts FROM INDICATOR_SNAPSHOT ORDER BY snapshot_seq",
+        "SELECT indicator_key, feature_ts FROM INDICATOR_SNAPSHOT WHERE is_warmup = 0"
+        " ORDER BY snapshot_seq",
     )
     width = len(resolved)
     if width == 0:

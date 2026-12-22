@@ -299,3 +299,32 @@ def _core_lib_import_components(path: Path) -> set[str]:
                 if parts[0] == "core_lib" and len(parts) > 1:
                     components.add(parts[1])
     return components
+
+
+def test_both_paths_build_history_windows_through_core_lib() -> None:
+    """Keep the backtest and signal paths on one implementation of the history window."""
+    services = Path(__file__).resolve().parents[2]
+    paths = (
+        services / "backtest-service" / "backtest_service" / "engine" / "engine.py",
+        services / "signal-service" / "signal_service" / "application" / "service.py",
+    )
+    for path in paths:
+        tree = ast.parse(path.read_text())
+        called = {
+            node.func.id if isinstance(node.func, ast.Name) else node.func.attr
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name | ast.Attribute)
+        }
+        read_attributes = {
+            node.attr
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load)
+        }
+        assert {
+            "seed_and_buffer",
+            "SeriesHistoryWindows",
+            "check_series_value",
+            "preload_updates",
+        } <= called, path.name
+        assert "required_bars" in read_attributes, path.name
+        assert "deque" not in called, path.name

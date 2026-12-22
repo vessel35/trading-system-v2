@@ -138,6 +138,20 @@ def test_explicit_indicator_mode_requires_a_well_formed_nonempty_selection() -> 
         )
 
 
+def test_explicit_indicators_refuse_a_history_depth() -> None:
+    for depth in (1, 3):
+        with pytest.raises(ValidationError, match="history_depth is declared by the strategy"):
+            RunConfig.model_validate(
+                {
+                    **_raw_config(),
+                    "indicator_mode": "explicit",
+                    "explicit_indicators": [
+                        {"name": "EMA", "params": {"period": 9}, "history_depth": depth}
+                    ],
+                }
+            )
+
+
 def test_extra_run_keys_are_forbidden() -> None:
     raw = {**_raw_config(), "strategy_parameter_schema": {"forbidden": True}}
     with pytest.raises(ValidationError, match="Extra inputs"):

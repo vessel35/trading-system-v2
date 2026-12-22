@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import cast
@@ -22,7 +22,16 @@ from core_lib.money_management import (
     RiskLimits,
 )
 from core_lib.patterns import DEFAULT_PATTERN_REGISTRY, PatternRegistry
-from core_lib.series import PairedSeriesState, SeriesState, series_key_of
+from core_lib.series import (
+    PairedSeriesState,
+    SeriesHistoryWindows,
+    SeriesState,
+    SeriesValue,
+    capture_series_value,
+    check_series_value,
+    seed_and_buffer,
+    series_key_of,
+)
 from core_lib.series_resolution import ResolvedSeriesSpec, resolve_series_specs, series_key
 from core_lib.strategy import (
     AdapterManager,
@@ -94,6 +103,11 @@ class SignalGenerationService:
         self._resolved_params: dict[str, object] = {}
         self._gap_reports: list[DataGap] = []
         self._reported_missing_until: datetime | None = None
+        self._history_windows = SeriesHistoryWindows({})
+        # Set while a session with a history window may hold a window out of step with its
+        # states: from the start of a candle's processing until its cursor moves, and from
+        # a rewarm until its start does. The next poll then asks for a rewarm first.
+        self._window_recovery: SignalGenerationConfig | None = None
 
     @property
     def gap_reports(self) -> tuple[DataGap, ...]:
@@ -150,6 +164,13 @@ class SignalGenerationService:
             self._patterns,
             execution_timeframe=config.timeframe,
         )
+        for spec in specs:
+            if spec.history_depth > 1 and spec.timeframe != config.timeframe:
+                raise ValueError(
+                    "signal generation passes a history window only for series on "
+                    f"{config.timeframe}: {series_key(spec.spec, spec.timeframe)} declares "
+                    f"history_depth {spec.history_depth}"
+                )
         needs_reference = any(spec.needs_reference_series for spec in specs)
         if needs_reference:
             if config.reference_symbol is None:
@@ -159,7 +180,7 @@ class SignalGenerationService:
         required_warmups = {(config.symbol, config.timeframe): metadata.min_history}
         for spec in specs:
             primary = (config.symbol, spec.timeframe)
-            required_warmups[primary] = max(required_warmups.get(primary, 0), spec.min_history)
+            required_warmups[primary] = max(required_warmups.get(primary, 0), spec.required_bars)
             if spec.needs_reference_series:
                 assert config.reference_symbol is not None
                 reference = (config.reference_symbol, spec.timeframe)
@@ -206,6 +227,9 @@ class SignalGenerationService:
         self._series_last_close = {}
         self._paired_last_close = {}
         self._resolved_params = dict(serialized_params)
+        self._history_windows = SeriesHistoryWindows(
+            {series_key(spec.spec, spec.timeframe): spec.history_depth for spec in specs}
+        )
         decision_window = history[-(required_warmup + 1) :]
         gaps = self._report_series_gaps(decision_window, boundary)
         self._confirmed = decision_window[:-1]
@@ -249,8 +273,19 @@ class SignalGenerationService:
                 self._assert_finite_indicator(value, spec.identifier)
                 self._series_values[key] = value
                 self._paired_last_close[key] = primary_candles[-1].close_time
+                if not paired_state.warmed_up:
+                    raise ValueError("indicator state did not warm up after required preload")
             elif spec.timeframe == config.timeframe:
-                cast(SeriesState, state).seed(self._confirmed)
+                buffered = seed_and_buffer(
+                    cast(SeriesState, state),
+                    self._confirmed,
+                    spec.preload_updates(config.timeframe),
+                    self._check(spec),
+                    windowed=key in self._history_windows,
+                )
+                self._history_windows.extend(
+                    key, [(candle.close_time, value) for candle, value in buffered]
+                )
             else:
                 series_history = self._series_history(
                     config,
@@ -265,16 +300,17 @@ class SignalGenerationService:
                         f"{config.symbol} {spec.timeframe} requires {required}, "
                         f"got {len(series_history)}"
                     )
-                single_state = cast(SeriesState, state)
-                single_state.seed(series_history[:-1])
-                value = single_state.update(series_history[-1])
-                self._assert_finite_indicator(value, spec.identifier)
+                # The depth here is always 1, so this is the seed and one update it was, and
+                # the value is the very object the state returned.
+                source, value = seed_and_buffer(
+                    cast(SeriesState, state),
+                    series_history,
+                    spec.preload_updates(config.timeframe),
+                    self._check(spec),
+                    windowed=key in self._history_windows,
+                )[-1]
                 self._series_values[key] = value
-                self._series_last_close[(config.symbol, spec.timeframe)] = series_history[
-                    -1
-                ].close_time
-            if not state.warmed_up:
-                raise ValueError("indicator state did not warm up after required preload")
+                self._series_last_close[(config.symbol, spec.timeframe)] = source.close_time
         persisted = self._process(decision_window[-1], boundary, current_position)
         return SignalCycleResult(persisted, gaps)
 
@@ -284,9 +320,16 @@ class SignalGenerationService:
         *,
         current_position: Position | None = None,
     ) -> SignalCycleResult:
-        """Discard incremental state and warm again at the latest finalized candle."""
+        """Discard incremental state and warm again at the latest finalized candle.
 
-        config = self._require_config()
+        A session with a history window that failed before its cursor moved keeps the
+        configuration it needs here even when its earlier start did not get as far as
+        setting it, so this rewarm can be retried.
+        """
+
+        recovery = self._window_recovery
+        config = recovery if recovery is not None else self._require_config()
+        retry = recovery is not None or self._history_windows.has_windows
         self._config = None
         self._strategy = None
         self._money_management = None
@@ -299,6 +342,8 @@ class SignalGenerationService:
         self._last_close = None
         self._resolved_params = {}
         self._reported_missing_until = None
+        self._history_windows = SeriesHistoryWindows({})
+        self._window_recovery = config if retry else None
         return self.start(config, decision_time, current_position=current_position)
 
     def poll(
@@ -308,6 +353,10 @@ class SignalGenerationService:
         current_position: Position | None = None,
     ) -> SignalCycleResult:
         """Judge the next finalized candle, rejecting deferred state recovery."""
+        if self._window_recovery is not None:
+            raise SignalStateRecoveryRequired(
+                "a series history window session must be rewarmed before it can poll again"
+            )
         config = self._require_config()
         boundary = self._utc(decision_time, name="decision_time")
         last_close = self._last_close
@@ -430,6 +479,8 @@ class SignalGenerationService:
         current_position: Position | None,
     ) -> PersistedSignal | None:
         assert_finalized(candle, boundary)
+        if self._history_windows.has_windows:
+            self._window_recovery = self._require_config()
         self._confirmed.append(candle)
         indicator_values = dict(self._series_values)
         self._advance_non_execution_series(candle.close_time)
@@ -460,9 +511,12 @@ class SignalGenerationService:
                 self._paired_last_close[key] = candle.close_time
             else:
                 value = cast(SeriesState, self._states[key]).update(candle)
-            self._assert_finite_indicator(value, spec.identifier)
+            self._check(spec)(value)
+            if key in self._history_windows:
+                value = capture_series_value(value)
             indicator_values[key] = value
             self._series_values[key] = value
+            self._history_windows.append(key, candle.close_time, value)
 
         config = self._require_config()
         signal = self._require_strategy().analyze(
@@ -472,11 +526,12 @@ class SignalGenerationService:
                 "symbol": config.symbol,
                 "timeframe": config.timeframe,
                 "market_type": config.market_type.value,
-                "indicators": dict(indicator_values),
+                "indicators": self._history_windows.strategy_indicators(indicator_values),
             },
             current_position,
         )
         self._last_close = candle.close_time
+        self._window_recovery = None
         self._reported_missing_until = max(
             candle.close_time,
             self._reported_missing_until or candle.close_time,
@@ -828,6 +883,25 @@ class SignalGenerationService:
         if position.side is PositionSide.SHORT:
             return SignalType.BUY
         raise ValueError("cannot derive an exit direction for a BOTH position")
+
+    def _check(self, spec: ResolvedSeriesSpec) -> Callable[[SeriesValue], None]:
+        """Return the value check for one series.
+
+        A series without a window keeps this service's check, which refuses every
+        non-finite value. A series with a window uses the Engine's rule, so an output the
+        registry leaves undefined is accepted in the window as it is in a backtest.
+        """
+        if spec.history_depth > 1:
+
+            def check_window(value: SeriesValue) -> None:
+                check_series_value(value, spec.identifier, spec.undefined_outputs)
+
+            return check_window
+
+        def check(value: SeriesValue) -> None:
+            self._assert_finite_indicator(value, spec.identifier)
+
+        return check
 
     @staticmethod
     def _assert_finite_indicator(value: object, identifier: str) -> None:

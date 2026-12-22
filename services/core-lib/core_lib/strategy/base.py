@@ -180,10 +180,11 @@ class DecisionInputs:
 class StrategyBase(ABC):
     """Optional stateless convenience base that satisfies ``StrategyAdapter``.
 
-    The five static helpers below are the code every strategy otherwise repeats: reading the
-    six inputs with their types checked, reading one declared series by its execution key,
-    narrowing a value to a number or to named outputs, and building a ``DecisionIntent`` the
-    way the authoring contract (section 4.1) requires. None of them keeps state.
+    The static helpers below are the code every strategy otherwise repeats: reading the
+    six inputs with their types checked, reading one declared series by its execution key
+    (its deciding value, or its whole ``history_depth`` window), narrowing a value to a
+    number or to named outputs, and building a ``DecisionIntent`` the way the authoring
+    contract (section 4.1) requires. None of them keeps state.
     """
 
     __slots__ = ()
@@ -239,12 +240,44 @@ class StrategyBase(ABC):
         """Read one declared series at the deciding bar by the key the Engine used.
 
         A series declared on its own timeframe is read with that timeframe; ``None`` or
-        ``"strategy"`` means the run's timeframe, as in the declaration.
+        ``"strategy"`` means the run's timeframe, as in the declaration. A series declared
+        with ``history_depth`` above 1 arrives as a tuple; this returns its last element,
+        the deciding bar's value.
         """
+        value = StrategyBase._declared_series(inputs, name, params, timeframe)[1]
+        return value[-1] if isinstance(value, tuple) else value
+
+    @staticmethod
+    def series_history(
+        inputs: DecisionInputs,
+        name: str,
+        params: Mapping[str, object],
+        timeframe: str | None = None,
+    ) -> tuple[object, ...]:
+        """Read the whole window of a series declared with ``history_depth`` above 1.
+
+        The tuple is in time order and ends at the deciding bar's value. A series that
+        carries one value was not declared with a depth, and reading it here is refused.
+        """
+        key, value = StrategyBase._declared_series(inputs, name, params, timeframe)
+        if not isinstance(value, tuple):
+            raise TypeError(
+                f"series {key!r} carries one value; declare history_depth above 1 to read "
+                "earlier values"
+            )
+        return value
+
+    @staticmethod
+    def _declared_series(
+        inputs: DecisionInputs,
+        name: str,
+        params: Mapping[str, object],
+        timeframe: str | None,
+    ) -> tuple[str, object]:
         resolved = inputs.timeframe if timeframe in (None, "strategy") else timeframe
         key = series_key_of(name, params, resolved)
         try:
-            return inputs.indicators[key]
+            return key, inputs.indicators[key]
         except KeyError as error:
             raise KeyError(
                 f"series {key!r} is not among the inputs; declare it in required_indicators"

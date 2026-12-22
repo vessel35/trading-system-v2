@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import sqlite3
+from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -12,7 +14,7 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from importlib.metadata import version
 from pathlib import Path
 from types import MappingProxyType
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 
 import backtest_service.adapters.evidence_sink as evidence_sink_module
 import backtest_service.engine.engine as engine_module
@@ -27,7 +29,7 @@ from backtest_service.adapters.evidence_schema import (
     canonical_json,
     restore_decimal,
 )
-from backtest_service.adapters.evidence_sink import BacktestEvidenceSink
+from backtest_service.adapters.evidence_sink import BacktestEvidenceSink, epoch_milliseconds
 from backtest_service.config import RunConfig
 from backtest_service.config import declarations as declarations_module
 from backtest_service.engine import Engine, RunResult
@@ -51,7 +53,7 @@ from core_lib.money_management import (
 )
 from core_lib.patterns import TALIB_FUNCTIONS, TALIB_SOURCE_VERSION
 from core_lib.ports import CatalogStore, DataFeed, StrategyRegistry
-from core_lib.series import series_descriptor_parts
+from core_lib.series import check_series_value, series_descriptor_parts
 from core_lib.series_resolution import ResolvedSeriesSpec
 from core_lib.strategy import (
     AdapterManager,
@@ -59,6 +61,7 @@ from core_lib.strategy import (
     MoneyManagementSupport,
     ParameterSchema,
     ResolvedConfig,
+    StrategyBase,
     StrategyDecisionContract,
     StrategyMetadata,
     StrategyProfile,
@@ -79,6 +82,7 @@ from core_lib.types import (
 )
 from pydantic import ValidationError
 from trading_plugins import registered_money_management
+from trading_plugins.money_management.manual import ManualMoneyManagement
 from trading_plugins.strategies.vessel_reference import STRATEGY_ID as VESSEL_STRATEGY_ID
 from trading_plugins.strategies.vessel_reference import VesselReference
 
@@ -3485,7 +3489,7 @@ def test_engine_passes_exactly_the_six_declared_inputs(tmp_path: Path) -> None:
 
 
 def test_a_strategy_receives_one_value_per_resolved_series_at_each_bar(tmp_path: Path) -> None:
-    """Pin how deep a strategy sees into a series: the deciding bar's value and nothing earlier.
+    """Pin what an undeclared series passes: the deciding bar's value and nothing earlier.
 
     ``core_lib.capabilities`` records this as ``series.history_depth``. The keys the strategy
     received are exactly the run's resolved series, and each value is the one the Engine
@@ -3495,7 +3499,10 @@ def test_a_strategy_receives_one_value_per_resolved_series_at_each_bar(tmp_path:
     result = _run_multi_timeframe_fixture(tmp_path / "depth", changed_tail=False)
     observed = list(_MultiTimeframeStrategy.observed_market_data)
     assert observed
-    assert capability("series.history_depth").value == 1
+    assert all(
+        "history_depth" not in item
+        for item in _MultiTimeframeStrategy.get_metadata().required_indicators
+    )
     with sqlite3.connect(result.evidence_path) as connection:
         defined = [
             str(row[0])
@@ -7763,3 +7770,2161 @@ def test_engine_exit_paths_record_the_slippage_their_price_implies(
         key = "exit_slippage_rate" if reduce_only else "futures_entry_slippage_rate"
         rate = _OFF_GRID_SLIPPAGE[key] * (2 if gap_filled else 1)
         assert slippage != _model_slippage(reference_price, quantity, rate), reason
+
+
+# --- issue #66: series history windows --------------------------------------------------------
+
+
+class _TraceState:
+    """Record every call a service makes on one series state, then delegate it."""
+
+    def __init__(self, key: str, inner: Any, trace: list[tuple[object, ...]]) -> None:
+        self._key = key
+        self._inner = inner
+        self._trace = trace
+
+    @property
+    def warmed_up(self) -> bool:
+        self._trace.append(("warmed_up", self._key))
+        return bool(self._inner.warmed_up)
+
+    def seed(self, candles: Sequence[Candle], *reference: Sequence[Candle]) -> None:
+        self._trace.append(
+            (
+                "seed",
+                self._key,
+                len(candles),
+                candles[0].close_time if candles else None,
+                candles[-1].close_time if candles else None,
+            )
+        )
+        self._inner.seed(candles, *reference)
+
+    def update(self, candle: Candle, *reference: Candle) -> object:
+        self._trace.append(("update", self._key, candle.close_time))
+        return self._inner.update(candle, *reference)
+
+
+def _trace_series_calls(
+    monkeypatch: pytest.MonkeyPatch,
+    trace: list[tuple[object, ...]],
+) -> None:
+    """Route state creation, finiteness checks, and snapshot records into one trace."""
+    from core_lib.series_resolution import series_key as resolved_key
+
+    original_state = ResolvedSeriesSpec.make_state
+    original_paired = ResolvedSeriesSpec.make_paired_state
+    original_check = Engine._assert_finite_indicator
+    original_record = BacktestEvidenceSink.record
+
+    def make_state(self: ResolvedSeriesSpec) -> object:
+        return _TraceState(resolved_key(self.spec, self.timeframe), original_state(self), trace)
+
+    def make_paired_state(self: ResolvedSeriesSpec) -> object:
+        return _TraceState(resolved_key(self.spec, self.timeframe), original_paired(self), trace)
+
+    def check(value: object, identifier: str, undefined_outputs: tuple[str, ...] = ()) -> None:
+        trace.append(("check", identifier))
+        original_check(value, identifier, undefined_outputs)
+
+    def record(self: BacktestEvidenceSink, entity: object) -> None:
+        values = getattr(entity, "values", {})
+        if getattr(entity, "table", None) == "INDICATOR_SNAPSHOT":
+            trace.append(("snapshot", values["indicator_key"], bool(values["is_warmup"])))
+        original_record(self, entity)
+
+    monkeypatch.setattr(ResolvedSeriesSpec, "make_state", make_state)
+    monkeypatch.setattr(ResolvedSeriesSpec, "make_paired_state", make_paired_state)
+    monkeypatch.setattr(Engine, "_assert_finite_indicator", staticmethod(check))
+    monkeypatch.setattr(BacktestEvidenceSink, "record", record)
+
+
+class _TraceStrategy(_HoldStrategy):
+    """Declare one execution-timeframe and one 4h series, and record the keys received."""
+
+    trace: ClassVar[list[tuple[object, ...]]] = []
+
+    @classmethod
+    def get_metadata(cls) -> StrategyMetadata:
+        metadata = super().get_metadata()
+        metadata.required_indicators = [
+            {"name": "EMA", "params": {"period": 9}},
+            {"name": "EMA", "params": {"period": 9}, "timeframe": "4h"},
+        ]
+        return metadata
+
+    def analyze(
+        self,
+        market_data: dict[str, object],
+        current_position: Position | None,
+    ) -> None:
+        del current_position
+        indicators = market_data["indicators"]
+        assert isinstance(indicators, Mapping)
+        type(self).trace.append(("analyze", tuple(indicators)))
+        return None
+
+
+class _PairedTraceStrategy(_PairedStrategy):
+    trace: ClassVar[list[tuple[object, ...]]] = []
+
+    def analyze(
+        self,
+        market_data: dict[str, object],
+        current_position: Position | None,
+    ) -> None:
+        del current_position
+        indicators = market_data["indicators"]
+        assert isinstance(indicators, Mapping)
+        type(self).trace.append(("analyze", tuple(indicators)))
+        return None
+
+
+def _fixture_engine(
+    root: Path,
+    adaptee: type,
+    feed: DataFeed,
+    candles: list[Candle],
+    *,
+    policies: Mapping[str, type[MoneyManagementBase]] | None = None,
+    sink: BacktestEvidenceSink | None = None,
+) -> Engine:
+    """Build an Engine around one test-only strategy registered as ``hold-fixture``."""
+    costs = BacktestCostModel(_config().cost_values)
+    plugins = InProcessStrategyRegistry()
+    plugins.register("hold-fixture", adaptee)
+    return Engine(
+        feed,
+        _Broker(costs),
+        BacktestClock.from_candles(candles),
+        costs,
+        BacktestEvidenceSink(root) if sink is None else sink,
+        _Catalog(),
+        AdapterManager(
+            _HoldStrategyCatalog(adaptee),
+            plugins,
+            money_management_policies=(
+                registered_money_management() if policies is None else policies
+            ),
+        ),
+        prereg=_prereg(),
+    )
+
+
+def test_an_undeclared_run_keeps_the_baseline_series_call_trace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pin every series call of a run that declares no history depth.
+
+    The list was written by hand from the Engine as it stood before series history
+    windows existed, and this test passed against that code unchanged. A run that
+    declares no depth must keep calling its states, checks, and Evidence records in
+    exactly this order.
+    """
+    trace: list[tuple[object, ...]] = []
+    _trace_series_calls(monkeypatch, trace)
+    _TraceStrategy.trace = trace
+    execution, upper = _multi_timeframe_candles(changed_tail=False)
+    start = datetime(2026, 1, 3, tzinfo=UTC)
+    config = _config(run_name="trace").model_copy(
+        update={"strategy_id": "hold-fixture", "start": start, "end": start + timedelta(hours=8)}
+    )
+    _fixture_engine(
+        tmp_path / "single",
+        _TraceStrategy,
+        _MultiTimeframeFeed(execution, upper),
+        execution,
+    ).run(config)
+
+    def hour(offset: int) -> datetime:
+        return start + timedelta(hours=offset)
+
+    ema_1h = "ema:period=9@1h"
+    ema_4h = "ema:period=9@4h"
+    expected: list[tuple[object, ...]] = [
+        ("seed", ema_1h, 9, hour(-8), hour(0)),
+        ("warmed_up", ema_1h),
+        ("seed", ema_4h, 8, hour(-32), hour(-4)),
+        ("update", ema_4h, hour(0)),
+        ("check", "EMA(period=9)"),
+        ("warmed_up", ema_4h),
+    ]
+    for bar in range(1, 9):
+        expected += [("update", ema_1h, hour(bar)), ("check", "EMA(period=9)")]
+        if bar in (4, 8):
+            expected += [("update", ema_4h, hour(bar)), ("check", "EMA(period=9)")]
+        expected += [
+            ("snapshot", ema_1h, False),
+            ("snapshot", ema_4h, False),
+            ("analyze", (ema_1h, ema_4h)),
+        ]
+    assert trace == expected
+
+    paired_trace: list[tuple[object, ...]] = []
+    monkeypatch.undo()
+    _trace_series_calls(monkeypatch, paired_trace)
+    registry = _paired_registry()
+    monkeypatch.setattr(engine_module, "DEFAULT_REGISTRY", registry)
+    monkeypatch.setattr(evidence_sink_module, "DEFAULT_REGISTRY", registry)
+    _PairedTraceStrategy.trace = paired_trace
+    execution, primary, reference = _paired_candles(changed_unfinished_tail=False)
+    paired_config = config.model_copy(update={"reference_symbol": "ETHUSDT"})
+    _fixture_engine(
+        tmp_path / "paired",
+        _PairedTraceStrategy,
+        _PairedFeed(execution, primary, reference),
+        execution,
+    ).run(paired_config)
+
+    paired = "paired_probe@4h"
+    paired_expected: list[tuple[object, ...]] = [
+        ("seed", paired, 1, hour(-4), hour(-4)),
+        ("update", paired, hour(0)),
+        ("check", "PAIRED_PROBE"),
+        ("warmed_up", paired),
+    ]
+    for bar in range(1, 9):
+        if bar in (4, 8):
+            paired_expected += [("update", paired, hour(bar)), ("check", "PAIRED_PROBE")]
+        paired_expected += [("snapshot", paired, False), ("analyze", (paired,))]
+    assert paired_trace == paired_expected
+
+
+_PROBE_ORIGIN = datetime(2026, 1, 1, tzinfo=UTC)
+_PROBE = "history_probe@1h"
+_PROBE_4H = "history_probe@4h"
+
+
+class _HistoryProbeState:
+    """Count the bars a state has seen so a window shows how it was seeded and updated."""
+
+    min_history = 3
+
+    def __init__(self) -> None:
+        self.seen = 0
+        self.last: dict[str, float] = {}
+
+    def current(self) -> dict[str, float]:
+        return self.last
+
+    @property
+    def warmed_up(self) -> bool:
+        return self.seen >= 3
+
+    def seed(self, candles: Sequence[Candle]) -> None:
+        self.seen = len(candles)
+
+    def update(self, candle: Candle) -> dict[str, float]:
+        self.seen += 1
+        self.last = {"close": candle.close, "seen": float(self.seen)}
+        return self.last
+
+
+_HISTORY_PROBE_SPEC = IndicatorSpec(
+    name="HISTORY_PROBE",
+    params={},
+    version="1.0.0",
+    pinned_impl="test-only history window probe",
+    min_history=3,
+    category="statistics",
+    required_inputs=(),
+    _vectorized=lambda candles: [
+        {"close": candle.close, "seen": float(index + 1)} for index, candle in enumerate(candles)
+    ],
+    _state_factory=_HistoryProbeState,
+)
+
+
+class _NanProbeState(_HistoryProbeState):
+    def update(self, candle: Candle) -> dict[str, float]:
+        super().update(candle)
+        return {"upper": math.nan, "lower": candle.close}
+
+
+_NAN_PROBE_SPEC = IndicatorSpec(
+    name="NAN_PROBE",
+    params={},
+    version="1.0.0",
+    pinned_impl="test-only probe that leaves a defined output undefined",
+    min_history=3,
+    category="statistics",
+    required_inputs=(),
+    _vectorized=lambda candles: [{"upper": math.nan, "lower": candle.close} for candle in candles],
+    _state_factory=_NanProbeState,
+)
+
+
+def _probe_registry() -> IndicatorRegistry:
+    registry = _paired_registry()
+    registry.register(_HISTORY_PROBE_SPEC)
+    registry.register(_NAN_PROBE_SPEC)
+    return registry
+
+
+def _use_probe_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    registry = _probe_registry()
+    monkeypatch.setattr(engine_module, "DEFAULT_REGISTRY", registry)
+    monkeypatch.setattr(evidence_sink_module, "DEFAULT_REGISTRY", registry)
+
+
+def _probe_hours(
+    count: int,
+    *,
+    close: Callable[[int], float] = lambda index: 100.0 + index,
+    symbol: str = "BTCUSDT",
+    skip: Sequence[int] = (),
+) -> list[Candle]:
+    """Return 1h candles whose index 0 opens at 2026-01-01T00:00Z, leaving out ``skip``."""
+    return [
+        Candle(
+            symbol=symbol,
+            exchange="binance",
+            timeframe="1h",
+            open_time=_PROBE_ORIGIN + timedelta(hours=index),
+            close_time=_PROBE_ORIGIN + timedelta(hours=index + 1),
+            open=close(index),
+            high=close(index) + 1.0,
+            low=close(index) - 1.0,
+            close=close(index),
+            volume=100.0,
+            quote_volume=None,
+            trade_count=None,
+        )
+        for index in range(count)
+        if index not in skip
+    ]
+
+
+def _probe_four_hours(
+    count: int,
+    *,
+    close: Callable[[int], float] = lambda index: 200.0 + index,
+) -> list[Candle]:
+    return [
+        Candle(
+            symbol="BTCUSDT",
+            exchange="binance",
+            timeframe="4h",
+            open_time=_PROBE_ORIGIN + timedelta(hours=4 * index),
+            close_time=_PROBE_ORIGIN + timedelta(hours=4 * index + 4),
+            open=close(index),
+            high=close(index) + 1.0,
+            low=close(index) - 1.0,
+            close=close(index),
+            volume=400.0,
+            quote_volume=None,
+            trade_count=None,
+        )
+        for index in range(count)
+    ]
+
+
+class _ProbeFeed(_Feed):
+    """Serve 1h candles, optional 4h candles, and an optional 1h reference symbol."""
+
+    def __init__(
+        self,
+        execution: list[Candle],
+        *,
+        upper: list[Candle] | None = None,
+        reference: list[Candle] | None = None,
+    ) -> None:
+        super().__init__(execution)
+        self._upper = [] if upper is None else upper
+        self._reference = [] if reference is None else reference
+        self._reference_minutes = _minute_candles(self._reference)
+
+    def candles(self, symbol: str, tf: str, up_to: datetime) -> list[Candle]:
+        if symbol == "ETHUSDT":
+            assert tf == "1h"
+            self.candle_calls += 1
+            return [candle for candle in self._reference if candle.close_time <= up_to]
+        if tf == "4h":
+            assert symbol == "BTCUSDT"
+            self.candle_calls += 1
+            return [candle for candle in self._upper if candle.close_time <= up_to]
+        return super().candles(symbol, tf, up_to)
+
+    def source_candles(
+        self,
+        symbol: str,
+        range_start: datetime,
+        range_end: datetime,
+    ) -> tuple[Candle, ...]:
+        if symbol == "ETHUSDT":
+            return tuple(
+                candle
+                for candle in self._reference_minutes
+                if range_start <= candle.open_time and candle.close_time <= range_end
+            )
+        return super().source_candles(symbol, range_start, range_end)
+
+
+class _WindowProbeStrategy(_HoldStrategy):
+    """Declare ``DECLARATIONS``, record every input it receives, and stay silent."""
+
+    DECLARATIONS: ClassVar[list[dict[str, object]]] = []
+    MIN_HISTORY: ClassVar[int] = 1
+    observed: ClassVar[list[dict[str, object]]] = []
+
+    @classmethod
+    def get_metadata(cls) -> StrategyMetadata:
+        metadata = _Strategy.get_metadata()
+        metadata.required_indicators = [dict(item) for item in cls.DECLARATIONS]
+        metadata.min_history = cls.MIN_HISTORY
+        return metadata
+
+    def analyze(
+        self,
+        market_data: dict[str, object],
+        current_position: Position | None,
+    ) -> DecisionIntent | TradingSignal | None:
+        type(self).observed.append({**market_data, "position": current_position})
+        return self.decide(market_data, current_position)
+
+    def decide(
+        self,
+        market_data: dict[str, object],
+        current_position: Position | None,
+    ) -> DecisionIntent | TradingSignal | None:
+        del market_data, current_position
+        return None
+
+
+class _ManualWindowProbeStrategy(_WindowProbeStrategy):
+    """Attach manual money management and answer every bar with a complete DecisionIntent."""
+
+    ENTER_AT: ClassVar[datetime | None] = None
+
+    @classmethod
+    def get_metadata(cls) -> StrategyMetadata:
+        metadata = super().get_metadata()
+        metadata.decision_contract = StrategyDecisionContract.DECISION_INTENT
+        metadata.money_management = MoneyManagementSupport(
+            supported=("manual",),
+            default="manual",
+            supports_external_stop=True,
+            supports_external_take_profit=True,
+        )
+        return metadata
+
+    def decide(
+        self,
+        market_data: dict[str, object],
+        current_position: Position | None,
+    ) -> DecisionIntent | TradingSignal | None:
+        candle = market_data["candle"]
+        assert isinstance(candle, Candle)
+        enter = current_position is None and candle.close_time == type(self).ENTER_AT
+        return DecisionIntent(
+            action=DecisionAction.ENTER_LONG if enter else DecisionAction.HOLD,
+            symbol=candle.symbol,
+            timestamp=candle.close_time,
+            reference_price=float(candle.close),
+            confidence=1.0,
+            reason="probe-entry" if enter else "probe-hold",
+            metadata={},
+        )
+
+
+def _window_strategy(
+    declarations: list[dict[str, object]],
+    *,
+    min_history: int = 1,
+    base: type[_WindowProbeStrategy] = _WindowProbeStrategy,
+    **attributes: object,
+) -> type[_WindowProbeStrategy]:
+    """Return a fresh test-only strategy class with its own record of inputs."""
+    return cast(
+        type[_WindowProbeStrategy],
+        type(
+            base.__name__,
+            (base,),
+            {
+                "__module__": __name__,
+                "DECLARATIONS": declarations,
+                "MIN_HISTORY": min_history,
+                "observed": [],
+                **attributes,
+            },
+        ),
+    )
+
+
+def _probe_run(
+    root: Path,
+    adaptee: type[_WindowProbeStrategy],
+    candles: list[Candle],
+    *,
+    start_index: int,
+    last_index: int,
+    feed: DataFeed | None = None,
+    policies: Mapping[str, type[MoneyManagementBase]] | None = None,
+    sink: BacktestEvidenceSink | None = None,
+    **update: object,
+) -> RunResult:
+    """Run ``adaptee`` deciding the 1h bars from ``start_index`` to ``last_index``."""
+    config = _config(run_name="probe").model_copy(
+        update={
+            "strategy_id": "hold-fixture",
+            "start": _PROBE_ORIGIN + timedelta(hours=start_index),
+            "end": _PROBE_ORIGIN + timedelta(hours=last_index + 1),
+            **update,
+        }
+    )
+    return _fixture_engine(
+        root,
+        adaptee,
+        _ProbeFeed(candles) if feed is None else feed,
+        candles,
+        policies=policies,
+        sink=sink,
+    ).run(config)
+
+
+def _probe_window(item: Mapping[str, object], key: str = _PROBE) -> list[tuple[float, float]]:
+    indicators = item["indicators"]
+    assert isinstance(indicators, Mapping)
+    window = indicators[key]
+    assert isinstance(window, tuple)
+    return [(float(element["close"]), float(element["seen"])) for element in window]
+
+
+def _closes_and_seen(closes: Sequence[float], seen: Sequence[float]) -> list[tuple[float, float]]:
+    return [(float(close), float(count)) for close, count in zip(closes, seen, strict=True)]
+
+
+def _evidence_rows(result: RunResult, sql: str) -> list[tuple[object, ...]]:
+    with sqlite3.connect(result.evidence_path) as connection:
+        return [tuple(row) for row in connection.execute(sql).fetchall()]
+
+
+def _run_local(result: RunResult, column: str) -> object:
+    return _evidence_rows(result, f"SELECT {column} FROM BACKTEST_RUN_LOCAL")[0][0]
+
+
+_PROBE_DECLARATION: dict[str, object] = {"name": "HISTORY_PROBE", "params": {}}
+
+
+def test_a_depth_one_declaration_keeps_the_undeclared_evidence_hash(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_probe_registry(monkeypatch)
+    candles = _probe_hours(16)
+    sinks: list[BacktestEvidenceSink] = []
+    results: list[RunResult] = []
+    for name, declaration in (
+        ("undeclared", _PROBE_DECLARATION),
+        ("depth-one", {**_PROBE_DECLARATION, "history_depth": 1}),
+    ):
+        sink = BacktestEvidenceSink(tmp_path / name)
+        sinks.append(sink)
+        results.append(
+            _probe_run(
+                tmp_path / name,
+                _window_strategy([declaration, {"name": "EMA", "params": {"period": 9}}]),
+                candles,
+                start_index=10,
+                last_index=14,
+                sink=sink,
+            )
+        )
+    assert sinks[0].normalized_bytes() == sinks[1].normalized_bytes()
+    assert results[0].evidence_hash == results[1].evidence_hash
+    assert all(result.integrity_status == "passed" for result in results)
+
+
+def test_a_declared_history_depth_passes_earlier_values_aligned_with_candles(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_probe_registry(monkeypatch)
+    declared = [{**_PROBE_DECLARATION, "history_depth": 4}]
+
+    def run(name: str, candles: list[Candle]) -> list[dict[str, object]]:
+        strategy = _window_strategy(declared)
+        result = _probe_run(tmp_path / name, strategy, candles, start_index=10, last_index=12)
+        assert result.integrity_status == "passed"
+        return list(strategy.observed)
+
+    observed = run("base", _probe_hours(14))
+    assert [_probe_window(item) for item in observed] == [
+        _closes_and_seen((107, 108, 109, 110), (4, 5, 6, 7)),
+        _closes_and_seen((108, 109, 110, 111), (5, 6, 7, 8)),
+        _closes_and_seen((109, 110, 111, 112), (6, 7, 8, 9)),
+    ]
+    for earlier, later in zip(observed, observed[1:], strict=False):
+        earlier_window = cast(Mapping[str, tuple[object, ...]], earlier["indicators"])[_PROBE]
+        later_window = cast(Mapping[str, tuple[object, ...]], later["indicators"])[_PROBE]
+        assert later_window[:-1] == earlier_window[1:]
+    for item in observed:
+        candles = cast(list[Candle], item["candles"])
+        assert [close for close, _ in _probe_window(item)] == [
+            candle.close for candle in candles[-4:]
+        ]
+
+    changed_preload = run(
+        "changed-preload", _probe_hours(14, close=lambda i: 100.0 + i + (50 if i == 9 else 0))
+    )
+    for base, changed in zip(observed, changed_preload, strict=True):
+        base_window, changed_window = _probe_window(base), _probe_window(changed)
+        differing = [
+            index
+            for index, (left, right) in enumerate(zip(base_window, changed_window, strict=True))
+            if left != right
+        ]
+        holds_bar_nine = [index for index, (close, _) in enumerate(base_window) if close == 109]
+        assert differing == holds_bar_nine
+        assert all(changed_window[index][0] == 159 for index in differing)
+
+    changed_tail = run(
+        "changed-tail", _probe_hours(14, close=lambda i: 100.0 + i + (50 if i == 12 else 0))
+    )
+    assert [_probe_window(item) for item in changed_tail[:2]] == [
+        _probe_window(item) for item in observed[:2]
+    ]
+    assert _probe_window(changed_tail[2])[-1] == (162.0, 9.0)
+
+
+def test_a_strategy_warmup_larger_than_the_window_keeps_the_window_full(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_probe_registry(monkeypatch)
+    strategy = _window_strategy([{**_PROBE_DECLARATION, "history_depth": 4}], min_history=20)
+    result = _probe_run(tmp_path, strategy, _probe_hours(28), start_index=25, last_index=26)
+    assert _run_local(result, "warmup_candles") == 20
+    assert _probe_window(strategy.observed[0]) == _closes_and_seen(
+        (122, 123, 124, 125), (18, 19, 20, 21)
+    )
+
+
+class _LongerManualPolicy(ManualMoneyManagement):
+    """Manual money management asking for 30 bars of its ATR instead of 14."""
+
+    def required_indicators(self) -> tuple[PolicyIndicatorRequirement, ...]:
+        return (
+            PolicyIndicatorRequirement(
+                name="ATR",
+                params={"period": 14},
+                timeframe="strategy",
+                min_history=30,
+            ),
+        )
+
+
+def _longer_manual_policies() -> Mapping[str, type[MoneyManagementBase]]:
+    return {**registered_money_management(), "manual": _LongerManualPolicy}
+
+
+def test_a_policy_warmup_larger_than_the_window_keeps_the_window_full(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = Engine.__new__(Engine)
+    config = _config().model_copy(update={"timeframe": "5m"})
+    engine.config = config
+
+    class _LongerPolicy:
+        def required_indicators(self) -> tuple[PolicyIndicatorRequirement, ...]:
+            return (
+                PolicyIndicatorRequirement(
+                    name="ATR",
+                    params={"period": 14},
+                    timeframe="strategy",
+                    min_history=50,
+                ),
+            )
+
+    atr = DEFAULT_REGISTRY.get("ATR", {"period": 14})
+    ema = DEFAULT_REGISTRY.get("EMA", {"period": 55})
+    assert (atr.min_history, ema.min_history) == (14, 55)
+    engine._money_management = cast(MoneyManagementBase, _LongerPolicy())
+    engine._indicator_specs = [
+        ResolvedSeriesSpec(atr, "5m", 4),
+        ResolvedSeriesSpec(ema, "4h", 3),
+    ]
+    assert Engine._warmups_by_stream(engine, strategy_min_history=1) == {
+        (config.symbol, "5m"): 50,
+        (config.symbol, "4h"): 57,
+    }
+    engine._indicator_specs = [
+        ResolvedSeriesSpec(atr, "5m", 40),
+        ResolvedSeriesSpec(ema, "4h", 3),
+    ]
+    assert Engine._warmups_by_stream(engine, strategy_min_history=1) == {
+        (config.symbol, "5m"): 53,
+        (config.symbol, "4h"): 57,
+    }
+
+    _use_probe_registry(monkeypatch)
+    strategy = _window_strategy(
+        [{**_PROBE_DECLARATION, "history_depth": 4}], base=_ManualWindowProbeStrategy
+    )
+    result = _probe_run(
+        tmp_path,
+        strategy,
+        _probe_hours(38),
+        start_index=35,
+        last_index=36,
+        policies=_longer_manual_policies(),
+    )
+    assert _run_local(result, "warmup_candles") == 30
+    assert _probe_window(strategy.observed[0]) == _closes_and_seen(
+        (132, 133, 134, 135), (28, 29, 30, 31)
+    )
+
+
+def test_history_depth_extends_the_warmup_of_its_stream(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_probe_registry(monkeypatch)
+    strategy = _window_strategy([{**_PROBE_DECLARATION, "history_depth": 4}])
+    result = _probe_run(tmp_path / "enough", strategy, _probe_hours(9), start_index=6, last_index=7)
+    assert _run_local(result, "warmup_candles") == 6
+    with pytest.raises(
+        ValueError, match="insufficient warm-up history: BTCUSDT 1h requires 6, got 5"
+    ):
+        _probe_run(tmp_path / "short", strategy, _probe_hours(9), start_index=5, last_index=6)
+
+    upper = _window_strategy([{**_PROBE_DECLARATION, "timeframe": "4h", "history_depth": 3}])
+    # Starting at 20:00 leaves five closed 4h bars (00:00 to 20:00) before the run.
+    candles = _probe_hours(24)
+    _probe_run(
+        tmp_path / "upper-enough",
+        upper,
+        candles,
+        start_index=20,
+        last_index=21,
+        feed=_ProbeFeed(candles, upper=_probe_four_hours(6)),
+    )
+    with pytest.raises(
+        ValueError, match="insufficient warm-up history: BTCUSDT 4h requires 5, got 4"
+    ):
+        _probe_run(
+            tmp_path / "upper-short",
+            upper,
+            candles,
+            start_index=19,
+            last_index=21,
+            feed=_ProbeFeed(candles, upper=_probe_four_hours(6)),
+        )
+
+
+class _BoundedProbeFeed(_ProbeFeed):
+    """Hold back all but the last three closed bars before the run while a bound is set."""
+
+    def __init__(self, execution: list[Candle], run_start: datetime) -> None:
+        super().__init__(execution)
+        self.floors: list[datetime | None] = []
+        self._floor: datetime | None = None
+        self._run_start = run_start
+
+    def limit_history(self, floor: datetime | None) -> None:
+        self.floors.append(floor)
+        self._floor = floor
+
+    def candles(self, symbol: str, tf: str, up_to: datetime) -> list[Candle]:
+        history = super().candles(symbol, tf, up_to)
+        if self._floor is None or tf != "1h":
+            return history
+        before = [candle for candle in history if candle.close_time <= self._run_start]
+        return before[-3:] + [candle for candle in history if candle.close_time > self._run_start]
+
+
+def test_a_history_depth_widens_the_bounded_read_and_its_retry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_probe_registry(monkeypatch)
+    strategy = _window_strategy([{**_PROBE_DECLARATION, "history_depth": 4}])
+    candles = _probe_hours(14)
+    start = _PROBE_ORIGIN + timedelta(hours=10)
+    feed = _BoundedProbeFeed(candles, start)
+    _probe_run(tmp_path / "retry", strategy, candles, start_index=10, last_index=11, feed=feed)
+    # R = W + D - 1 = 6 hourly bars, widened by the Engine's span factor of four.
+    assert feed.floors == [start - timedelta(hours=6 * 4), None]
+    assert _probe_window(strategy.observed[0]) == _closes_and_seen(
+        (107, 108, 109, 110), (4, 5, 6, 7)
+    )
+
+    short = _BoundedProbeFeed(candles, _PROBE_ORIGIN + timedelta(hours=5))
+    with pytest.raises(
+        ValueError, match="insufficient warm-up history: BTCUSDT 1h requires 6, got 5"
+    ):
+        _probe_run(tmp_path / "short", strategy, candles, start_index=5, last_index=6, feed=short)
+    assert short.floors == [_PROBE_ORIGIN + timedelta(hours=5) - timedelta(hours=24), None]
+
+
+def _execution_entries(result: RunResult) -> list[dict[str, object]]:
+    """Return the run's resolved execution-timeframe series without policy ``1d`` entries."""
+    entries = json.loads(str(_run_local(result, "resolved_indicators_json")))
+    return [entry for entry in entries if entry["timeframe"] == "1h"]
+
+
+def _entry_names(result: RunResult) -> list[tuple[str, dict[str, object], int]]:
+    return [
+        (
+            str(entry["name"]),
+            dict(cast(Mapping[str, object], entry["params"])),
+            int(cast(int, entry.get("history_depth", 1))),
+        )
+        for entry in _execution_entries(result)
+    ]
+
+
+def _seed_length_from_evidence(result: RunResult, depth: int) -> int:
+    return int(cast(int, _run_local(result, "warmup_candles"))) - (depth - 1)
+
+
+def test_a_window_differs_from_signal_generation_when_a_parity_condition_breaks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pin the windows of runs that keep Definition P and of runs that break one condition.
+
+    The signal tests start sessions at the same bars and expect the same windows as the
+    two runs that keep it. Every other run here is a documented limit, not a refusal.
+    """
+    _use_probe_registry(monkeypatch)
+    declared: list[dict[str, object]] = [{**_PROBE_DECLARATION, "history_depth": 4}]
+    candles = _probe_hours(40)
+    probe: tuple[str, dict[str, object], int] = ("HISTORY_PROBE", {}, 4)
+    atr: tuple[str, dict[str, object], int] = ("ATR", {"period": 14}, 1)
+    seed_lengths: list[int] = []
+
+    def run(
+        name: str,
+        *,
+        manual: bool,
+        start_index: int,
+        last_index: int,
+        policies: Mapping[str, type[MoneyManagementBase]] | None = None,
+        explicit: list[dict[str, object]] | None = None,
+    ) -> tuple[RunResult, list[dict[str, object]]]:
+        strategy = _window_strategy(
+            declared, base=_ManualWindowProbeStrategy if manual else _WindowProbeStrategy
+        )
+        if explicit is None:
+            result = _probe_run(
+                tmp_path / name,
+                strategy,
+                candles,
+                start_index=start_index,
+                last_index=last_index,
+                policies=policies,
+            )
+        else:
+            result = _probe_run(
+                tmp_path / name,
+                strategy,
+                candles,
+                start_index=start_index,
+                last_index=last_index,
+                policies=policies,
+                indicator_mode="explicit",
+                explicit_indicators=explicit,
+            )
+        first_seen = _probe_window(strategy.observed[0])[0][1]
+        seed_lengths.append(int(first_seen) - 1)
+        assert int(first_seen) - 1 == _seed_length_from_evidence(result, 4)
+        return result, list(strategy.observed)
+
+    keeps, observed = run("keeps", manual=False, start_index=25, last_index=25)
+    assert _entry_names(keeps) == [probe]
+    assert _run_local(keeps, "warmup_candles") == 6
+    assert _run_local(keeps, "period_start") == epoch_milliseconds(
+        _PROBE_ORIGIN + timedelta(hours=25)
+    )
+    assert _probe_window(observed[0]) == _closes_and_seen((122, 123, 124, 125), (4, 5, 6, 7))
+
+    manual, observed = run("manual", manual=True, start_index=35, last_index=36)
+    assert sorted(_entry_names(manual)) == sorted([probe, atr])
+    assert _run_local(manual, "warmup_candles") == 14
+    manual_windows = [_probe_window(item) for item in observed]
+    assert manual_windows == [
+        _closes_and_seen((132, 133, 134, 135), (12, 13, 14, 15)),
+        _closes_and_seen((133, 134, 135, 136), (13, 14, 15, 16)),
+    ]
+
+    ema_21: dict[str, object] = {"name": "EMA", "params": {"period": 21}}
+    probe_item: dict[str, object] = {"name": "HISTORY_PROBE", "params": {}}
+    atr_item: dict[str, object] = {"name": "ATR", "params": {"period": 14}}
+    ema_9: dict[str, object] = {"name": "EMA", "params": {"period": 9}}
+    adds, observed = run(
+        "adds-no-policy",
+        manual=False,
+        start_index=25,
+        last_index=25,
+        explicit=[probe_item, ema_21],
+    )
+    assert sorted(_entry_names(adds)) == sorted([probe, ("EMA", {"period": 21}, 1)])
+    assert _run_local(adds, "warmup_candles") == 21
+    assert _probe_window(observed[0]) == _closes_and_seen((122, 123, 124, 125), (19, 20, 21, 22))
+
+    adds_manual, observed = run(
+        "adds-manual",
+        manual=True,
+        start_index=35,
+        last_index=35,
+        explicit=[probe_item, atr_item, ema_21],
+    )
+    assert sorted(_entry_names(adds_manual)) == sorted([probe, atr, ("EMA", {"period": 21}, 1)])
+    assert _run_local(adds_manual, "warmup_candles") == 21
+    assert _probe_window(observed[0]) == _closes_and_seen((132, 133, 134, 135), (19, 20, 21, 22))
+
+    same_manual, observed = run(
+        "explicit-same",
+        manual=True,
+        start_index=35,
+        last_index=36,
+        explicit=[probe_item, atr_item],
+    )
+    assert _run_local(same_manual, "resolved_indicators_json") == _run_local(
+        manual, "resolved_indicators_json"
+    )
+    assert _run_local(same_manual, "warmup_candles") == 14
+    assert [_probe_window(item) for item in observed] == manual_windows
+
+    adds_short, observed = run(
+        "adds-short",
+        manual=True,
+        start_index=35,
+        last_index=35,
+        explicit=[probe_item, atr_item, ema_9],
+    )
+    assert sorted(_entry_names(adds_short)) == sorted([probe, atr, ("EMA", {"period": 9}, 1)])
+    assert _run_local(adds_short, "warmup_candles") == 14
+    assert _probe_window(observed[0]) == manual_windows[0]
+
+    longer, observed = run(
+        "longer-policy",
+        manual=True,
+        start_index=35,
+        last_index=35,
+        policies=_longer_manual_policies(),
+    )
+    assert _run_local(longer, "resolved_indicators_json") == _run_local(
+        manual, "resolved_indicators_json"
+    )
+    assert _run_local(longer, "warmup_candles") == 30
+    assert _probe_window(observed[0]) == _closes_and_seen((132, 133, 134, 135), (28, 29, 30, 31))
+
+    earlier, observed = run("earlier-start", manual=False, start_index=20, last_index=25)
+    assert _run_local(earlier, "warmup_candles") == 6
+    assert _run_local(earlier, "period_start") == epoch_milliseconds(
+        _PROBE_ORIGIN + timedelta(hours=20)
+    )
+    assert _probe_window(observed[5]) == _closes_and_seen((122, 123, 124, 125), (9, 10, 11, 12))
+    assert seed_lengths == [3, 11, 18, 18, 11, 11, 27, 3]
+
+
+def test_a_declared_depth_reseeds_the_other_series_of_its_stream(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_probe_registry(monkeypatch)
+
+    def close(index: int) -> float:
+        return 100.0 + index + 5.0 * (index % 3)
+
+    candles = _probe_hours(30, close=close)
+    reference = _probe_hours(30, close=lambda index: 300.0 + index, symbol="ETHUSDT")
+    ema_key = "ema:period=9@1h"
+    ema_values: list[float] = []
+    for depth, warmup in ((1, 9), (10, 12)):
+        strategy = _window_strategy(
+            [
+                {**_PROBE_DECLARATION, "history_depth": depth},
+                {"name": "EMA", "params": {"period": 9}},
+                {"name": "PAIRED_PROBE", "params": {}},
+            ]
+        )
+        result = _probe_run(
+            tmp_path / f"depth-{depth}",
+            strategy,
+            candles,
+            start_index=25,
+            last_index=26,
+            feed=_ProbeFeed(candles, reference=reference),
+            reference_symbol="ETHUSDT",
+        )
+        assert _run_local(result, "warmup_candles") == warmup
+        indicators = cast(Mapping[str, object], strategy.observed[0]["indicators"])
+        value = indicators[ema_key]
+        assert isinstance(value, float)
+        fresh = DEFAULT_REGISTRY.get("EMA", {"period": 9}).make_state()
+        fresh.seed(candles[25 - warmup : 25])
+        assert value == fresh.update(candles[25])
+        ema_values.append(value)
+        paired = indicators["paired_probe@1h"]
+        assert isinstance(paired, Mapping)
+        assert paired["samples"] == 3.0
+    assert ema_values[0] != ema_values[1]
+
+
+def _upper_window_run(
+    root: Path,
+    *,
+    changed_upper: bool = False,
+) -> tuple[RunResult, list[dict[str, object]], list[Candle]]:
+    candles = _probe_hours(30)
+    upper = _probe_four_hours(
+        8, close=lambda index: 200.0 + index + (80.0 if changed_upper and index == 6 else 0.0)
+    )
+    strategy = _window_strategy([{**_PROBE_DECLARATION, "timeframe": "4h", "history_depth": 3}])
+    result = _probe_run(
+        root,
+        strategy,
+        candles,
+        start_index=24,
+        last_index=28,
+        feed=_ProbeFeed(candles, upper=upper),
+    )
+    return result, list(strategy.observed), upper
+
+
+def test_a_longer_timeframe_history_holds_only_closed_bars(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_probe_registry(monkeypatch)
+    result, observed, upper = _upper_window_run(tmp_path / "base")
+    windows = [_probe_window(item, _PROBE_4H) for item in observed]
+    before = _closes_and_seen((203, 204, 205), (3, 4, 5))
+    after = _closes_and_seen((204, 205, 206), (4, 5, 6))
+    # Decisions close at 01:00 to 05:00 on 2 January; the 4h bar index 6 closes at 04:00.
+    assert windows == [before, before, before, after, after]
+    for item, window in zip(observed, windows, strict=True):
+        decided = cast(Candle, item["candle"]).close_time
+        closed = [candle for candle in upper if candle.close_time <= decided]
+        assert [close for close, _ in window] == [candle.close for candle in closed[-3:]]
+    deciding_rows = _evidence_rows(
+        result,
+        f"""
+        SELECT s.candle_close_time, s.feature_ts
+        FROM INDICATOR_SNAPSHOT AS s
+        WHERE s.indicator_key = '{_PROBE_4H}' AND s.is_warmup = 0
+        ORDER BY s.snapshot_seq
+        """,
+    )
+    for (source_close, _), item in zip(deciding_rows, observed, strict=True):
+        assert int(cast(int, source_close)) <= epoch_milliseconds(
+            cast(Candle, item["candle"]).close_time
+        )
+
+    _, changed, _ = _upper_window_run(tmp_path / "changed", changed_upper=True)
+    changed_windows = [_probe_window(item, _PROBE_4H) for item in changed]
+    assert changed_windows[:3] == windows[:3]
+    for base_window, changed_window in zip(windows[3:], changed_windows[3:], strict=True):
+        assert changed_window[:-1] == base_window[:-1]
+        assert changed_window[-1] == (286.0, 6.0)
+
+
+def test_an_earlier_value_is_the_value_its_bar_produced(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each element keeps the ``seen`` count its own bar produced; nothing is reseeded."""
+    _use_probe_registry(monkeypatch)
+    strategy = _window_strategy([{**_PROBE_DECLARATION, "history_depth": 4}])
+    _probe_run(tmp_path / "hourly", strategy, _probe_hours(16), start_index=10, last_index=14)
+    # Bar index i is the (i - 3)-th bar the hourly state saw: seeded with bars 4 to 6.
+    for item in strategy.observed:
+        assert all(seen == close - 103 for close, seen in _probe_window(item))
+    assert [_probe_window(item)[0][1] for item in strategy.observed] == [4, 5, 6, 7, 8]
+
+    _, observed, _ = _upper_window_run(tmp_path / "upper")
+    # 4h bar index j is the j-th bar the 4h state saw: seeded with 4h bars 1 and 2.
+    for item in observed:
+        assert all(seen == close - 200 for close, seen in _probe_window(item, _PROBE_4H))
+
+
+def test_an_execution_gap_keeps_the_window_aligned_with_candles(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_probe_registry(monkeypatch)
+    strategy = _window_strategy([{**_PROBE_DECLARATION, "history_depth": 3}])
+    candles = _probe_hours(16, skip=(12,))
+    _probe_run(tmp_path, strategy, candles, start_index=10, last_index=14)
+    decided = [cast(Candle, item["candle"]).open_time.hour for item in strategy.observed]
+    assert decided == [10, 11, 13, 14]
+    after_gap = strategy.observed[2]
+    assert _probe_window(after_gap) == _closes_and_seen((110, 111, 113), (6, 7, 8))
+    assert [close for close, _ in _probe_window(after_gap)] == [
+        candle.close for candle in cast(list[Candle], after_gap["candles"])[-3:]
+    ]
+
+
+def _reuse_one_dictionary(self: _HistoryProbeState, candle: Candle) -> dict[str, float]:
+    """Update like the probe but write into, and return, one dictionary per state."""
+    self.seen += 1
+    self.last.update({"close": candle.close, "seen": float(self.seen)})
+    return self.last
+
+
+def _snapshot_rows(result: RunResult) -> list[tuple[object, ...]]:
+    return _evidence_rows(
+        result,
+        """
+        SELECT indicator_key, candle_close_time, is_warmup, value, value_json
+        FROM INDICATOR_SNAPSHOT
+        ORDER BY snapshot_seq
+        """,
+    )
+
+
+@pytest.mark.parametrize("scenario", ["preload", "execution-gap", "crowded-upper"])
+def test_a_state_that_reuses_its_dictionary_cannot_change_earlier_window_values(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+) -> None:
+    """A window and its Evidence keep each bar's value even when the state reuses one dict."""
+    _use_probe_registry(monkeypatch)
+
+    def run(root: Path) -> tuple[RunResult, list[list[tuple[float, float]]]]:
+        if scenario == "crowded-upper":
+            result, observed = _crowded_upper_run(root)
+            return result, [_probe_window(item, _PROBE_4H) for item in observed]
+        strategy = _window_strategy([{**_PROBE_DECLARATION, "history_depth": 4}])
+        skip = (12,) if scenario == "execution-gap" else ()
+        candles = _probe_hours(16, skip=skip)
+        result = _probe_run(root, strategy, candles, start_index=10, last_index=14)
+        return result, [_probe_window(item) for item in strategy.observed]
+
+    fresh_result, fresh_windows = run(tmp_path / "fresh")
+    with monkeypatch.context() as patch:
+        patch.setattr(_HistoryProbeState, "update", _reuse_one_dictionary)
+        reused_result, reused_windows = run(tmp_path / "reused")
+    assert reused_windows == fresh_windows
+    assert all(len(set(window)) == len(window) for window in reused_windows)
+    assert _snapshot_rows(reused_result) == _snapshot_rows(fresh_result)
+
+
+class _TypeNamingStrategy(_WindowProbeStrategy):
+    """Enter at the first decision and name, in the signal's reason, the 4h value's type."""
+
+    def decide(
+        self,
+        market_data: dict[str, object],
+        current_position: Position | None,
+    ) -> DecisionIntent | TradingSignal | None:
+        candle = market_data["candle"]
+        assert isinstance(candle, Candle)
+        if current_position is not None:
+            return None
+        value = cast(Mapping[str, object], market_data["indicators"])[_PROBE_4H]
+        return TradingSignal(
+            symbol=candle.symbol,
+            timestamp=candle.close_time,
+            confidence=0.8,
+            price=candle.close,
+            stop_loss=candle.close - 50.0,
+            take_profit=candle.close + 50.0,
+            market_type=MarketType.FUTURES,
+            leverage=1,
+            reason=f"probe-entry-{type(value).__name__}",
+            metadata={},
+        )
+
+
+def test_a_series_without_a_window_passes_the_very_object_its_state_returned(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An undeclared or depth-1 series on another timeframe keeps main's object rule.
+
+    The state returns a new ``OrderedDict`` per update, which a ``SeriesState`` may. Every
+    decision must receive that very object, including the decisions that read the value
+    the preload produced, and Evidence must record the same decisions either way.
+    """
+    _use_probe_registry(monkeypatch)
+    returned: list[OrderedDict[str, float]] = []
+
+    def ordered_update(self: _HistoryProbeState, candle: Candle) -> OrderedDict[str, float]:
+        self.seen += 1
+        value = OrderedDict(close=candle.close, seen=float(self.seen))
+        returned.append(value)
+        return value
+
+    monkeypatch.setattr(_HistoryProbeState, "update", ordered_update)
+    candles = _probe_hours(28)
+    sinks: list[BacktestEvidenceSink] = []
+    for name, declaration in (
+        ("undeclared", {**_PROBE_DECLARATION, "timeframe": "4h"}),
+        ("depth-one", {**_PROBE_DECLARATION, "timeframe": "4h", "history_depth": 1}),
+    ):
+        returned.clear()
+        sink = BacktestEvidenceSink(tmp_path / name)
+        sinks.append(sink)
+        strategy = _window_strategy([declaration], base=_TypeNamingStrategy)
+        result = _probe_run(
+            tmp_path / name,
+            strategy,
+            candles,
+            start_index=20,
+            last_index=26,
+            feed=_ProbeFeed(candles, upper=_probe_four_hours(7)),
+            sink=sink,
+        )
+        received = [
+            cast(Mapping[str, object], item["indicators"])[_PROBE_4H] for item in strategy.observed
+        ]
+        # Decisions closing at 21 to 23 read the preload's update of the 4h bar closing at
+        # 20; decisions closing at 24 to 27 read the update of the 4h bar closing at 24.
+        assert len(returned) == 2 and len(received) == 7
+        assert all(value is returned[0] for value in received[:3]), name
+        assert all(value is returned[1] for value in received[3:]), name
+        reasons = _evidence_rows(result, "SELECT reason FROM SIGNAL ORDER BY signal_id")
+        assert reasons == [("probe-entry-OrderedDict",)], name
+        assert result.integrity_status == "passed"
+    assert sinks[0].normalized_bytes() == sinks[1].normalized_bytes()
+
+
+def _crowded_upper_run(root: Path) -> tuple[RunResult, list[dict[str, object]]]:
+    """Run a 4h window of depth 2 across an execution gap in which three 4h bars close."""
+    candles = _probe_hours(36, skip=range(21, 33))
+    strategy = _window_strategy([{**_PROBE_DECLARATION, "timeframe": "4h", "history_depth": 2}])
+    result = _probe_run(
+        root,
+        strategy,
+        candles,
+        start_index=20,
+        last_index=34,
+        feed=_ProbeFeed(candles, upper=_probe_four_hours(9)),
+    )
+    return result, list(strategy.observed)
+
+
+def test_more_upper_bars_than_the_depth_close_inside_one_decision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_probe_registry(monkeypatch)
+    result, observed = _crowded_upper_run(tmp_path)
+    assert [cast(Candle, item["candle"]).open_time.hour for item in observed] == [20, 9, 10]
+    assert _probe_window(observed[0], _PROBE_4H) == _closes_and_seen((203, 204), (3, 4))
+    assert _probe_window(observed[1], _PROBE_4H) == _closes_and_seen((206, 207), (6, 7))
+
+    def hour(offset: int) -> int:
+        return epoch_milliseconds(_PROBE_ORIGIN + timedelta(hours=offset))
+
+    rows = _evidence_rows(
+        result,
+        f"""
+        SELECT candle_close_time, is_warmup, value_json
+        FROM INDICATOR_SNAPSHOT
+        WHERE indicator_key = '{_PROBE_4H}'
+        ORDER BY snapshot_seq
+        """,
+    )
+    assert [(row[0], row[1]) for row in rows] == [
+        (hour(16), 1),
+        (hour(20), 1),
+        (hour(20), 0),
+        (hour(24), 1),
+        (hour(28), 1),
+        (hour(32), 0),
+        (hour(32), 0),
+    ]
+    assert json.loads(str(rows[3][2])) == {"close": 205.0, "seen": 5.0}
+
+
+_EMA_9 = "ema:period=9@1h"
+_BANDS = "bollinger_bands:multiplier=2,period=20@1h"
+_ENGULFING = "pat_engulfing@1h"
+_RSI_14 = "rsi:period=14@1h"
+
+
+class _MutatingWindowProbeStrategy(_WindowProbeStrategy):
+    """Keep a copy of each input, then overwrite every dictionary element it was passed."""
+
+    received: ClassVar[list[dict[str, object]]] = []
+
+    def decide(
+        self,
+        market_data: dict[str, object],
+        current_position: Position | None,
+    ) -> DecisionIntent | TradingSignal | None:
+        indicators = cast(dict[str, object], market_data["indicators"])
+        type(self).received.append(copy.deepcopy(indicators))
+        for value in indicators.values():
+            for element in value if isinstance(value, tuple) else (value,):
+                if isinstance(element, dict):
+                    for name in element:
+                        element[name] = -1.0
+        return super().decide(market_data, current_position)
+
+
+def _several_windows_strategy(*, mutate: bool = False) -> type[_WindowProbeStrategy]:
+    return _window_strategy(
+        [
+            {"name": "EMA", "params": {"period": 9}, "history_depth": 3},
+            {
+                "name": "Bollinger Bands",
+                "params": {"period": 20, "multiplier": 2.0},
+                "history_depth": 5,
+            },
+            {"name": "pat_engulfing", "params": {}, "history_depth": 2},
+            {"name": "RSI", "params": {"period": 14}},
+        ],
+        base=_MutatingWindowProbeStrategy if mutate else _WindowProbeStrategy,
+        received=[],
+    )
+
+
+def test_several_windowed_series_of_different_shapes_and_depths(
+    tmp_path: Path,
+) -> None:
+    strategy = _several_windows_strategy()
+    candles = _probe_hours(40, close=lambda index: 100.0 + index + 3.0 * (index % 2))
+    result = _probe_run(tmp_path, strategy, candles, start_index=30, last_index=32)
+    by_name = {
+        "EMA": _EMA_9,
+        "Bollinger Bands": _BANDS,
+        "pat_engulfing": _ENGULFING,
+        "RSI": _RSI_14,
+    }
+    spec_order = [by_name[str(entry["name"])] for entry in _execution_entries(result)]
+    assert sorted(spec_order) == sorted(by_name.values())
+    for item in strategy.observed:
+        indicators = cast(Mapping[str, object], item["indicators"])
+        assert list(indicators) == spec_order
+        for key, depth in ((_EMA_9, 3), (_BANDS, 5), (_ENGULFING, 2)):
+            window = indicators[key]
+            assert isinstance(window, tuple) and len(window) == depth
+        assert all(
+            isinstance(value, float) for value in cast(tuple[object, ...], indicators[_EMA_9])
+        )
+        assert all(
+            isinstance(value, dict) for value in cast(tuple[object, ...], indicators[_BANDS])
+        )
+        assert isinstance(indicators[_RSI_14], float)
+    first, second = (
+        cast(Mapping[str, tuple[dict[str, float], ...]], item["indicators"])
+        for item in strategy.observed[:2]
+    )
+    assert second[_BANDS][:-1] == first[_BANDS][1:]
+    assert second[_BANDS][0] is not first[_BANDS][1]
+
+    # A strategy that overwrites every dictionary it is passed, during the run, does not
+    # change any later window or any Evidence value: its inputs match the clean run's.
+    clean = [
+        copy.deepcopy(cast(dict[str, object], item["indicators"])) for item in strategy.observed
+    ]
+    mutating = _several_windows_strategy(mutate=True)
+    mutated_result = _probe_run(
+        tmp_path / "mutating", mutating, candles, start_index=30, last_index=32
+    )
+    received = cast(type[_MutatingWindowProbeStrategy], mutating).received
+    assert len(received) == 3
+    assert received == clean
+    assert cast(tuple[dict[str, float], ...], clean[1][_BANDS])[0]["upper"] != -1.0
+    assert _snapshot_rows(mutated_result) == _snapshot_rows(result)
+
+
+class _LegacyWindowStrategy(_WindowProbeStrategy):
+    """Return an old TradingSignal entry at the second bar, without money management."""
+
+    def decide(
+        self,
+        market_data: dict[str, object],
+        current_position: Position | None,
+    ) -> DecisionIntent | TradingSignal | None:
+        candle = market_data["candle"]
+        assert isinstance(candle, Candle)
+        if current_position is not None or len(type(self).observed) != 2:
+            return None
+        return TradingSignal(
+            symbol=candle.symbol,
+            timestamp=candle.close_time,
+            confidence=0.8,
+            price=candle.close,
+            stop_loss=candle.close - 5.0,
+            take_profit=candle.close + 10.0,
+            market_type=MarketType.FUTURES,
+            leverage=1,
+            reason="probe-legacy-entry",
+            metadata={},
+        )
+
+
+def test_a_legacy_trading_signal_strategy_receives_its_window(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_probe_registry(monkeypatch)
+    handled: list[TradingSignal] = []
+    original = Engine._handle_signal
+
+    def handle(self: Engine, candle: Candle, signal: TradingSignal) -> None:
+        handled.append(signal)
+        original(self, candle, signal)
+
+    monkeypatch.setattr(Engine, "_handle_signal", handle)
+    strategy = _window_strategy(
+        [{**_PROBE_DECLARATION, "history_depth": 3}], base=_LegacyWindowStrategy
+    )
+    _probe_run(tmp_path, strategy, _probe_hours(16), start_index=10, last_index=13)
+    assert all(len(_probe_window(item)) == 3 for item in strategy.observed)
+    assert [signal.reason for signal in handled] == ["probe-legacy-entry"]
+
+
+def test_a_policy_reads_the_deciding_value_of_a_series_the_strategy_reads_as_a_window(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    managed: list[DecisionIntent] = []
+    original = Engine._managed_signal
+
+    def managed_signal(self: Engine, candle: Candle, decision: DecisionIntent) -> TradingSignal:
+        managed.append(decision)
+        return original(self, candle, decision)
+
+    monkeypatch.setattr(Engine, "_managed_signal", managed_signal)
+    atr = "atr:period=14@1h"
+    candles = _probe_hours(40, close=lambda index: 100.0 + index + 2.0 * (index % 3))
+    strategy = _window_strategy(
+        [{"name": "ATR", "params": {"period": 14}, "history_depth": 3}],
+        base=_ManualWindowProbeStrategy,
+        ENTER_AT=_PROBE_ORIGIN + timedelta(hours=31),
+    )
+    result = _probe_run(tmp_path, strategy, candles, start_index=28, last_index=34)
+    assert _entry_names(result) == [("ATR", {"period": 14}, 3)]
+    assert [decision.action for decision in managed] == [DecisionAction.ENTER_LONG]
+    entry_item = next(
+        item
+        for item in strategy.observed
+        if cast(Candle, item["candle"]).close_time == _PROBE_ORIGIN + timedelta(hours=31)
+    )
+    window = cast(Mapping[str, tuple[float, ...]], entry_item["indicators"])[atr]
+    assert len(window) == 3
+    metadata_json = _evidence_rows(
+        result, "SELECT metadata_json FROM SIGNAL WHERE derived_intent = 'enter'"
+    )[0][0]
+    volatility = json.loads(str(metadata_json))["money_management"]["volatility"]
+    assert volatility == window[-1]
+    features = _evidence_rows(
+        result, "SELECT features_json FROM TRADE_FEATURE_SNAPSHOT WHERE phase = 'entry'"
+    )
+    assert features
+    assert json.loads(str(features[0][0]))[atr] == window[-1]
+
+
+def test_a_run_timeframe_series_without_a_window_passes_the_very_object_its_state_returned(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An undeclared or depth-1 series on the run timeframe keeps main's object rule.
+
+    The state returns a new ``OrderedDict`` per update. Each decision must receive the
+    very object the state returned for its bar, not a copy and not a plain ``dict``.
+    """
+    _use_probe_registry(monkeypatch)
+    returned: list[OrderedDict[str, float]] = []
+
+    def ordered_update(self: _HistoryProbeState, candle: Candle) -> OrderedDict[str, float]:
+        self.seen += 1
+        value = OrderedDict(close=candle.close, seen=float(self.seen))
+        returned.append(value)
+        return value
+
+    monkeypatch.setattr(_HistoryProbeState, "update", ordered_update)
+    candles = _probe_hours(16)
+    for name, declaration in (
+        ("undeclared", _PROBE_DECLARATION),
+        ("depth-one", {**_PROBE_DECLARATION, "history_depth": 1}),
+    ):
+        returned.clear()
+        strategy = _window_strategy([declaration])
+        result = _probe_run(tmp_path / name, strategy, candles, start_index=10, last_index=14)
+        received = [
+            cast(Mapping[str, object], item["indicators"])[_PROBE] for item in strategy.observed
+        ]
+        assert len(received) == 5, name
+        assert all(type(value) is OrderedDict for value in received), name
+        # The preload only seeds this series, so the five updates are the decisions' bars.
+        assert len(returned) == 5, name
+        assert all(
+            value is state_value for value, state_value in zip(received, returned, strict=True)
+        ), name
+        assert [cast(Mapping[str, float], value)["close"] for value in received] == [
+            candle.close for candle in candles[10:15]
+        ], name
+        assert result.integrity_status == "passed"
+
+
+def test_duplicate_declarations_reach_the_strategy_with_the_deepest_window(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The deepest of two declarations of one series wins whichever comes first."""
+    _use_probe_registry(monkeypatch)
+    for name, depths in (("shallow-first", (2, 4)), ("deep-first", (4, 2))):
+        strategy = _window_strategy(
+            [{**_PROBE_DECLARATION, "history_depth": depth} for depth in depths]
+        )
+        result = _probe_run(
+            tmp_path / name, strategy, _probe_hours(14), start_index=10, last_index=12
+        )
+        assert [_probe_window(item) for item in strategy.observed] == [
+            _closes_and_seen((107, 108, 109, 110), (4, 5, 6, 7)),
+            _closes_and_seen((108, 109, 110, 111), (5, 6, 7, 8)),
+            _closes_and_seen((109, 110, 111, 112), (6, 7, 8, 9)),
+        ], name
+        assert _entry_names(result) == [("HISTORY_PROBE", {}, 4)], name
+
+
+def test_the_engine_stops_when_a_history_window_is_out_of_step(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_probe_registry(monkeypatch)
+    original = Engine._update_indicators
+
+    for name, fault, message in (
+        ("later-object", "later", "out of step"),
+        ("same-bar", "same", "does not follow"),
+    ):
+        strategy = _window_strategy([{**_PROBE_DECLARATION, "history_depth": 3}])
+
+        def update(self: Engine, candle: Candle, fault: str = fault) -> None:
+            original(self, candle)
+            if candle.open_time != _PROBE_ORIGIN + timedelta(hours=12):
+                return
+            windows = self._history_windows
+            if fault == "later":
+                windows.append(_PROBE, candle.close_time + timedelta(hours=1), {"close": 0.0})
+            else:
+                current = cast(dict[str, float], self._indicator_values[_PROBE])
+                windows.append(_PROBE, candle.close_time, current)
+
+        monkeypatch.setattr(Engine, "_update_indicators", update)
+        with pytest.raises(RuntimeError, match=message):
+            _probe_run(tmp_path / name, strategy, _probe_hours(16), start_index=10, last_index=14)
+        assert len(strategy.observed) == 2
+
+
+def test_a_series_without_a_finalized_value_stops_the_decision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_probe_registry(monkeypatch)
+    original = Engine._update_indicators
+
+    def update(self: Engine, candle: Candle) -> None:
+        if candle.open_time == _PROBE_ORIGIN + timedelta(hours=25):
+            del self._indicator_source_candles[_PROBE_4H]
+        original(self, candle)
+
+    monkeypatch.setattr(Engine, "_update_indicators", update)
+    candles = _probe_hours(30)
+    strategy = _window_strategy([{**_PROBE_DECLARATION, "timeframe": "4h", "history_depth": 2}])
+    with pytest.raises(ValueError, match=f"series {_PROBE_4H} has no finalized value"):
+        _probe_run(
+            tmp_path,
+            strategy,
+            candles,
+            start_index=24,
+            last_index=27,
+            feed=_ProbeFeed(candles, upper=_probe_four_hours(8)),
+        )
+    assert len(strategy.observed) == 1
+
+
+def test_a_declared_history_depth_is_recorded_in_resolved_indicators(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_probe_registry(monkeypatch)
+    candles = _probe_hours(30)
+    strategy = _window_strategy(
+        [
+            {**_PROBE_DECLARATION, "history_depth": 4},
+            {**_PROBE_DECLARATION, "timeframe": "4h", "history_depth": 3},
+            {"name": "EMA", "params": {"period": 9}},
+        ]
+    )
+    result = _probe_run(
+        tmp_path,
+        strategy,
+        candles,
+        start_index=24,
+        last_index=26,
+        feed=_ProbeFeed(candles, upper=_probe_four_hours(8)),
+    )
+    assert result.integrity_status == "passed"
+    entries = sorted(
+        json.loads(str(_run_local(result, "resolved_indicators_json"))),
+        key=lambda entry: (entry["name"] != "HISTORY_PROBE", entry["timeframe"]),
+    )
+    assert entries == [
+        {
+            "name": "HISTORY_PROBE",
+            "params": {},
+            "timeframe": "1h",
+            "version": "1.0.0",
+            "history_depth": 4,
+        },
+        {
+            "name": "HISTORY_PROBE",
+            "params": {},
+            "timeframe": "4h",
+            "version": "1.0.0",
+            "history_depth": 3,
+        },
+        {
+            "name": "EMA",
+            "params": {"period": 9},
+            "timeframe": "1h",
+            "version": entries[2]["version"],
+        },
+    ]
+
+    def hour(offset: int) -> int:
+        return epoch_milliseconds(_PROBE_ORIGIN + timedelta(hours=offset))
+
+    for key, closes in ((_PROBE, (22, 23, 24)), (_PROBE_4H, (16, 20, 24))):
+        rows = _evidence_rows(
+            result,
+            f"""
+            SELECT feature_ts, candle_open_time, candle_close_time
+            FROM INDICATOR_SNAPSHOT
+            WHERE indicator_key = '{key}' AND is_warmup = 1
+            ORDER BY snapshot_seq
+            """,
+        )
+        width = 1 if key == _PROBE else 4
+        assert rows == [(hour(close), hour(close - width), hour(close)) for close in closes]
+    assert _evidence_rows(
+        result,
+        "SELECT COUNT(*) FROM INDICATOR_SNAPSHOT WHERE indicator_key = 'ema:period=9@1h'"
+        " AND is_warmup = 1",
+    ) == [(0,)]
+    assert dict(
+        cast(
+            list[tuple[str, int]],
+            _evidence_rows(result, "SELECT indicator_key, min_history FROM INDICATOR_DEFINITION"),
+        )
+    ) == {_PROBE: 3, _PROBE_4H: 3, "ema:period=9@1h": 9}
+    assert _run_local(result, "warmup_candles") == 9
+
+
+def _decoded_snapshot(value: object, value_json: object) -> object:
+    """Read an INDICATOR_SNAPSHOT value: the number, or the JSON with null read as NaN."""
+    if value is not None:
+        return float(cast(float, value))
+    decoded = json.loads(str(value_json))
+    assert isinstance(decoded, dict)
+    return {name: math.nan if item is None else float(item) for name, item in decoded.items()}
+
+
+def _same_series_value(left: object, right: object) -> bool:
+    """Compare per output: both finite and equal, or both not finite."""
+    if isinstance(left, Mapping) and isinstance(right, Mapping):
+        return set(left) == set(right) and all(
+            _same_series_value(left[name], right[name]) for name in left
+        )
+    if isinstance(left, float | int) and isinstance(right, float | int):
+        if math.isfinite(left) or math.isfinite(right):
+            return float(left) == float(right)
+        return True
+    return False
+
+
+def _rebuilt_window(path: str, key: str, depth: int, decided: datetime) -> tuple[object, ...]:
+    """Rebuild one window from INDICATOR_SNAPSHOT by the design's rule.
+
+    The rows of ``key`` (``is_warmup`` 0 and 1) closed at or before the decision, one per
+    source close, in time order; the last ``depth`` of them. Fewer rows fail.
+    """
+    with sqlite3.connect(path) as connection:
+        rows = connection.execute(
+            """
+            SELECT candle_close_time, value, value_json
+            FROM INDICATOR_SNAPSHOT
+            WHERE indicator_key = ? AND candle_close_time <= ?
+            ORDER BY candle_close_time, snapshot_seq
+            """,
+            (key, epoch_milliseconds(decided)),
+        ).fetchall()
+    by_close: dict[int, object] = {}
+    for close, value, value_json in rows:
+        by_close.setdefault(int(close), _decoded_snapshot(value, value_json))
+    values = [by_close[close] for close in sorted(by_close)]
+    if len(values) < depth:
+        raise AssertionError(f"{key} has {len(values)} rows at {decided}, needs {depth}")
+    return tuple(values[-depth:])
+
+
+def _same_close_same_value_violations(path: str) -> list[tuple[str, int]]:
+    with sqlite3.connect(path) as connection:
+        rows = connection.execute(
+            "SELECT indicator_key, candle_close_time, value, value_json FROM INDICATOR_SNAPSHOT"
+        ).fetchall()
+    seen: dict[tuple[str, int], tuple[object, object]] = {}
+    violations: list[tuple[str, int]] = []
+    for key, close, value, value_json in rows:
+        previous = seen.setdefault((str(key), int(close)), (value, value_json))
+        if previous != (value, value_json):
+            violations.append((str(key), int(close)))
+    return violations
+
+
+def _depths(result: RunResult) -> dict[str, int]:
+    """Return each windowed key's depth from the run's resolved_indicators_json."""
+    from core_lib.series import series_key_of
+
+    entries = json.loads(str(_run_local(result, "resolved_indicators_json")))
+    return {
+        series_key_of(
+            str(entry["name"]),
+            cast(Mapping[str, object], entry["params"]),
+            str(entry["timeframe"]),
+        ): int(entry["history_depth"])
+        for entry in entries
+        if "history_depth" in entry
+    }
+
+
+def _assert_windows_rebuild(result: RunResult, observed: list[dict[str, object]]) -> None:
+    depths = _depths(result)
+    assert depths
+    for item in observed:
+        indicators = cast(Mapping[str, object], item["indicators"])
+        decided = cast(Candle, item["candle"]).close_time
+        for key, depth in depths.items():
+            received = indicators[key]
+            assert isinstance(received, tuple)
+            rebuilt = _rebuilt_window(result.evidence_path, key, depth, decided)
+            assert len(rebuilt) == len(received)
+            assert all(
+                _same_series_value(left, right)
+                for left, right in zip(rebuilt, received, strict=True)
+            ), (key, decided)
+    assert _same_close_same_value_violations(result.evidence_path) == []
+    with sqlite3.connect(result.evidence_path) as connection:
+        from backtest_service.adapters.evidence_schema import TIMESTAMP_ORDER_AUDIT_SQL
+
+        assert connection.execute(TIMESTAMP_ORDER_AUDIT_SQL).fetchall() == []
+
+
+def test_history_windows_are_reconstructible_from_indicator_snapshots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import shutil
+
+    _use_probe_registry(monkeypatch)
+    sink = BacktestEvidenceSink(tmp_path / "hourly")
+    hourly = _window_strategy([{**_PROBE_DECLARATION, "history_depth": 4}])
+    hourly_result = _probe_run(
+        tmp_path / "hourly", hourly, _probe_hours(16), start_index=10, last_index=14, sink=sink
+    )
+    _assert_windows_rebuild(hourly_result, list(hourly.observed))
+    assert sink._indicator_failures() == []
+
+    upper_result, upper_observed, _ = _upper_window_run(tmp_path / "upper")
+    _assert_windows_rebuild(upper_result, upper_observed)
+
+    crowded_result, crowded_observed = _crowded_upper_run(tmp_path / "crowded")
+    _assert_windows_rebuild(crowded_result, crowded_observed)
+
+    gap = _window_strategy([{**_PROBE_DECLARATION, "history_depth": 3}])
+    gap_result = _probe_run(
+        tmp_path / "gap", gap, _probe_hours(16, skip=(12,)), start_index=10, last_index=14
+    )
+    _assert_windows_rebuild(gap_result, list(gap.observed))
+
+    monkeypatch.undo()
+    several = _several_windows_strategy()
+    several_result = _probe_run(
+        tmp_path / "several",
+        several,
+        _probe_hours(40, close=lambda index: 100.0 + index + 3.0 * (index % 2)),
+        start_index=30,
+        last_index=32,
+    )
+    _assert_windows_rebuild(several_result, list(several.observed))
+
+    first_decision = cast(Candle, hourly.observed[0]["candle"]).close_time
+    missing = str(tmp_path / "missing.sqlite")
+    shutil.copy(hourly_result.evidence_path, missing)
+    with sqlite3.connect(missing) as connection:
+        connection.execute(
+            "DELETE FROM INDICATOR_SNAPSHOT WHERE indicator_key = ? AND is_warmup = 1"
+            " AND candle_close_time = ?",
+            (_PROBE, epoch_milliseconds(_PROBE_ORIGIN + timedelta(hours=8))),
+        )
+    with pytest.raises(AssertionError, match="needs 4"):
+        _rebuilt_window(missing, _PROBE, 4, first_decision)
+    assert len(_rebuilt_window(missing, _PROBE, 4, first_decision + timedelta(hours=1))) == 4
+
+    conflicting = str(tmp_path / "conflicting.sqlite")
+    shutil.copy(hourly_result.evidence_path, conflicting)
+    with sqlite3.connect(conflicting) as connection:
+        run_id = connection.execute("SELECT run_id FROM BACKTEST_RUN_LOCAL").fetchone()[0]
+        close = epoch_milliseconds(_PROBE_ORIGIN + timedelta(hours=9))
+        connection.execute(
+            """
+            INSERT INTO INDICATOR_SNAPSHOT (
+                snapshot_seq, run_id, indicator_key, feature_ts, candle_open_time,
+                candle_close_time, value, value_json, is_warmup
+            ) VALUES (10000, ?, ?, ?, ?, ?, NULL, '{"close":0,"seen":0}', 1)
+            """,
+            (run_id, _PROBE, close, close - 3_600_000, close),
+        )
+    assert _same_close_same_value_violations(conflicting) == [(_PROBE, close)]
+
+
+@pytest.mark.parametrize(
+    ("value", "undefined"),
+    [
+        (1.5, ()),
+        ({"upper": 1.0, "lower": 0.5}, ()),
+        (float("nan"), ()),
+        (True, ()),
+        ({"upper": True}, ()),
+        ({"percent_b": float("nan"), "middle": 1.0}, ("percent_b",)),
+        ({"percent_b": math.inf, "middle": 1.0}, ("percent_b",)),
+        ({"percent_b": 0.5, "middle": float("nan")}, ("percent_b",)),
+        (float("nan"), ("percent_b",)),
+    ],
+)
+def test_the_engine_finiteness_check_is_the_core_lib_rule(
+    value: object, undefined: tuple[str, ...]
+) -> None:
+    """The Engine's check gives the outcome and message of ``check_series_value``."""
+    outcomes: list[str | None] = []
+    for check in (check_series_value, Engine._assert_finite_indicator):
+        try:
+            check(value, "Bollinger Bands(multiplier=2.0,period=20)", undefined)
+        except ValueError as error:
+            outcomes.append(str(error))
+        else:
+            outcomes.append(None)
+    assert outcomes[0] == outcomes[1]
+
+
+def test_a_flat_band_is_accepted_in_a_window_and_decoded_from_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    strategy = _window_strategy(
+        [
+            {
+                "name": "Bollinger Bands",
+                "params": {"period": 20, "multiplier": 2.0},
+                "history_depth": 3,
+            }
+        ]
+    )
+    candles = _probe_hours(34, close=lambda index: 100.0 if index < 30 else 71.0 + index)
+    result = _probe_run(tmp_path / "flat", strategy, candles, start_index=30, last_index=31)
+    window = cast(
+        Mapping[str, tuple[Mapping[str, float], ...]], strategy.observed[0]["indicators"]
+    )[_BANDS]
+    assert [math.isnan(element["percent_b"]) for element in window] == [True, True, False]
+    assert all(math.isfinite(element["upper"]) for element in window)
+    rows = _evidence_rows(
+        result,
+        f"""
+        SELECT value_json FROM INDICATOR_SNAPSHOT
+        WHERE indicator_key = '{_BANDS}' AND is_warmup = 1 ORDER BY snapshot_seq
+        """,
+    )
+    assert [json.loads(str(row[0]))["percent_b"] for row in rows] == [None, None]
+    _assert_windows_rebuild(result, list(strategy.observed))
+
+    _use_probe_registry(monkeypatch)
+    nan_strategy = _window_strategy([{"name": "NAN_PROBE", "params": {}, "history_depth": 3}])
+    with pytest.raises(ValueError, match="NAN_PROBE emitted a non-finite value"):
+        _probe_run(tmp_path / "nan", nan_strategy, _probe_hours(16), start_index=10, last_index=11)
+    assert nan_strategy.observed == []
+
+
+# --- document 07's retest rule inside a window ------------------------------------------------
+
+
+def _retest_action(
+    window: Sequence[Mapping[str, float]],
+    candles: Sequence[Candle],
+    *,
+    min_tests: int = 1,
+) -> DecisionAction:
+    """Read document 07's break-and-retest rule inside one band window (design 3.2).
+
+    ``window`` and ``candles`` are aligned and end at the deciding bar. A cross or reach
+    reads the bar before it, so it is found only from index 1; the latest one starts the
+    count of supports or resistances, which must lie strictly between it and the deciding bar.
+    """
+    depth = len(window)
+    assert len(candles) == depth
+    upper = [element["upper"] for element in window]
+    lower = [element["lower"] for element in window]
+    last = candles[-1]
+
+    def latest(event: Callable[[int], bool]) -> int | None:
+        found = [index for index in range(1, depth - 1) if event(index)]
+        return found[-1] if found else None
+
+    if last.close > upper[-1] and last.close > last.open:
+        crossed = latest(
+            lambda m: candles[m - 1].close <= upper[m - 1] and candles[m].close > upper[m]
+        )
+        if crossed is not None:
+            supports = sum(
+                1
+                for j in range(crossed + 1, depth - 1)
+                if candles[j].low <= upper[j] <= candles[j].close
+            )
+            if supports >= min_tests:
+                return DecisionAction.ENTER_LONG
+    if last.close < lower[-1] and last.close < last.open:
+        reached = latest(lambda m: candles[m - 1].low > lower[m - 1] and candles[m].low <= lower[m])
+        if reached is not None:
+            resists = sum(
+                1
+                for j in range(reached + 1, depth - 1)
+                if candles[j].close <= lower[j] <= candles[j].high
+            )
+            if resists >= min_tests:
+                return DecisionAction.ENTER_SHORT
+    return DecisionAction.HOLD
+
+
+def _bar(open_price: float, high: float, low: float, close: float, index: int = 0) -> Candle:
+    return Candle(
+        symbol="BTCUSDT",
+        exchange="binance",
+        timeframe="1h",
+        open_time=_PROBE_ORIGIN + timedelta(hours=index),
+        close_time=_PROBE_ORIGIN + timedelta(hours=index + 1),
+        open=open_price,
+        high=high,
+        low=low,
+        close=close,
+        volume=1.0,
+        quote_volume=None,
+        trade_count=None,
+    )
+
+
+_BAND = {"upper": 100.0, "lower": 80.0, "middle": 90.0}
+# Long bars against an upper line of 100 and short bars against a lower line of 80.
+_LONG = {
+    "below": (96.0, 98.0, 95.0, 97.0),
+    "cross": (98.0, 102.0, 97.5, 101.0),
+    "support": (100.8, 101.5, 99.5, 100.5),
+    "rebreak": (100.6, 103.0, 100.4, 102.0),
+    "bearish_above": (103.0, 103.5, 101.0, 101.5),
+    "dip": (100.4, 100.6, 98.0, 99.0),
+}
+_SHORT = {
+    "above": (84.0, 85.0, 83.0, 84.0),
+    "reach": (83.0, 83.5, 79.5, 81.0),
+    "resist": (79.5, 80.5, 79.0, 79.8),
+    "rebreak": (79.5, 79.6, 77.0, 78.0),
+    "bullish_below": (77.0, 79.5, 76.5, 79.0),
+    "lift": (80.5, 83.0, 80.5, 82.5),
+}
+
+
+def _pattern(
+    table: Mapping[str, tuple[float, float, float, float]], names: Sequence[str]
+) -> tuple[list[Mapping[str, float]], list[Candle]]:
+    candles = [_bar(*table[name], index=index) for index, name in enumerate(names)]
+    return [dict(_BAND) for _ in names], candles
+
+
+def test_the_document_07_retest_predicate_follows_each_direction_s_minimum_depth() -> None:
+    import itertools
+
+    for table, event, test, enter, action in (
+        (_LONG, "cross", "support", "rebreak", DecisionAction.ENTER_LONG),
+        (_SHORT, "reach", "resist", "rebreak", DecisionAction.ENTER_SHORT),
+    ):
+        start = "below" if table is _LONG else "above"
+        wrong_close = "support" if table is _LONG else "resist"
+        wrong_colour = "bearish_above" if table is _LONG else "bullish_below"
+        back = "dip" if table is _LONG else "lift"
+        cases: list[tuple[list[str], int, DecisionAction]] = [
+            ([start, event, test, enter], 1, action),
+            ([start, event, test, enter], 2, DecisionAction.HOLD),
+            ([start, event, test, test, enter], 2, action),
+            ([start, event, test, wrong_close], 1, DecisionAction.HOLD),
+            ([start, event, test, wrong_colour], 1, DecisionAction.HOLD),
+            ([event, test, test, enter], 1, DecisionAction.HOLD),
+            ([start, event, test, back, event, enter], 1, DecisionAction.HOLD),
+            ([start, event, back, event, test, enter], 1, action),
+        ]
+        for names, min_tests, expected in cases:
+            window, candles = _pattern(table, names)
+            assert _retest_action(window, candles, min_tests=min_tests) is expected, names
+        for triple in itertools.product(table, repeat=3):
+            window, candles = _pattern(table, triple)
+            assert _retest_action(window, candles) is DecisionAction.HOLD, triple
+    window, candles = _pattern(_LONG, ["below", "cross", "support", "rebreak"])
+    assert candles[1].close > _BAND["upper"] >= candles[0].close
+    assert candles[2].low <= _BAND["upper"] <= candles[2].close
+
+
+class _RetestStrategy(_ManualWindowProbeStrategy):
+    """Enter when document 07's retest rule holds inside a Bollinger window of depth 6."""
+
+    actions: ClassVar[list[tuple[datetime, DecisionAction, bool]]] = []
+
+    def decide(
+        self,
+        market_data: dict[str, object],
+        current_position: Position | None,
+    ) -> DecisionIntent | TradingSignal | None:
+        candle = market_data["candle"]
+        assert isinstance(candle, Candle)
+        window = StrategyBase.series_history(
+            StrategyBase.read_inputs(market_data),
+            "Bollinger Bands",
+            {"period": 20, "multiplier": 2.0},
+        )
+        candles = cast(list[Candle], market_data["candles"])[-len(window) :]
+        action = _retest_action(cast(Sequence[Mapping[str, float]], window), candles)
+        type(self).actions.append((candle.close_time, action, current_position is None))
+        if current_position is not None:
+            action = DecisionAction.HOLD
+        return DecisionIntent(
+            action=action,
+            symbol=candle.symbol,
+            timestamp=candle.close_time,
+            reference_price=float(candle.close),
+            confidence=1.0,
+            reason="retest" if action is not DecisionAction.HOLD else "no-retest",
+            metadata={},
+        )
+
+
+def _retest_path(direction: str, *, with_test: bool) -> list[Candle]:
+    """Build a quiet band, then an event, a test of the line (or not), and a rebreak.
+
+    The band is computed from closes only, so the closes are fixed first and the highs
+    and lows are then placed against the computed line of each bar.
+    """
+    closes = [100.0 + (1.0 if index % 2 else -1.0) for index in range(40)]
+    sign = 1.0 if direction == "long" else -1.0
+    closes += [100.0 + sign * 6.0, 100.0 + sign * 7.5, 100.0 + sign * 9.0, 100.0 + sign * 9.5]
+    probe = [_bar(close, close, close, close, index) for index, close in enumerate(closes)]
+    bands = cast(
+        list[Mapping[str, float]],
+        DEFAULT_REGISTRY.get(
+            "Bollinger Bands", {"period": 20, "multiplier": 2.0}
+        ).compute_vectorized(probe),
+    )
+    line = [band["upper" if direction == "long" else "lower"] for band in bands]
+    candles: list[Candle] = []
+    for index, close in enumerate(closes):
+        open_price = closes[index - 1] if index else close
+        if index == 42:
+            open_price = close - sign * 1.0
+        high, low = max(open_price, close) + 0.5, min(open_price, close) - 0.5
+        if index == 40:
+            # The event bar: the long close crosses the line, the short low reaches it.
+            assert sign * (closes[39] - line[39]) < 0
+            if direction == "short":
+                low = min(low, line[40] - 0.5)
+        if index == 41:
+            assert sign * (close - line[41]) > 0
+            if with_test and direction == "long":
+                low = line[41] - 0.5
+            elif with_test:
+                high = line[41] + 0.5
+            elif direction == "long":
+                low = max(line[41] + 0.2, low) if open_price > line[41] else low
+        candles.append(_bar(open_price, high, low, close, index))
+    return candles
+
+
+# Bars 30 to 39 close at 99 or 101 inside a band of 98 to 102, so no bar decides an entry.
+# Bands of bars 40 to 43 (period 20, multiplier 2), upper for long and lower for short:
+#   long:  103.592, 105.172, 106.878, 108.357; closes 106, 107.5, 109, 109.5, all rising.
+#   short:  96.471,  94.828,  93.143,  91.643; closes  94,  92.5,  91,  90.5, all falling.
+# Bar 40 is the event (long close 101 then 106 over 103.592; short low 98.5 then 93.5 under
+# 96.471). It is the deciding bar at 40 and has no later bar at 41, so both hold. At 42 the
+# window holds the event and bar 41: with a test, bar 41's low 104.672 <= 105.172 <= 107.5
+# (long) or its close 92.5 <= 94.828 <= high 95.328 (short), so it enters. At 43 bar 41 is
+# still the one test (bar 42's low 107.5 is above 106.878; its high 92.5 is below 93.143) and
+# it enters again. Without a test bar 41's low is 105.5 (above 105.172) or its high 94.5
+# (below 94.828), and every decision holds.
+_RETEST_ENTRY_BARS = frozenset({42, 43})
+
+
+def test_the_document_07_retest_rule_is_expressible_within_a_history_depth(
+    tmp_path: Path,
+) -> None:
+    for direction, action in (
+        ("long", DecisionAction.ENTER_LONG),
+        ("short", DecisionAction.ENTER_SHORT),
+    ):
+        for with_test in (True, False):
+            strategy = _window_strategy(
+                [
+                    {
+                        "name": "Bollinger Bands",
+                        "params": {"period": 20, "multiplier": 2.0},
+                        "history_depth": 6,
+                    }
+                ],
+                base=_RetestStrategy,
+                actions=[],
+            )
+            candles = _retest_path(direction, with_test=with_test)
+            result = _probe_run(
+                tmp_path / f"{direction}-{with_test}",
+                strategy,
+                candles,
+                start_index=30,
+                last_index=43,
+            )
+            actions = cast(type[_RetestStrategy], strategy).actions
+            # Worked by hand from the bars and bands in the comment above
+            # ``_RETEST_ENTRY_BARS``: the rule holds at bars 42 and 43 only when bar 41
+            # tests the line, and nowhere else.
+            entering = _RETEST_ENTRY_BARS if with_test else frozenset()
+            assert [(decided, received_action) for decided, received_action, _ in actions] == [
+                (
+                    _PROBE_ORIGIN + timedelta(hours=bar + 1),
+                    action if bar in entering else DecisionAction.HOLD,
+                )
+                for bar in range(30, 44)
+            ]
+            # The window the strategy received and the window rebuilt from Evidence give
+            # the same action at every decision.
+            for decided, received_action, _ in actions:
+                rebuilt = _rebuilt_window(result.evidence_path, _BANDS, 6, decided)
+                bars = [candle for candle in candles if candle.close_time <= decided][-6:]
+                expected = _retest_action(cast(Sequence[Mapping[str, float]], rebuilt), bars)
+                assert received_action is expected, decided
+            entries = [
+                (decided, received_action)
+                for decided, received_action, flat in actions
+                if flat and received_action is not DecisionAction.HOLD
+            ]
+            signals = _evidence_rows(
+                result,
+                "SELECT decision_ts, derived_side FROM SIGNAL WHERE derived_intent = 'enter'",
+            )
+            if with_test:
+                decided_at = _PROBE_ORIGIN + timedelta(hours=43)
+                assert entries == [(decided_at, action)]
+                assert signals == [
+                    (
+                        epoch_milliseconds(decided_at),
+                        "LONG" if direction == "long" else "SHORT",
+                    )
+                ]
+            else:
+                assert entries == []
+                assert signals == []

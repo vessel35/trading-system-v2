@@ -94,6 +94,10 @@ def discover_strategies(
             continue
         for candidate in _concrete_subclasses(module, StrategyBase):
             strategy_id = vars(candidate).get("STRATEGY_ID")
+            if isinstance(strategy_id, str):
+                # A str subclass becomes the plain str of the same characters, so no check,
+                # registry key, sort, or log below runs a method the strategy module defined.
+                strategy_id = str.__str__(strategy_id)
             if not isinstance(strategy_id, str) or not strategy_id:
                 faults.append(
                     PluginFault(

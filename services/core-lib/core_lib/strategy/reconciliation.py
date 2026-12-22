@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import cast
 
 from core_lib.ports import StrategyRegistry
-from core_lib.series import series_descriptor_parts
+from core_lib.series import series_descriptor_parts, series_history_depth
 
 from .base import StrategyMetadata
 from .registry import AdapterClass, InProcessStrategyRegistry
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class StrategyReconciliationState(StrEnum):
@@ -144,7 +147,26 @@ def catalog_declaration_mismatch(
     catalog_entry: Mapping[str, object],
     metadata: StrategyMetadata,
 ) -> str | None:
-    """Return the shared Manager/reconciliation error for declaration drift."""
+    """Return the shared Manager/reconciliation error for declaration drift.
+
+    A malformed declaration on either side is a mismatch of this one strategy, not an
+    error that stops every caller reading a whole catalog. Strategy code may put any
+    Python value in a declaration, such as an ``int`` subclass whose comparisons raise or
+    a mapping whose ``get`` raises, so any exception raised while the two sides are read
+    or compared is reported as a mismatch and logged as a warning that names the strategy.
+    """
+    try:
+        return _declaration_mismatch(catalog_entry, metadata)
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - isolate one strategy's declarations
+        return _malformed(
+            catalog_entry, "catalog and Adaptee declarations cannot be compared", error
+        )
+
+
+def _declaration_mismatch(
+    catalog_entry: Mapping[str, object],
+    metadata: StrategyMetadata,
+) -> str | None:
     registered_history = catalog_entry.get("min_history")
     if registered_history is not None and registered_history != metadata.min_history:
         return (
@@ -160,27 +182,90 @@ def catalog_declaration_mismatch(
             f"{registered_timeframes!r} != {list(metadata.supported_timeframes)!r}"
         )
     registered_indicators = catalog_entry.get("required_indicators_json")
-    if registered_indicators is not None and _indicator_identities(
-        cast(Sequence[Mapping[str, object]], registered_indicators)
-    ) != _indicator_identities(metadata.required_indicators):
-        return (
-            "catalog required_indicators do not match the Adaptee: "
-            f"{registered_indicators!r} != {list(metadata.required_indicators)!r}"
+    if registered_indicators is None:
+        return None
+    try:
+        registered = _indicator_identities(
+            cast(Sequence[Mapping[str, object]], registered_indicators)
         )
-    return None
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - isolate one malformed row
+        return _malformed(catalog_entry, "catalog required_indicators are malformed", error)
+    try:
+        declared = _indicator_identities(metadata.required_indicators)
+        matches = registered == declared
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - isolate one strategy's code
+        return _malformed(catalog_entry, "Adaptee required_indicators are malformed", error)
+    if matches:
+        return None
+    return (
+        "catalog required_indicators do not match the Adaptee: "
+        f"{registered_indicators!r} != {list(metadata.required_indicators)!r}"
+    )
+
+
+def _malformed(
+    catalog_entry: Mapping[str, object],
+    problem: str,
+    error: BaseException,
+) -> str:
+    """Log one strategy's malformed declarations and return its mismatch text.
+
+    The log names the strategy, the problem, and the exception class only. It passes no
+    ``exc_info``: writing a traceback evaluates the failed exception again, and an error
+    raised while doing so, such as a ``SystemExit`` from its ``__notes__``, would leave
+    the log call. The failed exception is evaluated once, by ``_error_text``.
+    """
+    _LOGGER.warning(
+        "strategy %s: %s (%s); it is a declaration mismatch",
+        catalog_entry.get("strategy_id"),
+        problem,
+        _error_class_name(error),
+    )
+    return f"{problem}: {_error_text(error)}"
+
+
+def _error_text(error: BaseException) -> str:
+    """Return the exception's text as a plain ``str``, or its class name when that fails.
+
+    The text is converted with ``str.__str__``, so a ``str`` subclass returned by the
+    exception's ``__str__`` cannot run its own methods when the mismatch text is built.
+    """
+    try:
+        return str.__str__(str(error))
+    except (Exception, SystemExit):  # noqa: BLE001 - a text that cannot be built names its type
+        return _error_class_name(error)
+
+
+def _error_class_name(error: BaseException) -> str:
+    """Return the exception's class name as a plain ``str``, calling none of its methods."""
+    return str.__str__(type(error).__name__)
 
 
 def _indicator_identities(
     requirements: Sequence[Mapping[str, object]],
-) -> tuple[tuple[str, tuple[tuple[str, object], ...], str], ...]:
-    """Compare requirements by name, parameters, and declared timeframe."""
+) -> tuple[tuple[str, tuple[tuple[str, object], ...], str, int], ...]:
+    """Compare requirements by name, parameters, declared timeframe, and effective depth.
+
+    Several declarations of one identity run as one series with the largest
+    ``history_depth``, so that largest depth is what is compared. Identities are kept in
+    a list and found by equality, never hashed, so a parameter value that cannot be
+    hashed still compares.
+    """
     identities: list[tuple[str, tuple[tuple[str, object], ...], str]] = []
+    depths: list[int] = []
     for requirement in requirements:
         name, params, timeframe = series_descriptor_parts(requirement)
         identity = (name, tuple(sorted(params.items())), timeframe)
-        if identity not in identities:
+        depth = series_history_depth(requirement)
+        if identity in identities:
+            index = identities.index(identity)
+            depths[index] = max(depths[index], depth)
+        else:
             identities.append(identity)
-    return tuple(sorted(identities))
+            depths.append(depth)
+    return tuple(
+        sorted((*identity, depth) for identity, depth in zip(identities, depths, strict=True))
+    )
 
 
 def _catalog_entries_by_id(

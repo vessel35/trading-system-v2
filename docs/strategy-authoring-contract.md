@@ -261,10 +261,65 @@ Engine은 아래의 여섯 가지 항목을 `Mapping` type을 통해서 전략 �
 | `symbol`      | `str`                       | 실행 종목                                                |
 | `timeframe`   | `str`                       | 실행 timeframe                                         |
 | `market_type` | `str`                       | `"spot"` 또는 `"futures"`. `MarketType(value)`로 변환해 쓴다 |
-| `indicators`  | `Mapping[str, SeriesValue]` | 선언한 series의 이번 봉 값. key 규칙은 §4.4에 있다                 |
+| `indicators`  | `Mapping[str, SeriesValue \| tuple[SeriesValue, ...]]` | 선언한 series의 이번 봉 값. `history_depth`를 2 이상으로 선언한 series는 이번 봉 값으로 끝나는 tuple이다. key 규칙은 §4.4에 있다 |
 
 
 `SeriesValue`는 `float` 또는 `dict[str, float]`이다(§1.1).
+
+**이전 봉의 series 값이 필요하면 선언에 `history_depth`를 적는다.** `{"name": "Bollinger Bands", "params":
+{"period": 20, "multiplier": 2.0}, "history_depth": 4}`처럼 2 이상을 적으면 그 key의 값은 길이 4의 `tuple`이다.
+원소는 시간 순서이고 마지막 원소가 판단 봉의 값이며, 나머지는 그 series의 timeframe에서 판단 봉 이전에 마감된
+봉의 값을 그 봉이 마감될 때 계산된 그대로 담는다. 적지 않거나 1로 적으면 지금처럼 값 하나가 온다. 같은 series를
+같은 timeframe으로 여러 번 선언하면(자금관리 정책의 선언 포함) 가장 큰 `history_depth`를 따른다. 상한은
+`series.history_depth`의 값(100)이다. 그 series는 registry warm-up에 `history_depth − 1`봉을 더한 만큼이 필요하고,
+실행은 그 흐름의 warm-up을 그만큼 확보해 첫 판단 봉부터 tuple을 채우므로 짧은 tuple이나 빈 자리는 오지 않는다.
+판단 봉 값은 `StrategyBase.series()`로, tuple 전체는 `StrategyBase.series_history()`로 읽는다. 원소에는 registry가
+정의하지 않는 출력의 NaN(밴드 폭이 0인 봉의 Bollinger `percent_b`)이 있을 수 있다. paired series에는 2 이상을
+적을 수 없고, 실행 설정(`explicit_indicators`)은 `history_depth`를 적을 수 없다. tuple은 그 series의 마지막
+`history_depth`개 값만 담는다. 전략은 여전히 상태를 갖지 않으며, 확정 캔들은 `candles`로 모두 온다.
+
+**늘어난 warm-up은 같은 흐름의 다른 한 종목 series에도 미친다.** `history_depth`가 그 흐름의 warm-up을 늘리면
+같은 흐름의 다른 한 종목 series(지표와 패턴, 자금관리 정책이 읽는 ATR 포함)도 더 긴 구간으로 시드된다. EMA와
+ATR처럼 앞선 값을 이어 가는 series는 시드 길이에 따라 같은 봉의 값이 다르므로, 그 전략의 판단 봉 값과 진입
+계획이 `history_depth`를 적지 않았을 때와 다를 수 있다. paired series는 흐름의 warm-up과 무관하게 맞물린 쌍의
+마지막 registry warm-up 개수로 시드되므로 바뀌지 않는다. `history_depth`를 적지 않은 전략에는 영향이 없다.
+
+**turtle 자금관리의 일간 N은** 실행이 시작되기 전에 backtest가 읽어 둔 일봉 목록의 처음부터 계산되고
+`history_depth` 선언이 그 목록에 실행 시작 전의 일봉이 몇 개 들어가는지를 바꿀 수 있으므로, 선언이 다른 실행
+사이에서 N과 그것을 따르는 손절 거리와 수량이 같다고 가정하지 말아야 하며, N의 식과 판단 봉 마감 시각까지
+마감된 일봉의 N만 쓰는 규칙은 그대로다.
+
+**signal 생성과 같은 값이 되는 조건.** signal 생성은 실행 timeframe의 series에 backtest와 같은 방식으로 tuple을
+만든다. 두 경로의 tuple이 같다고 말할 수 있는 조건은 다음 정의다.
+
+> **정의 P.** signal 세션과 backtest 실행이 판단 봉 t에서 실행 timeframe의 창 key에 같은 tuple을 넘기는 것은 다음
+> 다섯이 모두 성립할 때다. 여기서 "signal 생성의 정책"은 signal 생성이 `manual` mode로 만든 runtime의 정책이다.
+> 전략이 자금관리를 지원하면 manual 정책이고(지원 목록에 `manual`이 없거나 결정 형식이 `TradingSignal`이면 signal
+> 생성이 시작하지 않는다), 자금관리를 지원하지 않으면 정책이 없다.
+> - P1 같은 선언: 같은 전략 클래스와 판, params, 종목, 실행 timeframe, registry다.
+> - P2 같은 선택: backtest의 선택이 실행 timeframe에 series를 더하지 않는다. 곧 backtest의 `indicator_mode`가
+>   `auto`이거나, `explicit`이되 그 목록이 실행 timeframe에서 고르는 series가 전략 선언과 backtest의 자금관리 정책이
+>   실행 timeframe(`"strategy"`)에 요구하는 series뿐이다(`all`은 등록된 지표 전부를 실행 timeframe에 더하므로 이
+>   조건을 깨뜨린다). 그리고 그 선택으로 backtest가 실행 timeframe에서 계산하는 series가, signal 생성이 그
+>   timeframe에서 해석하는 series, 곧 전략 선언과 signal 생성의 정책이 실행 timeframe에 요구하는 series를
+>   `indicator_mode` `auto`로 해석한 series와 같다. signal 생성의 정책이 없으면 전략 선언만이다.
+> - P3 같은 정책 warm-up: backtest의 자금관리 정책이 실행 timeframe에 요구하는 warm-up이 signal 생성의 정책의
+>   요구와 같다. 정책이 없는 쪽의 요구는 없음이다. P1, P2와 함께 두 경로가 같은 수의 봉으로 시드한다.
+> - P4 같은 시드 구간의 끝: backtest의 실행 시작 시각이, signal 세션이 마지막으로 시작하거나 다시 데울 때 판단한
+>   봉의 여는 시각과 같다. 그러면 두 경로가 같은 봉들로 시드한다.
+> - P5 같은 캔들: 첫 시드 봉부터 t까지 두 경로가 같은 캔들을 받고, t는 그 세션의 다음 다시 데우기 이전이다.
+>
+> 하나라도 깨진 실행은 다른 값을 넘길 수 있다. 판단 봉 값도 지금 같은 이유로 다를 수 있다.
+
+Evidence에서는 P2를 `resolved_indicators_json`의 실행 timeframe 항목으로 확인하되, Engine이 그 목록 끝에
+덧붙이는 자금관리 정책의 `1d` 요구 항목(그 정책이 `1d`에 요구하는 것마다 하나, 지금은 turtle의 `TURTLE_N` 하나)은
+뺀다. 1d 실행에서는 그 항목의 timeframe도 실행 timeframe이기 때문이다. 이 비교는 필요한 검사다. 남은 항목이
+signal 생성이 고를 series와 다르면 P2가 깨졌지만, 같다고 해서 P2가 성립하지는 않는다. backtest의 자금관리 정책과
+signal 생성의 정책이 실행 timeframe에 가져오는 series가 다를 수 있어서, `explicit`가 더한 series가 signal 생성의
+정책이 가져오는 series와 겹칠 수 있기 때문이다(turtle로 돈 1d 실행에 `explicit`로 `ATR(period=14)`를 더한 실행이
+그렇다). P2가 성립하는 것은 이 비교가 같고, 그 실행의 `indicator_mode`가 `auto`이거나, `explicit`이고 남은 항목이
+전략 선언의 실행 timeframe series와 `params_json`의 `_money_management`가 가리키는 자금관리 정책이 `"strategy"`에
+요구하는 series뿐일 때다. P1–P3이 정하는 warm-up 봉 수는 `warmup_candles`로, P4는 `period_start`로 확인한다.
 
 `Candle`에서 읽을 수 있는 것은 아래 열둘이다. 가격과 거래량은 `float`이고
 `quote_volume`과 `trade_count`는 없을 수 있어 `None`이 올 수 있다.
@@ -605,8 +660,10 @@ series로 풀리는 계산은 그 series의 warm-up이 함께 따라오지만, �
 실제로 읽는 series가 일치할 것을 요구하므로, 자리를 채우려고 하나를 적으면 그
 규칙을 어기게 된다.
 
-**series마다 warm-up을 골라 적는 것은 아직 안 된다.** 선언은 `name`과 `params`
-둘만 받고 그 밖의 key가 있으면 거부한다. 그러므로 어떤 series를 registry
+**series마다 warm-up을 골라 적는 것은 아직 안 된다.** 선언은 `name`, `params`와 선택 항목 `timeframe`
+(§4.4.1), `history_depth`(위)만 받고 그 밖의 key가 있으면 거부한다. `history_depth`는 이전 봉 값을 몇 개 받을지를
+정할 뿐 warm-up 설정이 아니다. warm-up이 `history_depth − 1`봉 늘어나는 것은 그 값을 채우기 위한 결과다.
+그러므로 어떤 series를 registry
 기본값보다 길게 데우고 싶어도 지금은 방법이 없고, 전략의 `min_history`를 그만큼
 올려 **모든 series를 함께 늘리는 것**이 유일한 우회다. series별로 고르는 자리를
 여는 것은 남은 일이다.
@@ -869,6 +926,16 @@ series도 같은 규칙을 따른다.
 
 단순히 1시간 ATR을 쓰면서 역사적 Turtle 규칙과 동일하다고 표시하면 안 된다.
 
+**다른 timeframe의 series에도 `history_depth`를 적을 수 있으나 backtest에서만 쓸 수 있다.** 그때 이전 봉은 그
+series 자신의 timeframe에서 이전에 마감된 봉이다. 1시간봉 판단에서 4시간봉 EMA를 `history_depth` 3으로 받으면
+판단 시각까지 마감된 마지막 4시간봉과 그 이전 4시간봉 둘의 값이 오고, 4시간봉이 새로 마감되지 않은 1시간봉에서는
+직전 판단과 같은 tuple이 온다. 실행 timeframe보다 짧은 timeframe에는 2 이상을 적을 수 없다. 그런 선언은 series
+해석 단계에서 실패하므로 author_check 단계 2는 이를 `series-unregistered`로 보고한다. signal 생성은 실행
+timeframe이 아닌 series의 2 이상을 거부한다. author_check 단계 2의 `series-history-unsupported`는 해석에 성공한
+선언에만 쓰며, 1시간봉 실행에서 4시간봉 series에 2 이상을 적은 경우처럼 실행 timeframe보다 짧지 않은 다른
+timeframe의 창이 여기에 걸린다.
+`indicator_mode`가 `all`이면 다른 timeframe의 지표는 계산되지 않으므로 그 실행도 거부된다.
+
 ### 4.5 선언이 곧 확보할 과거 데이터의 양이다
 
 실행이 읽어 오는 과거 데이터의 범위는 위 선언에서 계산한다. 선언이 부족하면
@@ -883,7 +950,7 @@ timeframe으로 환산하고 그중 가장 넓은 구간을 취한다.
 ```text
 확보 구간 = max(
     strategy timeframe × required warm-up,
-    각 지표 요구에 대해  그 요구의 timeframe × 그 요구의 기간
+    각 지표 요구에 대해  그 요구의 timeframe × (그 요구의 기간 + history_depth − 1)
 )
 ```
 
@@ -914,8 +981,11 @@ warm-up을 채우지 못하면 구현은 구간 제한을 풀고 다시 읽어�
 대상이 아니므로 그 셋이 어긋나도 실행이 막히지 않는다. §2.1이 그것을 스스로
 지켜야 할 것으로 적어 둔 이유다.
 
-series 목록은 순서와 key 순서를 무시하고 이름과 parameter로만 비교한다. 등록의
-표현 방식이 달라도 같은 요구면 통과한다.
+series 목록은 순서와 key 순서를 무시하고 이름과 parameter와 선언한 `timeframe`(적지
+않으면 `strategy`)과 유효한 `history_depth`로 비교한다. 유효한 `history_depth`는 이름과
+parameter와 `timeframe`이 같은 선언 가운데 가장 큰 값이고, 적지 않았으면 1이다. 그래서
+같은 series를 3과 5로 두 번 적은 코드와 5로 한 번 적은 등록은 같다. 등록의 표현 방식이
+달라도 같은 요구면 통과한다.
 
 전략을 바꿀 때는 코드와 등록을 같은 변경으로 함께 옮긴다. 자금관리 정책으로
 책임이 옮겨 간 지표는 전략 등록에서 빼야 한다. 예를 들어 ATR 손절이 `manual`
@@ -1814,13 +1884,16 @@ mode의 이름과 견주는 코드가 형 검사에서 막힌다. 넓히려다 �
 
 | 종류 | 뜻 | 절차 |
 |---|---|---|
-| 능력 부재로 강제됨 | 능력 목록의 항목 때문에 원문대로 표현할 수 없어 다른 규칙을 씀(등록된 series의 교차를 판단 봉의 상태로 읽는 것, `series.history_depth`) | 구현 전에 사람이 승인한다 |
+| 능력 부재로 강제됨 | 능력 목록의 항목 때문에 원문대로 표현할 수 없어 다른 규칙을 씀(`history_depth`의 상한보다 이전의 일을 읽어야 하는 것, paired series나 다른 timeframe series의 창처럼 플랫폼이 창을 넘기지 않는 것, `series.history_depth`) | 구현 전에 사람이 승인한다 |
 | 근사함 | 원문 규칙을 조금 다른 규칙으로 대신함(직전 봉의 영점 조건을 판단 봉의 부호로 읽는 것) | 구현 전에 사람이 승인한다 |
 | 빈 값을 정함 | 원문에 없는 수치나 정의를 골랐음(시간대, 손절 배수, 문턱, leverage, 프로필 값) | 지시가 있으면 진행하되 근거를 적는다 |
 | 값은 원문대로이나 정의는 채움 | 원문의 값은 그대로 쓰되 원문이 정하지 않은 계산 기준을 정함(ATR 기간, "touch"를 종가로 읽는 것, "가격"을 종가로 읽는 것) | 빈 값을 정함과 같다. 값이 원문 그대로임을 표에 적는다 |
 | 플랫폼 고정 | 원문이 말하지 않는 것을 플랫폼이 능력 항목으로 정함(체결 시점, 체결 봉의 보호 검사, 손절과 목표의 동시 접촉, spot에 숏이 없음) | 능력 id를 적는다. 원문이 같은 것을 다르게 정했다면 이 종류가 아니라 능력 부재로 강제됨이다 |
 | 차이 없음 | 원문 규칙이 그대로 표현됨. 표현 방식만 다르면 근거에 적는다 | 없음 |
 | 재료 부재 | 원문의 규칙이 registry에 없는 series를 필요로 해 표현하지 못함(계산식이 원문에 없거나 등록된 조합이 다름). 지표를 등록하는 것은 계산 표준을 먼저 갖추는 플랫폼 작업이다 | 재료 부재로 보고한다. 등록된 비슷한 이름으로 대신하는 것은 이 종류가 아니라 승인이 필요한 근사함이며, 그 근사를 별도 범위로 제시하되 승인 없이 구현하지 않는다 |
+
+등록된 series의 교차와 리테스트는 `history_depth`로 이전 봉 값을 받아 판단할 수 있으므로 그 자체로는 능력
+부재가 아니다. 원문이 그 일이 몇 봉 안에 일어나야 하는지 정하지 않았다면 고른 `history_depth`는 빈 값을 정함이다.
 
 **기록표의 행은 전략 모듈 docstring에 옮겨 적는다.** 문서를 열지 않고 코드만 읽는 사람도 차이를
 본다. 표의 행은 줄 길이 제한을 넘으므로 docstring에서는 행마다 한 항목으로 적는다. 형식은 "[종류]

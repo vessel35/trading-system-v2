@@ -29,7 +29,7 @@ from core_lib.indicators import DEFAULT_REGISTRY
 from core_lib.money_management import MoneyManagementBase, policy_settings
 from core_lib.patterns import DEFAULT_PATTERN_REGISTRY
 from core_lib.ports import StrategyRegistry
-from core_lib.series import series_key_of
+from core_lib.series import series_history_depth, series_key_of
 from core_lib.series_resolution import series_specs_from_descriptors
 from core_lib.strategy import AdapterClass, AdapterManager, InProcessStrategyRegistry
 
@@ -43,6 +43,7 @@ __all__ = [
     "Finding",
     "StageResult",
     "check",
+    "history_window_refusal",
     "main",
     "representative_settings",
     "stage_declaration",
@@ -73,6 +74,7 @@ RULES: Final = frozenset(
         "identifier-format",
         "timeframe-format",
         "series-unregistered",
+        "series-history-unsupported",
         "policy-mode-not-deployed",
         "policy-settings-required",
         "runtime-refused",
@@ -248,6 +250,9 @@ def stage_declaration(strategy_id: str, cls: AdapterClass) -> StageResult:
         if not any(item.data.get("timeframe") == timeframe for item in findings)
     ]
     for descriptor in metadata.required_indicators:
+        # Only a declaration that resolved at some timeframe reaches the depth rule; with
+        # no well-formed timeframe nothing was resolved and the timeframe finding stands.
+        resolved = bool(well_formed)
         for timeframe in well_formed:
             try:
                 series_specs_from_descriptors(
@@ -264,7 +269,13 @@ def stage_declaration(strategy_id: str, cls: AdapterClass) -> StageResult:
                         {"declared": _plain(descriptor), "timeframe": str(timeframe)},
                     )
                 )
+                resolved = False
                 break
+        refusal = history_window_refusal(descriptor) if resolved else None
+        if refusal is not None:
+            findings.append(
+                Finding("series-history-unsupported", refusal, {"declared": _plain(descriptor)})
+            )
     if findings:
         return _failed(2, name, *findings)
     return _passed(
@@ -273,6 +284,26 @@ def stage_declaration(strategy_id: str, cls: AdapterClass) -> StageResult:
         series=[_plain(item) for item in metadata.required_indicators],
         supported_timeframes=[str(item) for item in timeframes],
         strategy_id=strategy_id,
+    )
+
+
+def history_window_refusal(descriptor: Mapping[str, object]) -> str | None:
+    """Refuse a history window on a timeframe other than the strategy's own.
+
+    The descriptor has already resolved, so its ``history_depth`` is well formed. Only a
+    direct backtest passes a window on another timeframe: the synthetic dry run cannot read
+    that timeframe and signal generation refuses it, so stage 2 and the scaffold refuse it
+    before either would. Returns the finding's message, or ``None`` when the declaration is
+    accepted.
+    """
+    depth = series_history_depth(descriptor)
+    timeframe = descriptor.get("timeframe", "strategy")
+    if depth < 2 or timeframe == "strategy":
+        return None
+    return (
+        f"history_depth {depth} on timeframe {timeframe} is backtest-only: author_check's "
+        "synthetic dry run and signal generation pass a history window only on the strategy's "
+        "own timeframe"
     )
 
 

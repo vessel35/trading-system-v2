@@ -154,6 +154,31 @@ def test_series_reads_by_the_execution_key_and_names_a_missing_declaration() -> 
         StrategyBase.series(higher, "EMA", {"period": 9})
 
 
+def test_series_reads_the_deciding_value_and_series_history_reads_the_window() -> None:
+    window = ({"upper": 1.0}, {"upper": 2.0}, {"upper": 3.0})
+    inputs = StrategyBase.read_inputs(
+        _helper_market_data(
+            indicators={
+                "bollinger_bands:multiplier=2,period=20@1h": window,
+                "ema:period=9@4h": (7.0, 8.0),
+                "rsi:period=14@1h": 55.0,
+            }
+        )
+    )
+    bands = ("Bollinger Bands", {"period": 20, "multiplier": 2.0})
+    for timeframe in (None, "strategy"):
+        assert StrategyBase.series(inputs, *bands, timeframe) == {"upper": 3.0}
+        assert StrategyBase.series_history(inputs, *bands, timeframe) is window
+    assert StrategyBase.series(inputs, "EMA", {"period": 9}, "4h") == 8.0
+    assert StrategyBase.series_history(inputs, "EMA", {"period": 9}, "4h") == (7.0, 8.0)
+    with pytest.raises(TypeError, match="carries one value; declare history_depth above 1"):
+        StrategyBase.series_history(inputs, "RSI", {"period": 14})
+    with pytest.raises(KeyError, match="ema:period=21@1h.*declare it"):
+        StrategyBase.series(inputs, "EMA", {"period": 21})
+    with pytest.raises(KeyError, match="ema:period=21@1h.*declare it"):
+        StrategyBase.series_history(inputs, "EMA", {"period": 21})
+
+
 def test_number_and_outputs_narrow_values_and_refuse_the_wrong_shape() -> None:
     assert StrategyBase.number(3, "EMA") == 3.0 and isinstance(StrategyBase.number(3, "EMA"), float)
     for wrong in (True, "3", None, {"a": 1.0}):
