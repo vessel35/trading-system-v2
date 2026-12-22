@@ -95,16 +95,25 @@ just the first.
 of two series, or a break of a band followed by a retest, is expressed by declaring a
 `history_depth` of 2 or more on each series it reads. The window length is a blank value unless
 the document bounds how many bars the pattern may take; record it under `빈 값을 정함`. A rule is
-`능력 부재로 강제됨` when it needs a window the platform does not pass, which is any of three: one
-longer than the recorded maximum, one on a paired series (a depth above 1 is refused there), or
-one on a series of a timeframe other than the strategy's own (author_check refuses it as
+`능력 부재로 강제됨` when it needs a window the platform does not pass, which is any of four: one
+longer than the recorded maximum, one on a paired series (a depth above 1 is refused there), one
+on a series of another timeframe that is not shorter than the strategy's own, such as a 4h
+series in a 1h run (author_check refuses it as
 `series-history-unsupported` because neither the synthetic dry run nor signal generation can
-pass that window, although a direct backtest can). A depth that lengthens its stream's warm-up
+pass that window, although a direct backtest can), or one on a series of a timeframe shorter
+than the strategy's own (the declaration fails resolution, so author_check reports it as
+`series-unregistered`; `series-history-unsupported` is kept for declarations that resolve). A
+depth that lengthens its stream's warm-up
 also seeds the other single-symbol
 series of that stream, indicators and patterns and a policy's ATR included, from more bars, so
 those values can move for this strategy; record that when the strategy also reads them. A paired
 series is still seeded from its last matched bar pairs, as many as its registered warm-up, and
-does not move. When the strategy's signals are to be compared with a backtest, these are the
+does not move. Under the turtle policy, the daily N is computed from the start of the daily candle
+list a backtest loads before the run starts, and a `history_depth` can change how many daily
+candles before the start that list holds, so do not assume the same N, or the same stop distance
+and quantity that follow it, across runs whose declarations differ; the N formula and the rule
+that a decision uses only the N of daily candles closed by that decision are unchanged. When the
+strategy's signals are to be compared with a backtest, these are the
 conditions under which the window is the same: Signal generation's policy below is the policy of
 the runtime it builds in manual mode: the manual policy when the strategy supports money
 management (signal generation does not start when manual is not among the supported modes or the

@@ -284,6 +284,11 @@ ATR처럼 앞선 값을 이어 가는 series는 시드 길이에 따라 같은 �
 계획이 `history_depth`를 적지 않았을 때와 다를 수 있다. paired series는 흐름의 warm-up과 무관하게 맞물린 쌍의
 마지막 registry warm-up 개수로 시드되므로 바뀌지 않는다. `history_depth`를 적지 않은 전략에는 영향이 없다.
 
+**turtle 자금관리의 일간 N은** 실행이 시작되기 전에 backtest가 읽어 둔 일봉 목록의 처음부터 계산되고
+`history_depth` 선언이 그 목록에 실행 시작 전의 일봉이 몇 개 들어가는지를 바꿀 수 있으므로, 선언이 다른 실행
+사이에서 N과 그것을 따르는 손절 거리와 수량이 같다고 가정하지 말아야 하며, N의 식과 판단 봉 마감 시각까지
+마감된 일봉의 N만 쓰는 규칙은 그대로다.
+
 **signal 생성과 같은 값이 되는 조건.** signal 생성은 실행 timeframe의 series에 backtest와 같은 방식으로 tuple을
 만든다. 두 경로의 tuple이 같다고 말할 수 있는 조건은 다음 정의다.
 
@@ -924,9 +929,12 @@ series도 같은 규칙을 따른다.
 **다른 timeframe의 series에도 `history_depth`를 적을 수 있으나 backtest에서만 쓸 수 있다.** 그때 이전 봉은 그
 series 자신의 timeframe에서 이전에 마감된 봉이다. 1시간봉 판단에서 4시간봉 EMA를 `history_depth` 3으로 받으면
 판단 시각까지 마감된 마지막 4시간봉과 그 이전 4시간봉 둘의 값이 오고, 4시간봉이 새로 마감되지 않은 1시간봉에서는
-직전 판단과 같은 tuple이 온다. 실행 timeframe보다 짧은 timeframe에는 2 이상을 적을 수 없다. signal 생성은
-실행 timeframe이 아닌 series의 2 이상을 거부하고, author_check 단계 2도 같은 선언을 `series-history-unsupported`로
-거부한다. `indicator_mode`가 `all`이면 다른 timeframe의 지표는 계산되지 않으므로 그 실행도 거부된다.
+직전 판단과 같은 tuple이 온다. 실행 timeframe보다 짧은 timeframe에는 2 이상을 적을 수 없다. 그런 선언은 series
+해석 단계에서 실패하므로 author_check 단계 2는 이를 `series-unregistered`로 보고한다. signal 생성은 실행
+timeframe이 아닌 series의 2 이상을 거부한다. author_check 단계 2의 `series-history-unsupported`는 해석에 성공한
+선언에만 쓰며, 1시간봉 실행에서 4시간봉 series에 2 이상을 적은 경우처럼 실행 timeframe보다 짧지 않은 다른
+timeframe의 창이 여기에 걸린다.
+`indicator_mode`가 `all`이면 다른 timeframe의 지표는 계산되지 않으므로 그 실행도 거부된다.
 
 ### 4.5 선언이 곧 확보할 과거 데이터의 양이다
 

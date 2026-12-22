@@ -84,7 +84,12 @@ binds; find a bar where the filter should have blocked an entry and confirm it d
 Reconcile, per trade: entry and exit price against the fill records, fees, slippage, funding
 settlements, the protection prices the policy produced, and the realized profit. Then check
 the run total against the equity curve's last value. A trade that closed on a stop should
-show that stop as its exit reference, not a price the rule never named.
+show that stop as its exit reference, not a price the rule never named. Under the turtle policy,
+the daily N is computed from the start of the daily candle list a backtest loads before the run
+starts, and a `history_depth` can change how many daily candles before the start that list holds,
+so do not assume the same N, or the same stop distance and quantity that follow it, across runs
+whose declarations differ; the N formula and the rule that a decision uses only the N of daily
+candles closed by that decision are unchanged.
 
 ### 4. Timing integrity
 

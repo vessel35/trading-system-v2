@@ -3,7 +3,7 @@
 import json
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from functools import lru_cache
@@ -22,14 +22,17 @@ from core_lib.money_management import (
     reconcile_money_management_availability,
 )
 from core_lib.strategy import (
+    AdapterClass,
     InProcessStrategyRegistry,
     MoneyManagementSupport,
     ParameterSchema,
     StrategyConfig,
     StrategyMetadata,
+    StrategyReconciliation,
+    StrategyReconciliationState,
     reconcile_strategy_entry,
 )
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel
 from trading_plugins import registered_money_management
 
 from web_api.database import CatalogConnection, CryptoConnection, SignalConnection, get_settings
@@ -258,31 +261,70 @@ def _declared_money_management_json(mode: str, declared_json: str) -> str | None
         return base
 
 
-# The type of ``StrategyOption.required_indicators``: a row's declarations are checked
-# and serialized through it the way the response is, before they are put in the response.
-_REGISTERED_DECLARATIONS: Final = TypeAdapter(list[dict[str, object]])
+@dataclass(frozen=True, slots=True)
+class _DeclarationRead:
+    """What one strategy class declares, read once; empty when the row has no class."""
+
+    metadata: StrategyMetadata | None
+    default_params: dict[str, object] | None
+    modes: list[str]
+    default: dict[str, object]
+    read_failed: bool
 
 
-def _registered_declarations(strategy_id: str, entries: object) -> list[dict[str, object]]:
-    """Return a row's declarations for a strategy whose code does not describe it.
+def _plain_option(option: StrategyOption) -> StrategyOption:
+    """Return the row as the response writes it, read back into plain values.
 
-    The database checks only that the column holds an array, so an entry may be any JSON
-    value, nested deeper than a response can be serialized. Such a row is already
-    unrunnable; when its entries do not validate and serialize as the response field
-    does, it shows no declarations, so one row cannot stop the whole listing.
+    ``model_dump_json`` writes the row with the serializer the response uses, and
+    ``model_validate_json`` reads that JSON back. The result holds only Python built-in
+    values, response models, and enum members, so nothing a strategy's code put in the
+    row is evaluated again once the row has left its listing boundary. A value the
+    response could not write, or could write but not read back, raises here.
     """
-    try:
-        declarations = _REGISTERED_DECLARATIONS.validate_python(entries)
-        _REGISTERED_DECLARATIONS.dump_python(declarations, mode="json")
-    except Exception:  # noqa: BLE001 - isolate one registered row
-        _LOGGER.warning(
-            "strategy %s registers required_indicators the response cannot carry; "
-            "it is listed without them",
-            strategy_id,
-            exc_info=True,
-        )
-        return []
-    return declarations
+    return StrategyOption.model_validate_json(option.model_dump_json())
+
+
+def _unlisted_option(
+    strategy_id: str,
+    source: Literal["strategy_registry", "code_registry"],
+    row: Mapping[str, object] | None,
+) -> StrategyOption:
+    """The minimal unrunnable row of a strategy whose row could not be listed.
+
+    It is built from plain values only: the id, the path, and a catalog row's display
+    name, version, and lifecycle flags when they are exactly ``str`` or ``bool``. No
+    value the failed row held is evaluated again.
+    """
+    display_name = None if row is None else row.get("display_name")
+    version = None if row is None else row.get("strategy_version")
+    is_active = None if row is None else row.get("is_active")
+    is_deprecated = None if row is None else row.get("is_deprecated")
+    return StrategyOption(
+        strategy_id=strategy_id,
+        display_name=(
+            display_name if type(display_name) is str else strategy_id.replace("-", " ").title()
+        ),
+        strategy_version=version if type(version) is str else "",
+        profile_id=None,
+        profile=None,
+        supported_timeframes=[],
+        required_indicators=[],
+        min_history=0,
+        default_params={},
+        supported_money_management=[],
+        money_management_availability=[],
+        default_money_management={},
+        is_active=is_active if type(is_active) is bool else True,
+        is_deprecated=is_deprecated if type(is_deprecated) is bool else False,
+        runnable=False,
+        unrunnable_reason=StrategyReconciliationState.DECLARATION_READ_FAILED,
+        source=source,
+    )
+
+
+def _error_class_name(error: BaseException) -> str:
+    """Return the exception's class name as a plain ``str``, calling none of its methods."""
+    return str.__str__(type(error).__name__)
 
 
 def _money_management_options(
@@ -713,40 +755,92 @@ class StrategyRepository:
         return self._code_registry()
 
     def _database_option(self, row: Mapping[str, object]) -> StrategyOption:
+        """List one catalog row inside its own boundary.
+
+        Looking the class up, reading its declaration, reconciling, building the row, and
+        converting it to plain values happen inside one ``try``. Any ``Exception`` or
+        ``SystemExit`` that leaves those steps makes this strategy a minimal unrunnable row
+        and is logged with the strategy id and the exception class name only, so the
+        failed object is not evaluated again; every other row is listed as before.
+        """
         strategy_id = str(row["strategy_id"])
         try:
-            strategy_class = self._strategy_registry.get(strategy_id)
-        except KeyError:
-            strategy_class = None
-        metadata: StrategyMetadata | None = None
-        default_params: dict[str, object] | None = None
-        modes: list[str] = []
-        default: dict[str, object] = {}
-        declaration_read_failed = False
-        if strategy_class is not None:
+            strategy_class: AdapterClass | None
             try:
-                metadata = strategy_class.get_metadata()
-                schema = strategy_class.get_parameter_schema()
-                default_params = self._parameter_defaults(schema)
-                modes, default = _money_management_options(metadata.money_management)
-            except (Exception, SystemExit):  # noqa: BLE001 - isolate deployed code per strategy
-                _LOGGER.exception("strategy %s declaration could not be read", strategy_id)
-                metadata = None
-                default_params = None
-                modes = []
-                default = {}
-                declaration_read_failed = True
-        finding = reconcile_strategy_entry(
-            strategy_id,
-            row,
-            strategy_class,
-            metadata=metadata,
-            declaration_read_failed=declaration_read_failed,
+                strategy_class = self._strategy_registry.get(strategy_id)
+            except KeyError:
+                strategy_class = None
+            read = self._read_declaration(strategy_id, strategy_class)
+            finding = reconcile_strategy_entry(
+                strategy_id,
+                row,
+                strategy_class,
+                metadata=read.metadata,
+                declaration_read_failed=read.read_failed,
+            )
+            return _plain_option(self._database_row(row, strategy_class, read, finding))
+        except (Exception, SystemExit) as error:  # noqa: BLE001 - isolate one strategy's row
+            _LOGGER.error(
+                "strategy %s could not be listed; it is listed as declaration_read_failed (%s)",
+                strategy_id,
+                _error_class_name(error),
+            )
+            return _unlisted_option(strategy_id, "strategy_registry", row)
+
+    def _code_registry(self) -> StrategyListResponse:
+        return StrategyListResponse(
+            data=[self._code_option(strategy_id) for strategy_id in self._strategy_registry.list()]
         )
+
+    def _code_option(self, strategy_id: str) -> StrategyOption:
+        """List one in-process strategy inside its own boundary, as ``_database_option`` does."""
+        try:
+            strategy_class = self._strategy_registry.get(strategy_id)
+            read = self._read_declaration(strategy_id, strategy_class)
+            finding = reconcile_strategy_entry(
+                strategy_id,
+                None,
+                strategy_class,
+                metadata=read.metadata,
+                declaration_read_failed=read.read_failed,
+            )
+            return _plain_option(self._code_row(strategy_id, strategy_class, read, finding))
+        except (Exception, SystemExit) as error:  # noqa: BLE001 - isolate one strategy's row
+            _LOGGER.error(
+                "strategy %s could not be listed; it is listed as declaration_read_failed (%s)",
+                strategy_id,
+                _error_class_name(error),
+            )
+            return _unlisted_option(strategy_id, "code_registry", None)
+
+    def _read_declaration(
+        self, strategy_id: str, strategy_class: AdapterClass | None
+    ) -> _DeclarationRead:
+        """Read one class's declaration once; a failure to read it is that row's finding."""
+        if strategy_class is None:
+            return _DeclarationRead(None, None, [], {}, read_failed=False)
+        try:
+            metadata = strategy_class.get_metadata()
+            schema = strategy_class.get_parameter_schema()
+            default_params = self._parameter_defaults(schema)
+            modes, default = _money_management_options(metadata.money_management)
+        except (Exception, SystemExit):  # noqa: BLE001 - isolate deployed code per strategy
+            _LOGGER.exception("strategy %s declaration could not be read", strategy_id)
+            return _DeclarationRead(None, None, [], {}, read_failed=True)
+        return _DeclarationRead(metadata, default_params, modes, default, read_failed=False)
+
+    def _database_row(
+        self,
+        row: Mapping[str, object],
+        strategy_class: AdapterClass | None,
+        read: _DeclarationRead,
+        finding: StrategyReconciliation | None,
+    ) -> StrategyOption:
+        metadata = read.metadata
         reason = None if finding is None else finding.state
         profile = metadata.profile if metadata is not None and reason is None else None
         return StrategyOption(
-            strategy_id=strategy_id,
+            strategy_id=str(row["strategy_id"]),
             display_name=str(row["display_name"]),
             strategy_version=(
                 str(getattr(strategy_class, "VERSION", row["strategy_version"]))
@@ -767,21 +861,26 @@ class StrategyRepository:
             required_indicators=(
                 metadata.required_indicators
                 if metadata is not None
-                else _registered_declarations(strategy_id, row["required_indicators_json"])
+                else list(
+                    cast(
+                        list[dict[str, object]],
+                        row["required_indicators_json"],
+                    )
+                )
             ),
             min_history=(
                 metadata.min_history if metadata is not None else int(cast(int, row["min_history"]))
             ),
             default_params=(
-                default_params
-                if default_params is not None
+                read.default_params
+                if read.default_params is not None
                 else dict(cast(dict[str, object], row["default_params_json"]))
             ),
-            supported_money_management=modes,
+            supported_money_management=read.modes,
             money_management_availability=_money_management_availability_response(
                 self._money_management_availability
             ),
-            default_money_management=default,
+            default_money_management=read.default,
             is_active=bool(row["is_active"]),
             is_deprecated=bool(row["is_deprecated"]),
             runnable=reason is None,
@@ -789,68 +888,45 @@ class StrategyRepository:
             source="strategy_registry",
         )
 
-    def _code_registry(self) -> StrategyListResponse:
-        options: list[StrategyOption] = []
-        for strategy_id in self._strategy_registry.list():
-            strategy_class = self._strategy_registry.get(strategy_id)
-            metadata: StrategyMetadata | None = None
-            default_params: dict[str, object] = {}
-            modes: list[str] = []
-            default: dict[str, object] = {}
-            declaration_read_failed = False
-            try:
-                metadata = strategy_class.get_metadata()
-                schema = strategy_class.get_parameter_schema()
-                default_params = self._parameter_defaults(schema)
-                modes, default = _money_management_options(metadata.money_management)
-            except (Exception, SystemExit):  # noqa: BLE001 - isolate deployed code per strategy
-                _LOGGER.exception("strategy %s declaration could not be read", strategy_id)
-                metadata = None
-                default_params = {}
-                modes = []
-                default = {}
-                declaration_read_failed = True
-            finding = reconcile_strategy_entry(
-                strategy_id,
-                None,
-                strategy_class,
-                metadata=metadata,
-                declaration_read_failed=declaration_read_failed,
-            )
-            reason = None if finding is None else finding.state
-            profile = metadata.profile if metadata is not None and reason is None else None
-            options.append(
-                StrategyOption(
-                    strategy_id=strategy_id,
-                    display_name=strategy_id.replace("-", " ").title(),
-                    strategy_version=str(getattr(strategy_class, "VERSION", "1.0.0")),
-                    profile_id=profile.id if profile is not None else None,
-                    profile=(
-                        StrategyProfileResponse.model_validate(asdict(profile))
-                        if profile is not None
-                        else None
-                    ),
-                    supported_timeframes=(
-                        list(metadata.supported_timeframes) if metadata is not None else []
-                    ),
-                    required_indicators=(
-                        list(metadata.required_indicators) if metadata is not None else []
-                    ),
-                    min_history=metadata.min_history if metadata is not None else 0,
-                    default_params=default_params,
-                    supported_money_management=modes,
-                    money_management_availability=_money_management_availability_response(
-                        self._money_management_availability
-                    ),
-                    default_money_management=default,
-                    is_active=True,
-                    is_deprecated=False,
-                    runnable=reason is None,
-                    unrunnable_reason=reason,
-                    source="code_registry",
-                )
-            )
-        return StrategyListResponse(data=options)
+    def _code_row(
+        self,
+        strategy_id: str,
+        strategy_class: AdapterClass,
+        read: _DeclarationRead,
+        finding: StrategyReconciliation | None,
+    ) -> StrategyOption:
+        metadata = read.metadata
+        reason = None if finding is None else finding.state
+        profile = metadata.profile if metadata is not None and reason is None else None
+        return StrategyOption(
+            strategy_id=strategy_id,
+            display_name=strategy_id.replace("-", " ").title(),
+            strategy_version=str(getattr(strategy_class, "VERSION", "1.0.0")),
+            profile_id=profile.id if profile is not None else None,
+            profile=(
+                StrategyProfileResponse.model_validate(asdict(profile))
+                if profile is not None
+                else None
+            ),
+            supported_timeframes=(
+                list(metadata.supported_timeframes) if metadata is not None else []
+            ),
+            required_indicators=(
+                list(metadata.required_indicators) if metadata is not None else []
+            ),
+            min_history=metadata.min_history if metadata is not None else 0,
+            default_params=read.default_params if read.default_params is not None else {},
+            supported_money_management=read.modes,
+            money_management_availability=_money_management_availability_response(
+                self._money_management_availability
+            ),
+            default_money_management=read.default,
+            is_active=True,
+            is_deprecated=False,
+            runnable=reason is None,
+            unrunnable_reason=reason,
+            source="code_registry",
+        )
 
     @staticmethod
     def _parameter_defaults(schema: ParameterSchema) -> dict[str, object]:

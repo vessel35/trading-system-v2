@@ -2094,14 +2094,23 @@ def test_signal_generation_passes_the_backtest_history_window_on_the_run_timefra
         return original(self, decision, candle, indicators)
 
     monkeypatch.setattr(SignalGenerationService, "_materialize_decision", materialize)
-    candles = _probe_hours(40)
+    # Closes move by 3 in absolute value every bar and each wick is 1, so the first true
+    # range of a seed is 2 and every later one is 4: the ATR changes from bar to bar, and
+    # the deciding ATR differs from every older warmed ATR.
+    candles = _probe_hours(40, close=lambda index: 100.0 + index + 2.0 * (index % 3))
     entering = _window_strategy(declared, base=_ManualWindowProbeStrategy, ENTER_AT=_hour(36))
     service, _ = _probe_session(entering, {("BTCUSDT", "1h"): candles})
     cycle = service.start(_config(), _hour(36))
     assert cycle.signal is not None and cycle.signal.intent is SignalIntent.ENTER
-    atr = DEFAULT_REGISTRY.get("ATR", {"period": 14}).make_state()
-    atr.seed(candles[21:35])
-    assert volatilities == [atr.update(candles[35])]
+    # The policy's ATR is seeded on indices 21 to 34 and updated once with the decision
+    # bar, index 35. By hand: the seed mean is (2 + 13 * 4) / 14 = 27/7, and one update
+    # with a true range of 4 gives 27/7 + (4 - 27/7) / 14 = 4 - 13/98.
+    seeded, deciding = _hand_wilder_atr(candles[21:36], 14)
+    assert (seeded, deciding) == pytest.approx((27 / 7, 4 - 13 / 98), rel=1e-12)
+    assert seeded != deciding
+    assert len(volatilities) == 1 and isinstance(volatilities[0], float)
+    assert volatilities[0] == pytest.approx(deciding, rel=1e-12)
+    assert volatilities[0] != pytest.approx(seeded, rel=1e-9)
     assert len(_window_of(entering.observed[0])) == 4
 
     legacy = _window_strategy(declared, base=_EmittingWindowProbeStrategy)

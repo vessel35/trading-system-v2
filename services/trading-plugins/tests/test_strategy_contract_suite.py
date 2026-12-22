@@ -1949,16 +1949,44 @@ def _shape_case(series: Mapping[str, object]) -> Case:
 _EMA_9 = {"name": "EMA", "params": {"period": 9}}
 
 
+def _effective_depths(cls: AdapterClass, timeframe: str) -> dict[str, int]:
+    """The largest ``history_depth`` per declared key, 1 when no declaration sets one."""
+    depths: dict[str, int] = {}
+    for item in cls.get_metadata().required_indicators:
+        key = series_key_of(str(item["name"]), _params(item), _declared_timeframe(item, timeframe))
+        depths[key] = max(depths.get(key, 1), cast(int, item.get("history_depth", 1)))
+    return depths
+
+
+def _assert_rows_follow_effective_depth(rows: Mapping[str, tuple[AdapterClass, Case]]) -> None:
+    """Each row in ``rows`` carries, for every declared key, the shape of its effective depth."""
+    for strategy_id in sorted(rows):
+        cls, case = rows[strategy_id]
+        check_declared_series_are_registered(cls, case)
+        for timeframe in case.timeframes:
+            depths = _effective_depths(cls, timeframe)
+            for inputs, _side in case.steps:
+                for key, value in inputs.indicators(cls, timeframe).items():
+                    if depths[key] > 1:
+                        assert isinstance(value, tuple) and len(value) == depths[key], (
+                            f"{strategy_id} {key} must carry a tuple of {depths[key]}"
+                        )
+                    else:
+                        assert not isinstance(value, tuple), (
+                            f"{strategy_id} {key} has depth 1 and must carry one value"
+                        )
+
+
 def test_each_declared_series_has_the_shape_of_its_effective_depth_in_every_case() -> None:
-    values = [
-        value
-        for case in _CASES.values()
-        for inputs, _side in case.steps
-        for value in inputs.series.values()
-    ]
-    assert len(values) == 44 and not any(isinstance(value, tuple) for value in values)
-    for strategy_id in _CASE_IDS:
-        check_declared_series_are_registered(_cls(strategy_id), _CASES[strategy_id])
+    """Every row follows the effective depth its strategy declares today.
+
+    No row is pinned to a count of values or to one value per key: a deployed strategy that
+    adopts a window changes its declaration and its row together, and both are judged only
+    against each other.
+    """
+    _assert_rows_follow_effective_depth(
+        {strategy_id: (_cls(strategy_id), _CASES[strategy_id]) for strategy_id in _CASES}
+    )
 
     def outcome(cls: AdapterClass, value: object) -> str:
         try:
@@ -1998,6 +2026,115 @@ def test_each_declared_series_has_the_shape_of_its_effective_depth_in_every_case
 
     with pytest.raises(AssertionError, match="the scenario must carry exactly the declared series"):
         check_declared_series_are_registered(three, _shape_case({}))
+
+
+def test_a_new_row_with_a_window_passes_the_effective_depth_check() -> None:
+    """A row that declares a window carries a tuple; the check accepts it and only it.
+
+    The table is this test's own: no deployed strategy or row is read or changed.
+    """
+    windowed = _declaring_fault([{**_EMA_9, "history_depth": 3}])
+    _assert_rows_follow_effective_depth(
+        {"fault-fixture": (windowed, _shape_case({"ema:period=9": (98.0, 99.0, 100.0)}))}
+    )
+
+    with pytest.raises(AssertionError, match="effective history_depth 3 but the input carries"):
+        _assert_rows_follow_effective_depth(
+            {"fault-fixture": (windowed, _shape_case({"ema:period=9": (99.0, 100.0)}))}
+        )
+
+
+_EMA_9_KEY = "ema:period=9"
+_EARLIER_EMA = 99.5
+
+
+class _WindowedFault(_FaultBase):
+    """The next version of ``_FaultBase``: its EMA 9 is declared with ``history_depth`` 2.
+
+    The judgement reads the newest value of the window, so every decision equals the one
+    ``_FaultBase`` makes on the same deciding bar.
+    """
+
+    @classmethod
+    def get_metadata(cls) -> StrategyMetadata:
+        metadata = _fault_metadata()
+        metadata.required_indicators = [{**_EMA_9, "history_depth": 2}]
+        return metadata
+
+    def analyze(
+        self,
+        market_data: dict[str, object],
+        current_position: Position | None,
+    ) -> DecisionIntent | TradingSignal | None:
+        indicators = market_data["indicators"]
+        timeframe = market_data["timeframe"]
+        assert isinstance(indicators, Mapping) and isinstance(timeframe, str)
+        key = series_key_of("EMA", {"period": 9}, timeframe)
+        window = indicators[key]
+        if not (isinstance(window, tuple) and len(window) == 2):
+            raise ValueError(f"the EMA window arrived as {window!r}")
+        return super().analyze({**market_data, "indicators": {key: window[-1]}}, current_position)
+
+
+def _windowed(inputs: Inputs) -> Inputs:
+    """The same step with its EMA value as the window (an earlier value, that value)."""
+    return Inputs(
+        bars=inputs.bars,
+        series={**inputs.series, _EMA_9_KEY: (_EARLIER_EMA, inputs.series[_EMA_9_KEY])},
+    )
+
+
+def _windowed_direction(direction: Direction | None) -> Direction | None:
+    if direction is None:
+        return None
+    return Direction(
+        direction.action, entry=_windowed(direction.entry), exit=_windowed(direction.exit)
+    )
+
+
+_WINDOWED_FAULT_CASE = Case(
+    strategy_id=_FAULT_CASE.strategy_id,
+    params=_FAULT_CASE.params,
+    timeframes=_FAULT_CASE.timeframes,
+    market_type=_FAULT_CASE.market_type,
+    supported=_FAULT_CASE.supported,
+    default=_FAULT_CASE.default,
+    signal_exit=_FAULT_CASE.signal_exit,
+    long=_windowed_direction(_FAULT_CASE.long),
+    short=_windowed_direction(_FAULT_CASE.short),
+)
+
+
+def test_an_existing_strategy_that_adopts_a_window_passes_every_value_check() -> None:
+    """An existing strategy may adopt a window; no check pins it to one value per key.
+
+    ``_FaultBase`` with ``_FAULT_CASE`` stands for the existing strategy and its row, and
+    ``_WindowedFault`` with ``_WINDOWED_FAULT_CASE`` for its next version. Every check that
+    reads series values runs on the windowed pair directly; the deployed strategies, their
+    rows, and the discovery table are neither read nor changed. Two checks are not called:
+    the one comparing discovery with the row table reads only deployed names, and the static
+    import check reads module source, which for a test-only class is this test file.
+    """
+    windowed, row = cast(AdapterClass, _WindowedFault), _WINDOWED_FAULT_CASE
+    existing = _replay(cast(AdapterClass, _FaultBase), _FAULT_CASE, "1h")
+
+    _assert_rows_follow_effective_depth({"fault-fixture": (windowed, row)})
+    check_signatures(windowed, row)
+    check_declared_series_are_registered(windowed, row)
+    check_policy_declaration(windowed, row)
+    for timeframe in row.timeframes:
+        check_determinism(windowed, row, timeframe)
+        check_config_immutability(windowed, row, timeframe)
+        check_policy_independence(windowed, row, timeframe)
+        check_time_integrity_defensive(windowed, row, timeframe)
+        check_declared_versus_accessed(windowed, row, timeframe)
+        check_entry_and_exit_correspondence(windowed, row, timeframe)
+        check_runtime_dependencies(windowed, row, timeframe)
+    assert _replay(windowed, row, "1h") == existing
+
+    # The existing row, one value per bar, no longer fits the windowed declaration.
+    with pytest.raises(AssertionError, match="effective history_depth 2 but the input carries"):
+        _assert_rows_follow_effective_depth({"fault-fixture": (windowed, _FAULT_CASE)})
 
 
 _ATR_14 = {"name": "ATR", "params": {"period": 14}}

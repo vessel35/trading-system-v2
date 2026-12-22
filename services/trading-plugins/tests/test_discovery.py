@@ -13,12 +13,13 @@ from types import ModuleType
 import core_lib.money_management as money_management
 import pytest
 import trading_plugins
+from core_lib.identifiers import is_plugin_identifier
 from core_lib.money_management import (
     MoneyManagementFactory,
     money_management_modes,
     policy_settings,
 )
-from core_lib.strategy import StrategyDecisionContract
+from core_lib.strategy import InProcessStrategyRegistry, StrategyDecisionContract
 from trading_plugins import discovery
 from trading_plugins.money_management.manual import ManualMoneyManagement
 
@@ -427,3 +428,114 @@ def test_an_id_that_is_not_kebab_case_is_a_discovery_fault(plugin_dir: ModuleTyp
     assert [fault.module for fault in policy_faults] == [f"{plugin_dir.__name__}.upper_mode"]
     assert "not kebab-case" in policy_faults[0].reason
     assert "'Upper-Mode'" in policy_faults[0].reason
+
+
+# --- issue #66: a STRATEGY_ID that is a str subclass ------------------------------------------
+
+_ID_CLASS_SOURCE = """
+    from typing import ClassVar
+
+    CALLS: dict[str, int] = {{}}
+
+
+    class _IdExit(SystemExit):
+        pass
+
+
+    def _raising(name):
+        def method(self, *args, **kwargs):
+            CALLS[name] = CALLS.get(name, 0) + 1
+            raise _IdExit(name)
+
+        return method
+
+
+    class {id_class}(str):
+        pass
+
+
+    for _name in {methods!r}:
+        setattr({id_class}, _name, _raising(_name))
+"""
+
+_ID_CLASS_METHODS: dict[str, tuple[str, ...]] = {
+    "FaultyId": (
+        "__eq__",
+        "__ne__",
+        "__lt__",
+        "__le__",
+        "__gt__",
+        "__ge__",
+        "__hash__",
+        "__str__",
+        "__repr__",
+        "__format__",
+        "__len__",
+        "__bool__",
+        "replace",
+        "title",
+    ),
+    "OrderingId": ("__lt__", "__le__", "__gt__", "__ge__"),
+    "HashingId": ("__hash__",),
+}
+
+
+def _strategy_source_with_id_class(id_class: str, strategy_id: str, class_name: str) -> str:
+    """A strategy module whose ``STRATEGY_ID`` is ``strategy_id`` as an instance of ``id_class``.
+
+    Each method the id class overrides counts its calls in the module's ``CALLS`` and raises
+    a ``SystemExit`` subclass.
+    """
+    head = _ID_CLASS_SOURCE.format(id_class=id_class, methods=_ID_CLASS_METHODS[id_class])
+    body = _STRATEGY_BODY.format(class_name=class_name, strategy_id=strategy_id).replace(
+        f'STRATEGY_ID: ClassVar[str] = "{strategy_id}"',
+        f'STRATEGY_ID: ClassVar[str] = {id_class}("{strategy_id}")',
+    )
+    return head + body
+
+
+@pytest.mark.parametrize("id_class", ["FaultyId", "OrderingId"])
+def test_a_strategy_id_that_is_a_str_subclass_is_registered_as_a_plain_str(
+    plugin_dir: ModuleType, id_class: str
+) -> None:
+    _write(plugin_dir, "faulty", _strategy_source_with_id_class(id_class, "faulty-id", "Faulty"))
+    module = importlib.import_module(f"{plugin_dir.__name__}.faulty")
+
+    found, faults = discovery.discover_strategies(plugin_dir)
+
+    assert faults == ()
+    [key] = list(found)
+    assert key == "faulty-id"
+    assert type(key) is str
+    registry = InProcessStrategyRegistry()
+    for strategy_id, adaptee_class in found.items():
+        registry.register(strategy_id, adaptee_class)
+    assert registry.list() == ["faulty-id"]
+    assert module.CALLS == {}
+
+
+def test_a_strategy_id_whose_hash_raises_is_registered_as_a_plain_str(
+    plugin_dir: ModuleType,
+) -> None:
+    _write(
+        plugin_dir, "hashing", _strategy_source_with_id_class("HashingId", "hashing-id", "Hashing")
+    )
+    module = importlib.import_module(f"{plugin_dir.__name__}.hashing")
+    strategy_id = vars(module.Hashing)["STRATEGY_ID"]
+    # The truth test and the kebab-case check do not hash the id.
+    assert (not strategy_id) is False
+    assert is_plugin_identifier(strategy_id) is True
+    assert module.CALLS == {}
+
+    found, faults = discovery.discover_strategies(plugin_dir)
+
+    assert faults == ()
+    [key] = list(found)
+    assert key == "hashing-id"
+    assert type(key) is str
+    registry = InProcessStrategyRegistry()
+    for registered_id, adaptee_class in found.items():
+        registry.register(registered_id, adaptee_class)
+    assert registry.list() == ["hashing-id"]
+    assert registry.get("hashing-id") is module.Hashing
+    assert module.CALLS == {}

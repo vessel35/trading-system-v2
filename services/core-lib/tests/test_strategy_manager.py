@@ -1,8 +1,9 @@
 """Verify fake-Adaptee registration, creation sequence, and lifecycle."""
 
-from collections.abc import Mapping, Sequence
+import logging
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, cast
 
 import core_lib.strategy.manager as strategy_manager_module
 import core_lib.strategy.reconciliation as strategy_reconciliation_module
@@ -845,3 +846,170 @@ def test_a_malformed_declared_depth_is_a_declaration_mismatch() -> None:
     assert [finding.state for finding in manager.reconcile_catalog()] == [
         StrategyReconciliationState.DECLARATION_MISMATCH
     ]
+
+
+class BrokenErrorText(SystemExit):
+    """A ``SystemExit`` whose text, representation, and formatting raise another of itself."""
+
+    calls: ClassVar[dict[str, int]] = {"__str__": 0, "__repr__": 0, "__format__": 0}
+
+    def __str__(self) -> str:
+        BrokenErrorText.calls["__str__"] += 1
+        raise BrokenErrorText()
+
+    def __repr__(self) -> str:
+        BrokenErrorText.calls["__repr__"] += 1
+        raise BrokenErrorText()
+
+    def __format__(self, format_spec: str) -> str:
+        BrokenErrorText.calls["__format__"] += 1
+        raise BrokenErrorText()
+
+
+class RaisingDepth(int):
+    """A depth that passes the type check and raises while its bounds are compared."""
+
+    raised: ClassVar[Callable[[], BaseException]] = BrokenErrorText
+
+    def __ge__(self, other: object) -> bool:
+        del other
+        raise type(self).raised()
+
+
+class _UnprintableTen(int):
+    """A parameter value that compares as 10 and raises when the mismatch text is built."""
+
+    def __repr__(self) -> str:
+        raise BrokenErrorText()
+
+
+class _LoudText(str):
+    """Text whose formatting exits: an f-string that formats it raises ``SystemExit``."""
+
+    def __format__(self, format_spec: str) -> str:
+        raise SystemExit("formatted the error text")
+
+
+class _LoudTextError(Exception):
+    def __str__(self) -> str:
+        return _LoudText("the error text, as a str subclass")
+
+
+class _LoudTextDepth(RaisingDepth):
+    raised: ClassVar[Callable[[], BaseException]] = _LoudTextError
+
+
+class _NameExit(SystemExit):
+    pass
+
+
+class BrokenName(str):
+    """A class name whose text, representation, and formatting raise ``SystemExit``."""
+
+    calls: ClassVar[dict[str, int]] = {"__str__": 0, "__repr__": 0, "__format__": 0}
+
+    def __str__(self) -> str:
+        BrokenName.calls["__str__"] += 1
+        raise _NameExit()
+
+    def __repr__(self) -> str:
+        BrokenName.calls["__repr__"] += 1
+        raise _NameExit()
+
+    def __format__(self, format_spec: str) -> str:
+        BrokenName.calls["__format__"] += 1
+        raise _NameExit()
+
+
+def _exits_on_str(self: BaseException) -> str:
+    del self
+    raise _NameExit()
+
+
+_BrokenNameError: type[SystemExit] = type(
+    BrokenName("BrokenNameError"), (SystemExit,), {"__str__": _exits_on_str}
+)
+
+
+class _BrokenNameDepth(RaisingDepth):
+    raised: ClassVar[Callable[[], BaseException]] = _BrokenNameError
+
+
+def _reset_counts() -> None:
+    for counts in (BrokenErrorText.calls, BrokenName.calls):
+        for name in counts:
+            counts[name] = 0
+
+
+def _depth_row(registered: object) -> dict[str, object]:
+    return {"strategy_id": "depth-fixture", "required_indicators_json": registered}
+
+
+def test_a_declaration_error_whose_text_raises_system_exit_is_a_mismatch(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING, logger=strategy_reconciliation_module.__name__)
+    malformed = "Adaptee required_indicators are malformed: BrokenErrorText"
+
+    code = [{**_EMA, "history_depth": RaisingDepth(4)}]
+    row = [{**_EMA, "history_depth": 4}]
+    metadata = _declaring(code).get_metadata()
+    _reset_counts()
+    caplog.clear()
+    message = strategy_reconciliation_module.catalog_declaration_mismatch(_depth_row(row), metadata)
+    assert message == malformed
+    assert BrokenErrorText.calls == {"__str__": 1, "__repr__": 0, "__format__": 0}
+    [record] = caplog.records
+    assert record.levelno == logging.WARNING and record.exc_info is None
+    assert "depth-fixture" in record.getMessage() and "BrokenErrorText" in record.getMessage()
+    manager = _depth_manager(code, row)
+    with pytest.raises(ValueError, match=malformed):
+        _create(manager)
+    assert [finding.state for finding in manager.reconcile_catalog()] == [
+        StrategyReconciliationState.DECLARATION_MISMATCH
+    ]
+
+    # The comparison finds a mismatch and building its text raises: the outer boundary.
+    unprintable = [{"name": "EMA", "params": {"period": _UnprintableTen(10)}}]
+    metadata = _declaring(unprintable).get_metadata()
+    _reset_counts()
+    caplog.clear()
+    message = strategy_reconciliation_module.catalog_declaration_mismatch(
+        _depth_row([_EMA]), metadata
+    )
+    compared = "catalog and Adaptee declarations cannot be compared: BrokenErrorText"
+    assert message == compared
+    assert BrokenErrorText.calls == {"__str__": 1, "__repr__": 0, "__format__": 0}
+    [record] = caplog.records
+    assert record.exc_info is None and "BrokenErrorText" in record.getMessage()
+    with pytest.raises(ValueError, match=compared):
+        _create(_depth_manager(unprintable, [_EMA]))
+
+    # An error text that is a str subclass is returned as a plain str.
+    loud = _declaring([{**_EMA, "history_depth": _LoudTextDepth(4)}]).get_metadata()
+    message = strategy_reconciliation_module.catalog_declaration_mismatch(_depth_row(row), loud)
+    assert message == (
+        "Adaptee required_indicators are malformed: the error text, as a str subclass"
+    )
+    assert type(message) is str
+
+    # An exception class whose name is a str subclass is named as a plain str.
+    assert type(_BrokenNameError.__name__) is BrokenName
+    assert type(_BrokenNameError.__qualname__) is BrokenName
+    named = [{**_EMA, "history_depth": _BrokenNameDepth(4)}]
+    metadata = _declaring(named).get_metadata()
+    _reset_counts()
+    caplog.clear()
+    message = strategy_reconciliation_module.catalog_declaration_mismatch(_depth_row(row), metadata)
+    assert message == "Adaptee required_indicators are malformed: BrokenNameError"
+    assert type(message) is str
+    [record] = caplog.records
+    assert record.getMessage()  # formatted, as the capturing handler already did
+    assert record.args is not None
+    assert all(type(argument) is str for argument in cast(tuple[object, ...], record.args))
+    assert BrokenName.calls == {"__str__": 0, "__repr__": 0, "__format__": 0}
+    with pytest.raises(
+        ValueError, match="Adaptee required_indicators are malformed: BrokenNameError"
+    ):
+        _create(_depth_manager(named, row))
+    assert BrokenName.calls == {"__str__": 0, "__repr__": 0, "__format__": 0}
