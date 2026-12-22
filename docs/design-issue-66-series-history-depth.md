@@ -156,6 +156,14 @@
   `history_depth: 1`을 적은 경우를 포함해 값 하나이고, 2 이상은 그 길이의 tuple이다. 이 확인은 경우의 행과, 정책
   자리값을 더한 뒤 `analyze`가 실제로 받는 입력 둘 다에서 한다. 공통 검사는 정책의 자리값을 전략이 선언하지 않은
   key에만 더하므로, 전략과 정책이 함께 선언한 key는 모든 mode에서 경우의 값(유효 깊이의 모양)을 지킨다.
+- web-api의 전략 목록은 전략 하나의 행마다 경계 하나를 두어, registry 조회와 행을 만드는 네 단계에서 빠져나온
+  `Exception`과 `SystemExit`을 그 전략의 최소 행으로 가둔다. 선언 읽기의 실패는 main과 같은 행이다(작업 세션의 해석,
+  2026-12-22 관리자 확인, 2.1절). 경계와 `_malformed`의 log는 실패한 예외를 다시 평가하지 않고, 예외 클래스 이름도 기본
+  `str`로 바꿔 적는다. trading-plugins의 `discover_strategies`는 `str`인 전략 id를 기본 `str`로 바꿔 내므로 discovery의
+  검사와 목록의 id 정렬이 전략 코드를 부르지 않는다(2.1절).
+- turtle 자금관리의 일간 N이 선언한 depth에 따라 달라질 수 있다는 것을 이 설계, 규범 문서, 두 skill에 같은 뜻의
+  문장으로 적는다. turtle에는 이 이슈에서 새 type, 호출 흐름, 결정이 없으므로 코드, 다이어그램, 시험을 더하지
+  않는다(2.6절).
 - 능력 목록, 규범 문서, 두 skill, DB 설계 문서의 `is_warmup` 설명을 맞춘다.
 
 ### 0.4 하지 않는 것
@@ -171,8 +179,12 @@
 - 일곱째 입력 key를 더하지 않는다(`run.strategy_inputs`의 값과 세 서비스의 여섯 key 시험이 그대로다).
 - 전략용 상태 저장소를 만들지 않는다.
 - Evidence 스키마, `EVIDENCE_SCHEMA_VERSION`, core-lib(0.2.0)과 backtest-service(1.5.0)의 판을 바꾸지 않는다.
-- `/api/v1/strategies` 응답, web-api 모델과 코드, `apps/web`의 코드와 생성된 schema를 바꾸지 않으며
-  `npm run generate:api`를 돌리지 않는다(2.12절).
+- `/api/v1/strategies` 응답 모델과 사유 값, web-api 모델(`web_api/models.py`), `apps/web`의 코드와 생성된 schema를
+  바꾸지 않으며 `npm run generate:api`를 돌리지 않는다(2.12절). web-api에서 바뀌는 것은 `web_api/repository.py`의
+  목록 행 경계(2.1절) 하나다. 그 경계를 위해 trading-plugins의 `discovery.py`에서 `discover_strategies`의 한 줄이
+  바뀌고, `discover_money_management`와 core-lib의 `InProcessStrategyRegistry`는 바뀌지 않는다.
+- `StrategyMetadata`의 검사(`core_lib/strategy/base.py` 125–129행)를 강화하지 않는다. 그 검사가 받는 잘못된
+  선언(`supported_timeframes=[3]`, `min_history=1.5`)은 목록의 행 경계가 그 전략 하나로 가둔다(2.1절).
 - `synthetic_dry_run.py`를 바꾸지 않는다.
 - 공통 검사가 같은 series를 여러 timeframe으로 선언할 때 bare key로 겹쳐 세는 기존 동작은 고치지 않는다.
 - `docs/fullspec` 아래의 지난 설계 기록은 고치지 않는다. 예외는 DB 설계 문서의 `is_warmup` 설명 한 행이다.
@@ -247,7 +259,8 @@
 | 같은 series의 여러 선언 | 같은 `identifier`와 해석된 `timeframe`을 가진 선언(전략과 정책이 같은 ATR을 선언하는 경우 등)은 가장 큰 D로 합친다. 같은 series라도 timeframe이 다르면 따로 둔다 | 정책이 같은 series를 D 1로 요구해도 전략의 창이 줄면 안 된다. 전략이 두 번 선언해 서로 다른 D를 적었다면 긴 쪽을 받고 짧은 쪽은 tuple을 잘라 읽으면 된다 |
 | 실행 설정 | `RunConfig.explicit_indicators`의 항목과 `resolve_series_specs`의 `explicit` 인자 항목은 `history_depth` key를 가질 수 없다. 값이 1이어도 거부한다 | D는 전략이 값을 어떤 모양으로 읽는지를 정한다. 실행 설정이 D를 정하면 전략이 기대하지 않은 tuple을 받아 판단 코드가 깨진다. 실행 설정은 어떤 series를 계산할지만 고른다. `RunConfig`의 정규화는 모르는 key를 버리므로 명시적으로 거부해야 말없이 사라지지 않는다 |
 | 실행이 계산하지 않는 선언 | D 2 이상인 선언의 `(identifier, timeframe)`가 mode가 고른 목록에 없으면 실행 전에 거부한다. `all` mode에서 다른 timeframe의 지표에 D 2 이상을 적은 경우와 `explicit` mode의 목록이 그 series를 빠뜨린 경우가 여기에 걸린다 | `all`은 지표를 실행 timeframe으로만 만들므로, 받아들이면 전략이 선언한 창의 key가 입력에 없다. 지금 depth 1에서는 같은 경우 전략의 `series()`가 `KeyError`를 내지만, 창은 전략이 읽기 전에 막는 편이 원인을 바로 알린다 |
-| 등록 행 비교 | `(name, params, 선언 timeframe)`마다 유효한 D(같은 identity의 최댓값, 없으면 1)를 비교한다. identity는 지금처럼 list에 모으고 `==`로 찾으며 hash하지 않는다. 등록 행이나 코드 선언의 형식이 틀리면 예외 대신 불일치 문구를 돌려준다 | 실행은 같은 series의 여러 선언을 최댓값으로 합치므로, `[3, 5]`와 `[5]`는 같은 실행을 낸다. 등록 행은 실행을 설명하는 기록이므로 같은 실행을 같게 본다. params 값을 hash하면 `{"period": [9]}`처럼 지금 일치하고 `all` mode로 실행되는 선언이 `TypeError`를 거쳐 "malformed"가 되므로, 비교 방식은 바꾸지 않고 D만 더한다. 형식이 틀린 한 행이 `/api/v1/strategies` 목록 전체를 실패시키면 안 된다 |
+| 등록 행 비교 | `(name, params, 선언 timeframe)`마다 유효한 D(같은 identity의 최댓값, 없으면 1)를 비교한다. identity는 지금처럼 list에 모으고 `==`로 찾으며 hash하지 않는다. 등록 행이나 코드 선언의 형식이 틀리면 예외 대신 불일치 문구를 돌려준다 | 실행은 같은 series의 여러 선언을 최댓값으로 합치므로, `[3, 5]`와 `[5]`는 같은 실행을 낸다. 등록 행은 실행을 설명하는 기록이므로 같은 실행을 같게 본다. params 값을 hash하면 `{"period": [9]}`처럼 지금 일치하고 `all` mode로 실행되는 선언이 `TypeError`를 거쳐 "malformed"가 되므로, 비교 방식은 바꾸지 않고 D만 더한다. 형식이 틀린 한 행이 `/api/v1/strategies` 목록 전체를 실패시키면 안 된다. "형식이 틀림"은 두 선언을 읽거나 비교하거나 불일치 문구를 만드는 동안 일어난 모든 `Exception`과 `SystemExit`이다 |
+| 목록의 행 경계 | `StrategyRepository.list`의 두 경로(`_database_option`, `_code_option`)는 전략 하나의 행을 만드는 일(registry 조회와 네 단계: 선언 읽기, 대조, 응답 행 만들기, 순수 JSON 값으로 바꾸기)을 그 전략의 경계 하나 안에서 한다. 그 안에서 `Exception`이나 `SystemExit`이 경계까지 빠져나오면 그 전략은 순수 값만으로 만든 최소 행(`runnable` False, `declaration_read_failed`)이 되고, 서버 log에는 id와 예외 클래스 이름(기본 `str`로 바꾼 것)만 남는다. 선언 읽기 안에서 main의 처리기가 잡는 실패(`get_metadata()`, `get_parameter_schema()` 등의 예외)는 빠져나오지 않으므로 그 행은 main과 같다(작업 세션의 해석, 2026-12-22 관리자 확인, 아래 "목록의 행 경계"). 코드 경로의 id는 `trading_plugins/discovery.py`가 기본 `str`로 바꿔 내므로, 경계 밖에서 id를 정렬하는 일도 전략 코드를 부르지 않는다. 다른 행은 그대로다. 새 사유 값은 없다 | 값마다 미리 검사하는 방식은 찾아낸 경우를 하나씩 막을 뿐이었고, 리뷰가 다음 경우(나중 읽기에서 예외를 내는 depth, `__str__`이 실패하는 `SystemExit` 하위 클래스, `StrategyMetadata`가 받는 `[3]`과 `1.5`)를 계속 찾았다. 응답이 실패한 곳은 응답 모델 검증과 JSON 쓰기였으므로, 그 일을 행마다 경계 안에서 미리 끝내면 경계 밖에서는 전략 코드의 값이 다시 평가되지 않는다(2026-12-22 사람의 결정 2, 11.2.2절). registry의 id 목록은 어느 행도 시작하기 전에 정렬되므로 행 경계로는 가둘 수 없고, id가 생기는 곳에서 기본 `str`로 바꾸는 것이 가장 좁은 고침이다 |
 
 ```python
 {"name": "Bollinger Bands", "params": {"period": 20, "multiplier": 2.0}, "history_depth": 4}
@@ -392,23 +405,46 @@ def resolve_series_specs(mode, declared, explicit, indicators, patterns, *, exec
 
 ```python
 # core_lib/strategy/reconciliation.py  (변경)
+_LOGGER = logging.getLogger(__name__)                   # 신규
+
 def catalog_declaration_mismatch(catalog_entry, metadata) -> str | None:
+    try:                                                # 신규: 비교 전체를 감싼다
+        return _declaration_mismatch(catalog_entry, metadata)
+    except (Exception, SystemExit) as error:            # noqa: BLE001 - 전략 하나의 선언을 가둔다
+        return _malformed(catalog_entry, "catalog and Adaptee declarations cannot be compared", error)
+
+def _declaration_mismatch(catalog_entry, metadata) -> str | None:   # 신규 이름, 본문은 지금 함수
     ...                                                 # min_history, supported_timeframes 비교는 지금 그대로
     registered_indicators = catalog_entry.get("required_indicators_json")
     if registered_indicators is None:
         return None
     try:
         registered = _indicator_identities(cast(Sequence[Mapping[str, object]], registered_indicators))
-    except (TypeError, ValueError) as error:
-        return f"catalog required_indicators are malformed: {error}"
+    except (Exception, SystemExit) as error:            # 변경: (TypeError, ValueError)에서
+        return _malformed(catalog_entry, "catalog required_indicators are malformed", error)
     try:
         declared = _indicator_identities(metadata.required_indicators)
-    except (TypeError, ValueError) as error:
-        return f"Adaptee required_indicators are malformed: {error}"
-    if registered != declared:
-        return ("catalog required_indicators do not match the Adaptee: "
-                f"{registered_indicators!r} != {list(metadata.required_indicators)!r}")   # 지금 문구
-    return None
+        matches = registered == declared                # 변경: 비교도 같은 try 안
+    except (Exception, SystemExit) as error:
+        return _malformed(catalog_entry, "Adaptee required_indicators are malformed", error)
+    if matches:
+        return None
+    return ("catalog required_indicators do not match the Adaptee: "
+            f"{registered_indicators!r} != {list(metadata.required_indicators)!r}")       # 지금 문구
+
+def _malformed(catalog_entry, problem: str, error: BaseException) -> str:   # 신규
+    _LOGGER.warning("strategy %s: %s (%s); it is a declaration mismatch",
+                    catalog_entry.get("strategy_id"), problem, _error_class_name(error))   # exc_info를 넘기지 않는다
+    return f"{problem}: {_error_text(error)}"
+
+def _error_text(error: BaseException) -> str:          # 신규. 언제나 정확히 str을 돌려준다
+    try:
+        return str.__str__(str(error))                  # 하위 클래스의 문자열도 기본 str로 바꾼다
+    except (Exception, SystemExit):                     # noqa: BLE001 - SystemExit도 잡는다
+        return _error_class_name(error)                 # 클래스 이름도 기본 str로 바꾼 것
+
+def _error_class_name(error: BaseException) -> str:    # 신규
+    return str.__str__(type(error).__name__)            # 이름이 str 하위 클래스여도 재정의된 method를 부르지 않는다
 
 def _indicator_identities(requirements) -> tuple[tuple[str, tuple[tuple[str, object], ...], str, int], ...]:
     identities: list[tuple[str, tuple[tuple[str, object], ...], str]] = []   # 기존: list, hash하지 않는다
@@ -444,6 +480,218 @@ if "history_depth" in item:
 실패하므로 일치하는 등록이 아니었고, 바뀐 뒤에는 "malformed" 불일치가 된다. 지금 일치하는 등록(list 값을 가진
 params 포함)은 바뀐 뒤에도 일치한다. identity를 hash하지 않기 때문이다.
 `trading_plugins.facts`의 `_canonical_series`는 선언을 그대로 옮기므로 등록 SQL에 `history_depth`가 들어간다.
+
+**`_error_text`가 `SystemExit`도 잡는 이유.** 선언 값은 전략 코드가 정하므로 비교 중에 `SystemExit`의 하위
+클래스가 나고, 그 예외의 `__str__`이 다시 같은 종류의 예외를 낼 수 있다(리뷰가 재현한 경우: `int`의 하위 클래스인
+depth의 `__ge__`가 그런 예외를 낸다). `_error_text`가 `Exception`만 잡으면 문구를 만드는 중에 그 예외가 감싼 처리기까지
+빠져나가 `AdapterManager.create`와 `reconcile_catalog` 밖으로 `SystemExit` 하위 클래스가 나간다. 고친 뒤에는 그 경우도
+"Adaptee required_indicators are malformed: <예외 클래스 이름>" 문구가 되어 `create`는 `ValueError`를, 대조는
+`DECLARATION_MISMATCH`를 낸다. `str(error)`가 `str`의 하위 클래스를 돌려줄 수도 있으므로(`__str__`이 그런 값을 돌려줄
+때) `_error_text`는 그 결과를 `str.__str__`로 기본 `str`로 바꿔 돌려준다. 바꾸지 않으면 `_malformed`의 f-string이 그
+하위 클래스의 `__format__`을 불러, 거기서 난 `SystemExit`이 비교의 처리기 밖으로 나간다(이 저장소의 Python 3.12.16에서
+재현했다). `str.__str__`은 기본 `str`이면 같은 객체를, 하위 클래스면 재정의된 method를 부르지 않고 같은 글자의 기본
+`str`을 돌려준다.
+
+**예외 클래스 이름도 기본 `str`로 바꾸는 이유.** 예외 클래스의 `__name__`도 `str`의 하위 클래스일 수 있다. 보통의
+`type` metaclass로 만든 클래스라도 `type(label, (RuntimeError,), {})`처럼 이름 자리에 `str`의 하위 클래스를 주면
+`__name__`과 `__qualname__`이 그 객체를 그대로 담는다. 그 이름을 log의 `%s`로 넘기면 logging이 메시지를 만들 때 그
+이름의 `__str__`을 부르고, f-string에 넣으면 `__format__`을 부른다. 둘 다 `SystemExit` 하위 클래스를 내면 log 호출과
+문구 만들기 밖으로 나간다(이 저장소의 Python 3.12.16에서 재현했다). 그래서 두 log와 `_error_text`의 대체 값은 이름을
+`_error_class_name(error)`, 곧 `str.__str__(type(error).__name__)`로 쓴다. `type(error)`는 객체의 type을 바로 읽으므로
+`__class__`의 재정의를 거치지 않고, 보통의 `type` metaclass에서 `__name__` 읽기는 클래스에 둔 객체를 돌려줄 뿐이며,
+`str.__str__`은 재정의된 method를 부르지 않는다. 같은 재현에서 이 모양은 이름의 `__str__`, `__repr__`, `__format__`을
+0번 불렀고, `_error_text`는 하위 클래스를 돌려주지 않았다. metaclass가 `__name__` 읽기 자체를 바꾼 클래스는 실수가
+아니라 적대적인 코드이므로 경계의 범위 밖이다(아래 "경계의 범위").
+
+**`_malformed`의 log가 예외 클래스 이름만 남기는 이유.** 실패한 예외를 log의 `exc_info`로 넘기면 logging이 traceback을
+쓰면서 그 예외의 `__str__`을 다시 부르고, `__notes__`도 순회한다. Python 3.12.16에서 확인한 결과, `__str__`이 실패해도
+traceback은 `<exception str() failed>`로 적고 넘어가지만 그 평가는 일어나며, `__notes__`의 순회가 `SystemExit`을 내면
+logging 처리기의 `except Exception`을 지나 log 호출 밖으로 나간다. 그래서 `_malformed`는 `exc_info`를 넘기지 않고
+전략 id, 문제의 문구, `_error_class_name(error)`만 적는다. 실패한 예외를 평가하는 일은 `_error_text`의 `str(error)` 한
+번뿐이고 그것은 처리기 안에 있다. `__str__`이 `SystemExit` 하위 클래스를 내는 예외로 이 저장소의 해석기에서 센
+결과는 다음과 같다. 이 PR의 앞선 구현(커밋하지 않은 판)의 `_malformed`(`exc_info`)와 `_error_text`(`Exception`만 잡음)는 `__str__`을 다섯 번
+부르고 그 예외를 `catalog_declaration_mismatch` 밖으로 내보냈다. 앞선 설계의 모양(`exc_info`, `SystemExit`도 잡는
+`_error_text`)은 빠져나가지 않았지만 `__str__`을 두 번 불렀다. 위의 모양은 `__str__` 한 번, `__repr__`과 `__format__`
+0번이고, 문구 "Adaptee required_indicators are malformed: <예외 클래스 이름>"을 돌려주며 log 기록에 `exc_info`가 없다.
+클래스 이름이 `str`의 하위 클래스여도 그 이름의 method는 0번 불리고, 돌려준 문구와 log 인자는 모두 정확히 `str`이다.
+
+**목록의 행 경계(`web_api/repository.py`, 2026-12-22 사람의 결정 2).**
+
+*경계의 범위.* 전략 모듈은 이 저장소의 코드이고, 경계는 그 코드의 실수를 가두며 적대적인 코드를 가두지 않는다.
+가두는 것은 전략 하나의 클래스를 registry에서 찾고, 선언을 읽고, 대조하고, 응답 행을 만들고, 순수 JSON 값으로
+바꾸는 동안 일어난 모든 `Exception`과 `SystemExit`이다. 가두지 않는 것은 `KeyboardInterrupt`, 요청 취소와 그 밖의 process 제어 신호,
+돌아오지 않는 코드, process 상태를 망가뜨리는 코드다. 이 범위 밖의 경우는 이 설계가 막지 않으며, 리뷰에서도 범위
+밖으로 보고하고 Blocking으로 세지 않는다.
+
+*조회와 네 단계.* 전략 하나의 행은 다음 순서로 만든다. 0은 지금도 하는 일을 경계 안으로 옮긴 것이고, 1과 2와 3은
+지금 코드가 하는 일을 이름 붙인 함수로 나눈 것이다.
+
+0. registry 조회 `self._strategy_registry.get(strategy_id)`: 카탈로그 경로에서는 `KeyError`만 지금처럼 클래스
+   없음(`CATALOG_ONLY`로 가는 길)으로 읽고, 다른 예외는 경계까지 빠져나온다. 코드 경로의 id는 `list()`가 준
+   것이므로 `KeyError`를 포함한 모든 예외가 경계까지 빠져나온다.
+1. 선언 읽기 `_read_declaration(strategy_id, strategy_class)`: 클래스가 있으면 `get_metadata()`,
+   `get_parameter_schema()`, `_parameter_defaults(schema)`, `_money_management_options(metadata.money_management)`을
+   한 번씩 부르고 결과를 `_DeclarationRead`에 담는다. 그 안의 `(Exception, SystemExit)` 처리기와 log 호출
+   (`_LOGGER.exception("strategy %s declaration could not be read", strategy_id)`)은 main의 것을 그대로 옮긴다.
+2. 대조 `reconcile_strategy_entry(...)`: 지금과 같다. 모듈 전역 이름으로 부르므로 그 이름을 바꿔 넣는 기존 시험이
+   그대로 쓰인다.
+3. 응답 행 만들기 `_database_row(row, strategy_class, read, finding)`와 `_code_row(strategy_id, strategy_class, read,
+   finding)`: 지금 `_database_option`과 `_code_registry`가 `StrategyOption(...)`을 만드는 식을 그대로 옮긴다.
+   `VERSION`, `profile`, `required_indicators`를 읽는 일도 여기서 한다.
+4. 순수 값으로 바꾸기 `_plain_option(option)`: `StrategyOption.model_validate_json(option.model_dump_json())`.
+
+`_database_option(row)`과 새 `_code_option(strategy_id)`는 0부터 4까지를 한 `try`로 감싸고
+`except (Exception, SystemExit)`에서 `_unlisted_option(...)`을 돌려준다. `list()`와 `_code_registry()`는 행마다 그
+함수를 불러 결과를 모은다. registry의 id 목록(`self._strategy_registry.list()`)과 DB 행 읽기는 행 하나의 일이
+아니므로 경계 밖이며 지금과 같다. `strategy_id`(카탈로그 경로는 지금처럼 `str(row["strategy_id"])`, 코드 경로는
+인자)와 `source`는 `try`에 들어가기 전에 정하므로 처리기에서 언제나 쓸 수 있다.
+
+*행을 정하는 규칙: 예외가 어디서 잡혔는가.* 행은 예외를 잡은 처리기가 정한다. 규칙은 이 하나이고, 두 경로에 다음처럼
+적용된다.
+
+| 실패 | 잡는 곳 | 코드 경로의 행 | 카탈로그 경로의 행 |
+|---|---|---|---|
+| 선언 읽기의 실패: `get_metadata()`, `get_parameter_schema()`, `_parameter_defaults`, `_money_management_options`가 낸 `Exception`이나 `SystemExit` (작업 세션의 해석, 2026-12-22 관리자 확인: 아래 문단) | 1 안의 main 처리기. `declaration_read_failed=True`로 2, 3, 4가 지금처럼 이어진다 | main과 같다. 카탈로그 행이 없으므로 대조 순서의 첫 사유인 `allowlist_only`, `strategy_version`은 클래스의 `VERSION`, 선언 칸은 빈 값, `display_name`은 id로 만든 이름이다 | main과 같다. identity가 다르면 `identity_mismatch`, 같으면 `declaration_read_failed`이고, 값은 카탈로그 행의 값과 `VERSION`이다 |
+| 경계까지 빠져나온 예외: 0의 조회(카탈로그 경로의 `KeyError`는 빼고), 1의 처리기 자신(그 log 호출이 낸 예외 포함), 2, 3(`VERSION`과 `profile` 읽기 포함), 4 | 행 경계 | 최소 행(`declaration_read_failed`) | 최소 행(`declaration_read_failed`) |
+
+> **작업 세션의 해석, 2026-12-22 관리자 확인.** 이 문단은 사용자의 결정이 아니다. 결정 2의 "안에서 무엇이든
+> 예외를 내면 그 전략은 최소 행이 된다"를 선언 읽기의 실제 실패에 어떻게 적용할지는 작업 세션(worker)이 정했고,
+> 관리자가 2026-12-22에 이 읽기를 확인했다.
+>
+> - **요구를 읽은 방식.** 결정 2의 요구를 "가두기"로 읽는다. registry 조회와 네 단계의 어느 실패든 그 전략의 행은 목록에
+>   남고(`runnable` False), 응답은 HTTP 200이며, 다른 행은 그대로다.
+> - **실제 선언 읽기의 실패는 지금의 갇힌 행을 지킨다.** `get_metadata()`, `get_parameter_schema()`, `_parameter_defaults`,
+>   `_money_management_options`가 낸 `Exception`이나 `SystemExit`은 main의 처리기가 이미 가두고 있고, 그 행은 이미 목록에
+>   남는다. 그래서 그 행은 지금 그대로다. 코드 경로는 `allowlist_only`(`strategy_version`은 클래스의 `VERSION`)이고,
+>   카탈로그 경로는 identity가 다르면 `identity_mismatch`, 같으면 카탈로그 행의 값과 `VERSION`으로 채운
+>   `declaration_read_failed`다. log도 main 그대로 "strategy %s declaration could not be read"와 `exc_info`다.
+> - **최소 행이 되는 것.** 그 처리기가 잡지 않는 실패, 곧 조회(카탈로그 경로의 `KeyError`는 빼고), 처리기 자신의 log
+>   호출이 낸 예외, 대조, 응답 행 만들기, 순수 값으로 바꾸기에서 빠져나온 예외만 최소 행이 된다.
+> - **이렇게 읽은 이유.** main의 시험이 이 행과 log를 고정한다. `test_code_registry_isolates_and_logs_each_declaration_failure`는
+>   두 읽기 실패의 행 전체(`allowlist_only`, `strategy_version` "9.9.9", id로 만든 `display_name`, 빈 선언 칸)와 `exc_info`가
+>   있는 기록을, `test_declaration_errors_and_system_exit_are_isolated_from_other_rows`는 카탈로그 경로의
+>   `declaration_read_failed`와 예외 문구를 담은 `exc_info` 기록을 단언한다. 0.5절은 main의 시험을 고치지 않기로 했다.
+> - **관리자의 확인(2026-12-22).** 관리자는 이 읽기를 확인했다. main의 처리기가 이미 가두는 실제 선언 읽기의 실패는
+>   main의 행, log, 사유 순서를 지키고, 그것을 고정하는 main의 시험은 바뀌지 않는다. 최소 행은 행 경계까지 빠져나온
+>   실패에만 쓴다. 결정 2의 뜻은 한 전략의 어떤 실패도 목록 전체를 실패시키지 않고, 그 전략은 실행할 수 없는 행으로
+>   보이며, 다른 행은 그대로라는 것이다. 그래서 실제 선언 읽기의 실패까지 최소 행으로 바꾸는 대안은 택하지 않으며,
+>   0.5절의 "기존 시험은 고치지 않는다"에 예외가 없다.
+
+1의 처리기의 log 호출은 main 그대로 `exc_info`를 남긴다(main의 시험이 `record.exc_info`를 단언한다). 그래서 그 log는
+실패한 예외의 `__str__`을 한 번 평가하고 `__notes__`를 순회한다. `__str__`의 실패는 traceback이
+`<exception str() failed>`로 적고 넘어간다. `__notes__`의 순회가 낸 `Exception`은 logging 처리기가 삼키고, `SystemExit`은
+log 호출 밖으로 나와 1에서 빠져나오므로 경계가 최소 행으로 가둔다. 이것은 main에 이미 있는 log이고,
+다시 평가하지 않는다는 요구는 경계의 처리기와 `_malformed`에 적용한다.
+
+*순수 값으로 바꾸는 규칙.* `model_dump_json()`은 응답이 쓰는 것과 같은 pydantic serializer로 행을 JSON 문자열(`str`)로
+쓰고(`StrategyOption`에는 alias가 없어 FastAPI의 `by_alias=True`와 결과가 같다), `model_validate_json()`은 그 문자열을
+다시 읽어 Python 기본 값(`str`, `int`, `float`, `bool`, `None`, `list`, `dict`)과 그것으로 다시 만든 모델과 enum
+member만 가진 새 `StrategyOption`을 만든다. 응답에 실리는 행은 이 왕복의 결과가 정한다.
+
+- 왕복이 성공하면 응답에는 바꾼 행이 실린다. 경계 밖에서 행이 다시 거치는 검증은 둘이다. 하나는 `list()`가
+  `StrategyListResponse(data=행들)`를 만들 때다. pydantic(2.14.4)은 이미 `StrategyOption`인 행의 필드를 다시 검증하지
+  않고 같은 객체를 쓰지만, model의 after-validator `validate_response_invariants`(`web_api/models.py` 970–978행)는 행마다
+  다시 돈다. 다른 하나는 FastAPI(0.165.0)의 응답 처리다. FastAPI는 `TypeAdapter.validate_python(value,
+  from_attributes=True)`와 `dump_json`을 부른다(`fastapi/routing.py`의 `serialize_response`, `fastapi/_compat/v2.py`).
+  이미 `StrategyListResponse`인 응답은 같은 객체로 돌아오고 after-validator도 다시 돌지 않는다(이 저장소에서 세어
+  확인했다). 다시 도는 after-validator는 왕복 뒤의 기본 값인 `runnable`, `unrunnable_reason`, `profile`, `profile_id`,
+  `profile.id`만 읽고, 같은 검사를 4의 `model_validate_json()`에서 이미 통과했다. 쓰는 값도 모두 기본 값이다. 그래서
+  경계 밖에서 전략 코드의 객체가 평가되지 않는다. 시험은 읽을 때마다 세는 depth 값으로 이것을 확인한다(7절). Python 객체로 보면 tuple은 list가 되고 `str`이나 `int`의 하위 클래스는 기본 `str`과 `int`가 되며,
+  자유 형식 칸(`dict[str, object]`)의 NaN은 `None`이 된다. 이 세 경우에 응답의 JSON 글자는 바꾸지 않았을 때와 같다(이
+  저장소에서 확인했다).
+- 왕복이 실패하면 그 행은 최소 행이다. 응답 모델이 받지 않는 값(`supported_timeframes=[3]`의 `3`, `min_history=1.5`)은
+  3의 `StrategyOption` 생성에서, JSON으로 쓸 수 없는 값(`object()`), UTF-8로 쓸 수 없는 문자열(짝이 없는 surrogate),
+  너무 깊게 중첩된 값은 3이나 4에서 예외를 낸다. 쓰기는 되지만 다시 읽을 수 없는 값도 4에서 실패한다. 예를 들어
+  `envelope_tolerance=float("inf")`인 profile은 `StrategyProfile`과 `StrategyProfileResponse`를 지나고
+  `model_dump_json()`이 `null`로 쓰지만, `model_validate_json()`은 `float` 칸의 `null`을 받지 않는다. 바꾸지 않았다면
+  응답은 `float`로 선언한 칸에 `null`을 실었을 것이다. 이 PR에서는 그 행이 최소 행이 된다(이 저장소에서 확인했다).
+  행은 대조 사유가 없을 때만 profile을 싣는다(main과 같은 식). 그래서 이 실패는 카탈로그 경로의 실행할 수 있는 행에서만
+  생긴다. 코드 경로의 행은 카탈로그 행이 없어 언제나 `allowlist_only`이므로 profile이 `None`이고, 같은 전략도
+  `allowlist_only` 행으로 왕복을 지난다.
+
+*최소 행.* `_unlisted_option(strategy_id, source, row)`는 실패한 객체를 다시 평가하지 않고 다음 값만으로
+`StrategyOption`을 만든다. `strategy_id`는 카탈로그 경로에서는 DB의 text 열을 `str`로 읽은 값, 코드 경로에서는
+registry의 key다. 코드 경로의 key는 `trading_plugins/discovery.py`의 `discover_strategies`가 기본 `str`로 바꾼 값이다
+(아래 "id"). 그래서 두 경로 모두 id는 기본 `str`이고, 그 `replace`와 `title`, log의 `%s`는 전략 코드를 부르지 않는다.
+행의 값은 `row.get(열 이름)`으로 읽는다(행은 DB가 준 dict이고 전략 코드가 아니다).
+`display_name`은 행의 값이 정확히 `str`이면 그 값, 아니면 지금 코드 경로의 식
+(`strategy_id.replace("-", " ").title()`)이다. `strategy_version`은 행의 값이 정확히 `str`이면 그 값, 아니면 `""`다
+(`VERSION`은 읽지 않는다). `is_active`와 `is_deprecated`는 행의 값이 정확히 `bool`이면 그 값, 아니면 `True`와
+`False`다. 나머지는 `profile_id`와 `profile`이 `None`, `supported_timeframes`, `required_indicators`,
+`supported_money_management`, `money_management_availability`가 빈 list, `min_history`가 0, `default_params`와
+`default_money_management`가 빈 dict, `runnable` False, `unrunnable_reason`이 `DECLARATION_READ_FAILED`, `source`가
+그 경로의 값이다. 이 값은 기본 값과 core-lib의 사유 enum member뿐이고 전략 코드에서 온 것이 없으므로 4를 거치지
+않는다.
+
+*경계의 처리기와 실패의 기록.*
+
+```python
+# web_api/repository.py  (신규) _database_option과 _code_option의 처리기
+except (Exception, SystemExit) as error:   # noqa: BLE001 - 전략 하나의 행을 가둔다
+    _LOGGER.error(
+        "strategy %s could not be listed; it is listed as declaration_read_failed (%s)",
+        strategy_id, _error_class_name(error),
+    )
+    return _unlisted_option(strategy_id, source, row)
+
+def _error_class_name(error: BaseException) -> str:    # 신규, 모듈 수준. reconciliation.py의 같은 이름과 같은 한 줄
+    return str.__str__(type(error).__name__)
+```
+
+처리기의 log는 id(기본 `str`)와 예외 클래스 이름(`_error_class_name(error)`, 기본 `str`)만 적는다. `exc_info`를 넘기지
+않고 `_LOGGER.exception`도 쓰지 않으며, `str(error)`, `repr(error)`, 형식화, traceback 쓰기를 하지 않는다. `exc_info`가 있는
+log는 앞의 `_malformed`에서 본 대로 실패한 예외의 `__str__`을 부르고 `__notes__`를 순회하며, 그 순회가 낸
+`SystemExit`은 log 호출 밖으로 나간다(Python 3.12.16에서 확인했다). 그래서 경계의 처리기는 실패한 객체를 다시 평가하지
+않고, 실패한 행의 선언과 값도 다시 읽지 않는다. 대가는 경계가 가둔 실패의 traceback이 log에 남지 않는 것이다. 선언
+읽기의 실패는 1의 처리기가 지금처럼 traceback을 남긴다. 예외 클래스 이름을 `type(error).__name__` 그대로 넘기지 않는
+이유는 앞의 "예외 클래스 이름도 기본 `str`로 바꾸는 이유"와 같다. 보통의 `type` metaclass로 만든 클래스도 이름이 `str`의
+하위 클래스일 수 있고, 그 이름을 `%s`로 넘기면 logging이 그 이름의 `__str__`을 불러 거기서 난 `SystemExit`이 처리기
+밖으로 나가 `_unlisted_option`에 이르지 못한다(이 저장소에서 재현했다). `_error_class_name`은 두 서비스에 같은 한 줄로
+둔다. web-api가 core-lib의 비공개 이름을 가져오지 않게 하고, core-lib에 새 공개 함수를 더하지 않기 위해서다.
+metaclass가 `__name__` 읽기 자체를 바꾼 클래스는 실수가 아니라 적대적인 코드이므로 경계의 범위 밖이다.
+
+*id(`trading_plugins/discovery.py`).* `InProcessStrategyRegistry.list()`는 `sorted(self._adaptees)`로 key를
+정렬하며(`core_lib/strategy/registry.py` 31–33행), 이 일은 어느 행도 시작하기 전에 경계 밖에서 일어난다. 지금
+`discover_strategies`는 `STRATEGY_ID`가 `isinstance(strategy_id, str)`이면 그 객체를 그대로 검사하고 key로 쓴다. 그래서
+`str`의 하위 클래스인 id는 둘 중 한 곳에서 목록 전체를 실패시킨다(둘 다 이 저장소에서 재현했다). `__bool__`이나
+`__hash__`가 예외를 내는 id는 discovery의 검사(`not strategy_id`, `discovery.py` 97행, 그 뒤 `found.get`)에서 그 예외를
+`discover_strategies` 밖으로 낸다. 이것은 hash와 정렬보다 먼저이며, web-api는 시작할 때 registry를 만들지 못한다. 정렬
+비교만 예외를 내는 kebab-case id는 discovery와 등록을 지나고 `list()`의 정렬이 그 비교 method의 예외를 그대로 낸다.
+고침은 discovery가 id를 받아들이는 곳 하나이며, 바꾼 id로 이후의 모든 검사를 하므로 두 경우를 함께 막는다.
+
+```python
+# trading_plugins/discovery.py  (변경) discover_strategies의 후보마다
+strategy_id = vars(candidate).get("STRATEGY_ID")
+if isinstance(strategy_id, str):
+    strategy_id = str.__str__(strategy_id)        # 신규: str의 하위 클래스를 같은 글자의 기본 str로 바꾼다
+if not isinstance(strategy_id, str) or not strategy_id:
+    ...                                           # 이하 지금 그대로(빈 id, kebab-case, 중복 검사와 등록)
+```
+
+`str.__str__`은 기본 `str`이면 같은 객체를 돌려주므로 배포된 전략의 id, 검사, 결함 문구, 등록은 그대로다. 하위
+클래스이면 재정의된 method를 부르지 않고 같은 글자의 기본 `str`을 돌려주므로 전략은 빠지지 않고 같은 id로 등록된다.
+그 뒤로 registry의 key, `list()`의 정렬, `get`, log의 `%s`, 최소 행의 `replace`와 `title`은 기본 `str`만 본다. 이
+범위를 밖으로 둘 근거는 없다. 결정 2의 범위가 가두지 않는 것(`KeyboardInterrupt`, process 제어 신호, 돌아오지 않는
+코드, process 상태를 망가뜨리는 코드)에 들지 않고, 같은 결정이 내장 type의 하위 클래스로 생긴 리뷰의 재현(`int`의
+하위 클래스인 depth의 `__ge__`가 내는 `SystemExit` 하위 클래스)을 고치라고 했기 때문이다. 목록의 경계 안에서 id를 바꾸는 것은 늦다. 정렬이 행보다 먼저이기 때문이다.
+`isinstance`를 속이려고 `__class__`를 바꾼 객체는 적대적인 코드이므로 범위 밖이다.
+자금관리 정책의 mode(`discover_money_management`)도 같은 모양이지만 전략 목록의 행이 아니므로 이 이슈에서 바꾸지
+않는다(10절).
+
+*없애는 것.* 이 경계가 대신하므로 값마다 미리 검사하던 `_REGISTERED_DECLARATIONS`, `_encode_as_the_response`,
+`_registered_declarations`, `_declared_declarations`, `_response_declarations`와, 그 검사가 실패하면 사유를
+`DECLARATION_MISMATCH`로 올리던 두 경로의 분기를 없앤다. 그에 따라 쓰지 않게 되는 `TypeAdapter`와 `JSONResponse`의
+import도 없앤다.
+
+*바뀌는 결과.* 경계가 가둔 행은 사유가 `declaration_read_failed`다. 그래서 카탈로그에만 있는 행의
+`required_indicators_json`이 응답 모델로 바꿀 수 없는 값(예: `[42, ...]`, 짝이 없는 surrogate, 너무 깊은 중첩)을
+가지면, 이 PR의 앞선 구현이 `catalog_only`와 빈 목록으로 보이던 것이 이제 `declaration_read_failed`의 최소 행이
+된다. 대조가 불일치 문구를 내는 경우(형식이 틀린 등록 depth, 값이 다른 depth, 대조 중에 예외를 내는 선언)는 행을
+만들 수 있으면 지금처럼 `declaration_mismatch`다. `StrategyMetadata`가 받는 `supported_timeframes=[3]`과
+`min_history=1.5`는 대조를 지나 3의 `StrategyOption` 생성에서 실패하므로 두 경로 모두 `declaration_read_failed`다.
+`StrategyMetadata`를 바꾸지 않고 경계만으로 HTTP 200과 다른 행의 보존이 성립하는 것은 `TestClient`로 두 경로를
+돌린 읽기 전용 모의 구현으로 확인했다. 선언 읽기의 실패(`get_metadata()`나 `get_parameter_schema()`의 예외)가 내는
+행은 main과 같다(작업 세션의 해석, 2026-12-22 관리자 확인, 위 문단).
 
 ### 2.2 값 모양
 
@@ -688,6 +936,39 @@ paired series를 흐름의 R과 무관하게 맞물린 쌍의 마지막 W개로 
 `service.py` 243–250행) D 1인 paired series의 시드와 값은 D가 R을 키워도 그대로다. 이 변화는 D 2 이상을 선언한
 전략의 실행에만 생긴다. 선언하지 않은 전략은 R이 그대로이므로(위 근거) 값도 그대로다. 같은 일이 지금도 다른
 series를 선언에 더할 때 생긴다. 이 사실은 규범 문서와 skill에 적고(2.11절) 시험으로 고정한다(7절).
+
+**turtle 자금관리의 일간 N(2026-12-22 사람의 결정 1과 그 변경, 11.2.2절과 11.2.3절).** depth의 영향은 같은 흐름의
+series에 그치지 않을 수 있다. turtle 자금관리의 일간 N은 실행이 시작되기 전에 Engine이 읽어 둔 일봉 목록의 처음부터
+계산되고, 선언한 `history_depth`는 그 목록에 실행 시작 전의 일봉이 몇 개 들어가는지를 바꿀 수 있다. 그러므로 선언이
+다른 실행 사이에서는 N이 다를 수 있으며, 같은 N을 가정해서는 안 된다. N의 식과, 판단에 판단 봉 마감 시각까지
+마감된 일봉의 N만 쓰는 규칙은 바뀌지 않는다.
+
+이 문단은 메커니즘을 적을 뿐이며, N이 달라지는 경우를 열거하거나 어떤 조건에서만 달라진다고 한정하지 않는다. 문장의
+각 부분은 다음처럼 코드로 확인했다.
+
+| 문장의 부분 | 근거 |
+|---|---|
+| N은 실행이 시작되기 전에 읽어 둔 일봉 목록의 처음부터 계산된다 | `Engine.run`은 `_load_histories`가 읽은 목록을 `_series_histories`에 두고(`engine.py` 497–498행), 봉을 돌기 전에 `_prepare_money_management_sources`를 부른다(519행, 정의는 2157–2181행). 그 함수는 `_turtle_n_from_daily`(2183–2194행)로 `_series_histories`의 `(종목, "1d")` 목록을 `turtle_n_series`(`core_lib/money_management/policies.py` 95–130행)에 넘긴다. `turtle_n_series`는 목록의 처음 `n_period`개 true range의 평균에서 시작해 Wilder 평활로 이어 간다 |
+| 선언한 depth는 그 목록에 실행 시작 전의 일봉이 몇 개 들어가는지를 바꿀 수 있다 | depth는 그 series의 `required_bars`(W + D − 1, `series_resolution.py` 85–88행)를 늘리고, `_warmups_by_stream`(`engine.py` 1965–1987행)은 흐름마다 그 최댓값을 필요한 봉 수로 둔다. `_warmup_span`(2043–2049행)은 그 수로 읽기 기간을 구하고(`_WARMUP_SPAN_FACTOR`, 215행), `_load_histories`(1989–2015행)는 그 기간에서 정한 하한으로 일봉을 포함한 모든 흐름을 읽을 수 있다 |
+| N의 식과 판단 봉 마감까지 마감된 일봉만 쓰는 규칙은 바뀌지 않는다 | 이 branch는 `core_lib/money_management`와 `trading_plugins/money_management`를 바꾸지 않는다. `git diff main...HEAD`의 `engine.py`에서 `_load_histories`, `_short_warmups`, `_warmup_span`, `_read_histories`, `_prepare_money_management_sources`, `_turtle_n_from_daily`, `_money_management_volatility`(1263–1303행)의 본문은 바뀌지 않았고, 흐름의 필요한 봉 수에 닿는 변경은 `_warmups_by_stream`이 `resolved.min_history` 대신 `resolved.required_bars`를 쓰는 한 줄이다. 판단에 쓰는 N은 `_turtle_n_values` 가운데 마감 시각이 판단 봉의 마감 시각 이하인 마지막 값이다(1297행) |
+| N을 따르는 값 | turtle의 `plan_entry`(`trading_plugins/money_management/turtle.py` 77–128행)는 손절 거리를 N × `stop_n_multiple`로, 수량을 `risk_inputs`(`policies.py` 72–92행)의 위험 예산(equity × `risk_per_trade`) ÷ 손절 거리로 정한다. 그래서 N이 다르면 손절 거리와 수량도 달라질 수 있고(N의 차이가 반올림 아래로 작으면 같을 수도 있다), 손절에서의 계획 손실은 위험 예산 그대로다 |
+
+**main에 이미 있는 의존.** main의 `engine.py`도 같은 구조다(`_WARMUP_SPAN_FACTOR` 206행, 하한을 거는 1967행,
+`_warmup_span` 2008행, `_turtle_n_from_daily` 2148행). 다른 점은 흐름의 필요한 봉 수가 `resolved.min_history`라는
+것뿐이다(1936행). 그래서 main에서도 선언한 series에 따라 읽히는 일봉의 수가 달라질 수 있고, depth는 그 수를 바꿀 수
+있는 길을 하나 더한다. depth를 선언하지 않은 전략(적지 않거나 1로 적은 전략)은 흐름의 필요한 봉 수가 main과 같으므로
+이 이슈로 N이 바뀌지 않는다.
+
+**turtle에는 새 다이어그램과 새 시험이 없다.** 이 이슈는 turtle에 새 type, 호출 흐름, 결정을 더하지 않는다. 그래서
+4절, 5절, 6절에 turtle의 다이어그램이 없고 7절에 turtle의 새 시험이 없다. 읽힌 일봉의 수에 따라 N이 달라질 수 있다는
+것은 식에서 바로 나오므로 시험하지 않는다(11.2.3절). 지켜야 할 성질은 이 branch에 이미 있는 시험이 고정한다(7절의
+"2.6절, turtle의 일간 N" 행).
+
+- N의 식: `services/core-lib/tests/test_money_management.py::test_turtle_n_uses_only_finalized_candle_values_and_wilder_update`
+- 미래 참조 없음: `services/backtest-service/tests/test_strategy_contract_engine_layer.py::test_turtle_sized_from_the_last_daily_bar_closed_by_the_decision`,
+  `services/backtest-service/tests/test_engine_and_harness.py::test_vessel_turtle_uses_only_prior_finalized_daily_n_and_records_plan`
+- depth가 그 흐름의 warm-up을 늘림: `services/backtest-service/tests/test_engine_and_harness.py::test_history_depth_extends_the_warmup_of_its_stream`,
+  `services/core-lib/tests/test_series_resolution.py::test_required_bars_and_preload_updates_follow_the_declared_depth`
 
 ### 2.7 backtest와 signal-service의 일치, 실패한 poll과 rewarm의 복구
 
@@ -1158,7 +1439,9 @@ bars"로 바꾼다. 창을 가진 series는 그 봉들의 처음 부분으로 �
 
 ### 2.11 규범 문서와 skill의 문장
 
-배포된 전략의 기록표 행과 docstring은 고치지 않는다.
+배포된 전략의 기록표 행과 docstring은 고치지 않는다. turtle 자금관리의 일간 N은 규범 문서(4.1절 문단), author-strategy
+skill(3절 표 뒤 문단), verify-strategy skill(3절 끝)에 한 문장씩만 적고, 세 문장은 2.6절의 문단과 같은 뜻이다(11.2.3절).
+규범 문서와 두 skill은 구현 단계에서 이 절의 문장대로 고친다.
 
 **`docs/strategy-authoring-contract.md` 4.1절의 표, `indicators` 행.**
 
@@ -1185,6 +1468,11 @@ bars"로 바꾼다. 창을 가진 series는 그 봉들의 처음 부분으로 �
 > ATR처럼 앞선 값을 이어 가는 series는 시드 길이에 따라 같은 봉의 값이 다르므로, 그 전략의 판단 봉 값과 진입
 > 계획이 `history_depth`를 적지 않았을 때와 다를 수 있다. paired series는 흐름의 warm-up과 무관하게 맞물린 쌍의
 > 마지막 registry warm-up 개수로 시드되므로 바뀌지 않는다. `history_depth`를 적지 않은 전략에는 영향이 없다.
+>
+> **turtle 자금관리의 일간 N은** 실행이 시작되기 전에 backtest가 읽어 둔 일봉 목록의 처음부터 계산되고
+> `history_depth` 선언이 그 목록에 실행 시작 전의 일봉이 몇 개 들어가는지를 바꿀 수 있으므로, 선언이 다른 실행
+> 사이에서 N과 그것을 따르는 손절 거리와 수량이 같다고 가정하지 말아야 하며, N의 식과 판단 봉 마감 시각까지
+> 마감된 일봉의 N만 쓰는 규칙은 그대로다.
 >
 > **signal 생성과 같은 값이 되는 조건.** signal 생성은 실행 timeframe의 series에 backtest와 같은 방식으로 tuple을
 > 만든다. 두 경로의 tuple이 같다고 말할 수 있는 조건은 다음 정의다.
@@ -1215,9 +1503,12 @@ bars"로 바꾼다. 창을 가진 series는 그 봉들의 처음 부분으로 �
 > **다른 timeframe의 series에도 `history_depth`를 적을 수 있으나 backtest에서만 쓸 수 있다.** 그때 이전 봉은 그
 > series 자신의 timeframe에서 이전에 마감된 봉이다. 1시간봉 판단에서 4시간봉 EMA를 `history_depth` 3으로 받으면
 > 판단 시각까지 마감된 마지막 4시간봉과 그 이전 4시간봉 둘의 값이 오고, 4시간봉이 새로 마감되지 않은 1시간봉에서는
-> 직전 판단과 같은 tuple이 온다. 실행 timeframe보다 짧은 timeframe에는 2 이상을 적을 수 없다. signal 생성은
-> 실행 timeframe이 아닌 series의 2 이상을 거부하고, author_check 단계 2도 같은 선언을 `series-history-unsupported`로
-> 거부한다. `indicator_mode`가 `all`이면 다른 timeframe의 지표는 계산되지 않으므로 그 실행도 거부된다.
+> 직전 판단과 같은 tuple이 온다. 실행 timeframe보다 짧은 timeframe에는 2 이상을 적을 수 없다. 그런 선언은 series
+> 해석 단계에서 실패하므로 author_check 단계 2는 이를 `series-unregistered`로 보고한다. signal 생성은 실행
+> timeframe이 아닌 series의 2 이상을 거부한다. author_check 단계 2의 `series-history-unsupported`는 해석에 성공한
+> 선언에만 쓰며, 1시간봉 실행에서 4시간봉 series에 2 이상을 적은 경우처럼 실행 timeframe보다 짧지 않은 다른
+> timeframe의 창이 여기에 걸린다. `indicator_mode`가 `all`이면 다른 timeframe의 지표는 계산되지 않으므로 그 실행도
+> 거부된다.
 
 **4.5절의 식.**
 
@@ -1251,14 +1542,23 @@ bars"로 바꾼다. 창을 가진 series는 그 봉들의 처음 부분으로 �
 > or a break of a band followed by a retest, is expressed by declaring a `history_depth` of 2 or more on each series
 > it reads. The
 > window length is a blank value unless the document bounds how many bars the pattern may take; record it under
-> `빈 값을 정함`. Only a rule that must see further back than the recorded maximum is `능력 부재로 강제됨`. A depth
-> above 1 is refused for a paired series, and on a series of another timeframe author_check refuses it
-> (`series-history-unsupported`) because neither the synthetic dry run nor signal generation can pass that window.
+> `빈 값을 정함`. A rule is `능력 부재로 강제됨` when it needs a window the platform does not pass, which is any of
+> four: one longer than the recorded maximum, one on a paired series (a depth above 1 is refused there), one on a
+> series of another timeframe that is not shorter than the strategy's own, such as a 4h series in a 1h run
+> (author_check refuses it as `series-history-unsupported` because neither the synthetic dry run nor signal
+> generation can pass that window, although a direct backtest can), or one on a series of a timeframe shorter than
+> the strategy's own (the declaration fails resolution, so author_check reports it as `series-unregistered`;
+> `series-history-unsupported` is kept for declarations that resolve).
 > A depth that lengthens its stream's warm-up also seeds the other single-symbol series of that stream, indicators
 > and patterns and a policy's ATR included, from more bars, so those values can move for this strategy; record that
 > when the strategy also reads them. A paired series is still seeded from its last matched bar pairs, as many as its
-> registered warm-up, and does not move. When the strategy's signals are to be compared with a backtest, these are the
-> conditions under which the window is the same: <2.7절 3의 P-EN을 글자 그대로>
+> registered warm-up, and does not move. Under the turtle policy, the daily N is computed from
+> the start of the daily candle list a backtest loads before the run starts, and a `history_depth` can change how many
+> daily candles before the start that list holds, so do not assume the same N, or the same stop distance and quantity
+> that follow it, across runs whose declarations differ; the N formula and the rule that a decision uses only the N of
+> daily candles closed by that decision are unchanged. When the strategy's signals are to be
+> compared with a backtest, these are the conditions under which the window is the same: <2.7절 3의 P-EN을 글자
+> 그대로>
 
 **같은 skill 6절, scaffold 항목 뒤에 더하는 문장.**
 
@@ -1301,9 +1601,18 @@ bars"로 바꾼다. 창을 가진 series는 그 봉들의 처음 부분으로 �
 > `warmup_candles`, and (4) against `period_start`. A run that breaks a
 > condition can pass different values, so a difference there is not by itself a finding against the strategy.
 
+**같은 skill 3절(Evidence arithmetic) 끝에 더하는 문장.**
+
+> Under the turtle policy, the daily N is computed from the start of the daily candle list a backtest loads before the
+> run starts, and a `history_depth` can change how many daily candles before the start that list holds, so do not
+> assume the same N, or the same stop distance and quantity that follow it, across runs whose declarations differ; the
+> N formula and the rule that a decision uses only the N of daily candles closed by that decision are unchanged.
+
 ### 2.12 API와 web
 
-**결정.** web-api와 `apps/web`의 코드는 바꾸지 않고, `npm test`와 `npm run typecheck`는 이 이슈의 QA에 넣지 않는다.
+**결정.** web-api에서는 `web_api/repository.py`의 목록 행 경계(2.1절)만 바꾸고, 응답 모델(`web_api/models.py`), 사유
+값, `apps/web`의 코드는 바꾸지 않는다. `npm test`와 `npm run typecheck`는 이 이슈의 QA에 넣지 않는다. 행 경계는 응답
+모양을 바꾸지 않으므로 생성된 `schema.d.ts`도 그대로 맞다.
 
 **바뀌는 응답과 화면에서 보이는 것.**
 
@@ -1321,8 +1630,10 @@ bars"로 바꾼다. 창을 가진 series는 그 봉들의 처음 부분으로 �
 **그것으로 충분한 이유.** 배포된 전략은 depth를 선언하지 않고, 단계 2를 통과할 수 있는 depth는 실행 timeframe의
 한 종목 series뿐이다. 그 경우 화면에 생기는 것은 판단 봉 행과 시각이 겹치지 않는 preload 점과 실제로 성립한
 패턴의 표식이며, 값은 Evidence에 기록된 그대로다. 다른 timeframe 창의 공백 행은 직접 실행한 backtest에서만 생긴다.
-서버 쪽은 시험으로 확인한다: web-api의 목록 시험이 `history_depth`를 담은 응답과 형식이 틀린 등록 행의 격리를
-확인하고(7절), 지표 snapshot API는 이미 `is_warmup` 조건을 받는다(`web_api/evidence.py` 672–712행). 화면을 바꾸는
+서버 쪽은 시험으로 확인한다: web-api의 목록 시험이 `history_depth`를 담은 응답, 형식이 틀린 등록 행의 격리, 행
+경계의 규칙(registry 조회와 네 단계 어디서든 예외가 빠져나오면 그 행만 최소 행이 되고, 선언 읽기의 처리기가 잡은
+실패는 main의 행 그대로다. 뒤의 것은 작업 세션의 해석이며 2026-12-22에 관리자가 확인했다, 2.1절)을 HTTP 응답으로 확인하고(7절), 지표 snapshot API는 이미 `is_warmup` 조건을
+받는다(`web_api/evidence.py` 672–712행). 화면을 바꾸는
 일(비교 화면의 depth 표시, 그림의 `is_warmup` 거르기)은 하지 않는다. 이유는 11절 "사람의 결정"의 (2)에 있다.
 
 ---
@@ -1477,6 +1788,10 @@ classDiagram
     class core_lib_strategy_reconciliation {
         <<changed>>
         +변경 catalog_declaration_mismatch(catalog_entry, metadata) str or None
+        -신규 _declaration_mismatch(catalog_entry, metadata) str or None
+        -신규 _malformed(catalog_entry, problem: str, error: BaseException) str
+        -신규 _error_text(error: BaseException) str
+        -신규 _error_class_name(error: BaseException) str
         +변경 _indicator_identities(requirements) tuple
         +기존 reconcile_strategy_entry(strategy_id, catalog_entry, adaptee_class, *, metadata, declaration_read_failed) StrategyReconciliation or None
     }
@@ -1562,9 +1877,61 @@ classDiagram
     }
 
     class StrategyRepository {
+        <<changed>>
+        +기존 list() StrategyListResponse
+        -변경 _database_option(row: Mapping[str, object]) StrategyOption
+        -변경 _code_registry() StrategyListResponse
+        -신규 _code_option(strategy_id: str) StrategyOption
+        -신규 _read_declaration(strategy_id: str, strategy_class: AdapterClass or None) _DeclarationRead
+        -신규 _database_row(row, strategy_class, read: _DeclarationRead, finding) StrategyOption
+        -신규 _code_row(strategy_id: str, strategy_class, read: _DeclarationRead, finding) StrategyOption
+        -기존 _parameter_defaults(schema) dict
+    }
+
+    class trading_plugins_discovery {
+        <<changed>>
+        +변경 discover_strategies(package) tuple
+        +기존 build_strategy_registry() InProcessStrategyRegistry
+        +기존 discover_money_management(package) tuple
+    }
+
+    class InProcessStrategyRegistry {
         <<existing>>
-        +list() StrategyListResponse
-        -_database_option(row) StrategyOption
+        +register(strategy_id: str, adaptee_class) None
+        +get(strategy_id: str) AdapterClass
+        +list() list~str~
+    }
+
+    class _DeclarationRead {
+        <<new>>
+        frozen dataclass
+        +metadata: StrategyMetadata or None
+        +default_params: dict or None
+        +modes: list~str~
+        +default: dict
+        +read_failed: bool
+    }
+
+    class web_api_repository {
+        <<changed>>
+        +신규 _plain_option(option: StrategyOption) StrategyOption
+        +신규 _unlisted_option(strategy_id: str, source: str, row: Mapping or None) StrategyOption
+        +신규 _error_class_name(error: BaseException) str
+        +기존 _money_management_options(support) tuple
+        +삭제 _REGISTERED_DECLARATIONS, _encode_as_the_response, _registered_declarations, _declared_declarations, _response_declarations
+    }
+
+    class StrategyOption {
+        <<existing>>
+        +strategy_id: str
+        +supported_timeframes: list~str~
+        +required_indicators: list~dict~
+        +min_history: int
+        +runnable: bool
+        +unrunnable_reason: UnrunnableReason or None
+        +source: Literal
+        +model_dump_json() str
+        +model_validate_json(data) StrategyOption
     }
 
     class BacktestEvidenceSink {
@@ -1582,6 +1949,11 @@ classDiagram
     core_lib_strategy_reconciliation ..> core_lib_series : series_descriptor_parts, series_history_depth
     AdapterManager ..> core_lib_strategy_reconciliation : catalog_declaration_mismatch
     StrategyRepository ..> core_lib_strategy_reconciliation : reconcile_strategy_entry
+    StrategyRepository ..> _DeclarationRead : 만든다
+    StrategyRepository ..> web_api_repository : _plain_option, _unlisted_option, _error_class_name
+    StrategyRepository ..> InProcessStrategyRegistry : list, get
+    trading_plugins_discovery --> InProcessStrategyRegistry : 기본 str id로 register
+    web_api_repository ..> StrategyOption : 만든다
     RunConfig ..> core_lib_series : series_descriptor_parts
     StrategyBase ..> DecisionInputs : 읽는다
     Engine ..> core_lib_series_resolution : resolve_series_specs
@@ -1597,6 +1969,10 @@ classDiagram
     trading_plugins_author_check ..> core_lib_series : series_history_depth
     ScaffoldSpec ..> trading_plugins_author_check : history_window_refusal
     ScaffoldSpec ..> core_lib_series_resolution : series_specs_from_descriptors
+    note for core_lib_strategy_reconciliation "_malformed의 log는 id, 문구, 예외 클래스 이름만 적고 exc_info가 없다. _error_text는 str.__str__(str(error))이고 실패하면 예외 클래스 이름이다. 클래스 이름은 _error_class_name = str.__str__(type(error).__name__)이라 언제나 기본 str이다"
+    note for trading_plugins_discovery "discover_strategies는 STRATEGY_ID를 str.__str__로 기본 str로 바꾼 뒤 지금의 검사를 한다. discover_money_management는 바꾸지 않는다"
+    note for InProcessStrategyRegistry "list()는 sorted(key)이고 목록의 행 경계 밖에서 불린다"
+    note for StrategyRepository "_database_option과 _code_option은 registry 조회와 네 단계를 한 경계로 감싼다. 경계의 처리기 log는 id와 _error_class_name(error)만 적는다. 선언 읽기의 실제 실패는 main의 행이다(작업 세션의 해석, 2026-12-22 관리자 확인)"
 ```
 
 실제 위치: `core_lib_series`는 `services/core-lib/core_lib/series/__init__.py`, `core_lib_candles`는
@@ -1611,7 +1987,11 @@ classDiagram
 `services/signal-service/signal_service/application/service.py`, `SignalPollingRunner`는
 `services/signal-service/signal_service/application/runner.py`, `trading_plugins_author_check`는
 `services/trading-plugins/trading_plugins/author_check.py`, `ScaffoldSpec`과 `trading_plugins_scaffold`는
-`services/trading-plugins/trading_plugins/scaffold.py`, `StrategyRepository`는 `services/web-api/web_api/repository.py`,
+`services/trading-plugins/trading_plugins/scaffold.py`, `trading_plugins_discovery`(모듈 수준 함수)는
+`services/trading-plugins/trading_plugins/discovery.py`, `InProcessStrategyRegistry`는
+`services/core-lib/core_lib/strategy/registry.py`(바뀌지 않는다), `StrategyRepository`, `_DeclarationRead`, `web_api_repository`(모듈
+수준 함수)는 `services/web-api/web_api/repository.py`, `StrategyOption`은 `services/web-api/web_api/models.py`(948–978행,
+바뀌지 않는다),
 `BacktestEvidenceSink`는 `services/backtest-service/backtest_service/adapters/evidence_sink.py`다.
 
 ---
@@ -1936,7 +2316,7 @@ sequenceDiagram
 sequenceDiagram
     autonumber
     participant AM as AdapterManager.create via _validate_declared_history (existing)
-    participant WR as StrategyRepository._database_option via reconcile_strategy_entry (existing)
+    participant WR as StrategyRepository._database_option via reconcile_strategy_entry (changed, 행 경계는 5.8절)
     participant CM as catalog_declaration_mismatch and _indicator_identities (changed)
     participant RC as RunConfig._validate_explicit_indicators (changed)
     participant AC as trading_plugins.author_check.stage_declaration (changed)
@@ -2007,6 +2387,80 @@ sequenceDiagram
         R->>R: 되만들기 실패
     end
     R->>R: 전략이 받은 창과 비교, 출력마다 같거나 둘 다 유한하지 않음
+```
+
+### 5.8 전략 목록의 행 경계 (`StrategyRepository.list`)
+
+두 경로는 행 하나를 만드는 함수만 다르다. 카탈로그 경로는 `_database_option(row)`가 `_database_row`를, 코드 경로는
+`_code_option(strategy_id)`가 `_code_row`를 쓴다. 아래 그림의 `X`는 둘 중 하나다. 코드 경로의 registry는 web-api가
+시작할 때 `build_strategy_registry()`가 `discover_strategies()`의 결과로 만든 것이고, 그 key는 discovery가 기본 `str`로
+바꾼 id다(2.1절).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant DS as trading_plugins.discovery.discover_strategies (changed, 시작할 때)
+    participant API as main.py list_strategies, GET /api/v1/strategies (existing)
+    participant L as StrategyRepository.list / _code_registry (changed)
+    participant B as _database_option(row) 또는 _code_option(strategy_id) (changed, 행 경계)
+    participant REG as InProcessStrategyRegistry (existing)
+    participant RD as StrategyRepository._read_declaration (new)
+    participant RC as reconcile_strategy_entry (existing)
+    participant RB as _database_row 또는 _code_row (new)
+    participant P as _plain_option (new)
+    participant U as _unlisted_option (new)
+    participant LOG as web_api.repository logger (existing)
+
+    DS->>DS: STRATEGY_ID가 str이면 str.__str__로 기본 str로 바꾼 뒤 빈 id(not strategy_id), kebab-case, 중복 검사(found.get) (신규 한 줄, 나머지 기존. 바꾸기 전에는 __bool__이나 __hash__의 예외가 여기서 discovery 밖으로 나감)
+    DS->>REG: register(기본 str id, class) (build_strategy_registry, 기존)
+    API->>L: list()
+    L->>L: strategy_registry 표가 있고 행이 있으면 DB 행, 아니면 REG.list()의 id 목록 (경계 밖, 지금과 같음, key가 기본 str이라 정렬이 전략 코드를 부르지 않음)
+    loop 행 또는 id 하나마다
+        L->>B: 행 또는 id
+        Note over B: strategy_id와 source를 정한 뒤 try 시작, except (Exception, SystemExit)
+        B->>REG: get(strategy_id)
+        alt 카탈로그 경로의 KeyError
+            REG-->>B: 클래스 없음 (기존, CATALOG_ONLY로 가는 길)
+        else 클래스
+            REG-->>B: strategy_class
+        else 카탈로그 경로의 다른 예외, 코드 경로의 모든 예외(KeyError 포함)
+            REG-->>B: 예외가 경계까지 빠져나옴 (아래 최소 행)
+        end
+        B->>RD: strategy_id, strategy_class
+        RD->>RD: get_metadata, get_parameter_schema, _parameter_defaults, _money_management_options를 한 번씩
+        alt 그 읽기가 (Exception, SystemExit)을 냄 (선언 읽기의 실패, main의 처리기가 잡음)
+            RD->>LOG: exception "strategy %s declaration could not be read" (기존, exc_info 있음)
+            alt 그 log 호출이 예외를 냄 (예: __notes__ 순회의 SystemExit)
+                RD-->>B: 예외가 경계까지 빠져나옴 (아래 최소 행)
+            else log 성공
+                RD-->>B: _DeclarationRead(metadata None, read_failed True), 이후는 main과 같은 행 (작업 세션의 해석, 2026-12-22 관리자 확인, 2.1절)
+            end
+        else 성공
+            RD-->>B: _DeclarationRead(metadata, default_params, modes, default, read_failed False)
+        end
+        B->>RC: strategy_id, row 또는 None, strategy_class, metadata, declaration_read_failed
+        RC-->>B: finding 또는 None (catalog_declaration_mismatch가 형식 오류를 불일치 문구로 돌려줌, 코드 경로는 ALLOWLIST_ONLY)
+        B->>RB: row 또는 id, strategy_class, read, finding
+        RB->>RB: StrategyOption(...) 검증, VERSION, profile, required_indicators 읽기
+        RB-->>B: option
+        B->>P: option
+        P->>P: model_dump_json()이 쓴 JSON 문자열(str)을 model_validate_json()으로 다시 읽음
+        P-->>B: 기본 값만 가진 StrategyOption (왕복이 실패하면 예외, 예: 카탈로그 경로의 실행할 수 있는 행에서 inf인 envelope_tolerance가 쓴 null)
+        alt 조회와 네 단계에서 예외가 빠져나오지 않음
+            B-->>L: 그 행 (사유는 대조가 정한 것, 선언 읽기의 실패면 main과 같은 행)
+        else 조회나 어느 단계에서든 (Exception, SystemExit)이 빠져나옴
+            B->>LOG: error "strategy %s could not be listed ..." (문구 전체는 2.1절), 인자는 id와 _error_class_name(error)(둘 다 기본 str), exc_info 없음
+            B->>U: strategy_id, source, row 또는 None
+            U->>U: 행의 값은 type이 정확히 str 또는 bool일 때만 씀, 실패한 객체를 다시 평가하지 않음
+            U-->>B: 최소 행 (runnable False, DECLARATION_READ_FAILED)
+            B-->>L: 최소 행
+        end
+    end
+    L->>L: StrategyListResponse(data=행들) (행의 필드는 다시 검증하지 않고 같은 객체, after-validator validate_response_invariants는 행마다 다시 돌며 기본 값 필드만 읽음)
+    L-->>API: StrategyListResponse
+    API->>API: serialize_response: validate_python(from_attributes=True)는 같은 객체이고 after-validator도 돌지 않음, dump_json은 기본 값만 씀
+    API-->>API: HTTP 200, 다른 행은 경계가 없을 때와 같음
+    Note over API,LOG: KeyboardInterrupt, 요청 취소와 그 밖의 process 제어 신호, 돌아오지 않는 코드, process 상태를 망가뜨리는 코드는 범위 밖
 ```
 
 ---
@@ -2259,7 +2713,21 @@ flowchart TD
     F --> G{"정렬한 두 목록이 같은가"}
     G -- 아니오 --> GX["catalog required_indicators do not match the Adaptee"]
     G -- 예 --> N
+    B -.->|"비교 중 (Exception, SystemExit), 변경"| CX["catalog and Adaptee declarations cannot be compared (신규, 바깥 try)"]
+    GX -.->|"문구를 만드는 중 (Exception, SystemExit), 변경"| CX
+    DX --> LG["_malformed: WARNING log에 id, 문구, _error_class_name(error)만 적음, exc_info 없음 (변경)"]
+    EX --> LG
+    CX --> LG
+    LG --> T{"_error_text: str.__str__(str(error))가 성공하는가 (신규)"}
+    T -- 예 --> TM["problem: 예외 문구(기본 str)"]
+    T -- "아니오, (Exception, SystemExit) 모두 (변경)" --> TN["problem: _error_class_name(error) = str.__str__(type(error).__name__), 기본 str"]
 ```
+
+D와 E의 "읽을 수 있는가"는 `TypeError`와 `ValueError`만이 아니라 읽거나 비교하는 동안의 모든 `Exception`과
+`SystemExit`을 "아니오"로 본다(2.1절의 code block). `_error_text`가 `SystemExit`도 잡고 결과를 기본 `str`로 바꾸는
+것과 `_malformed`의 log가 `exc_info` 없이 예외 클래스 이름만 적는 것은 2026-12-22의 변경이다. 실패한 예외를 평가하는
+것은 T의 `str(error)` 한 번뿐이다. 예외 클래스 이름은 log와 TN 모두 `_error_class_name`으로 기본 `str`로 바꾼 것이므로,
+이름이 `str`의 하위 클래스여도 그 method는 불리지 않고 TM과 TN 어느 쪽이든 돌려주는 문구는 정확히 `str`이다.
 
 ### 6.11 작성 도구의 depth 규칙 (`history_window_refusal`)
 
@@ -2344,6 +2812,34 @@ flowchart TD
     K2 -- 예 --> I
 ```
 
+### 6.15 목록 행 하나의 결정 (`_database_option`, `_code_option`, 신규 경계)
+
+```mermaid
+flowchart TD
+    A0["strategy_id와 source를 정함 (경계 밖, 코드 경로의 id는 discovery가 바꾼 기본 str)"] --> A["경계 시작: try"]
+    A --> G{"registry get이 클래스를 주는가"}
+    G -- "KeyError, 카탈로그 경로" --> N0["클래스 없음 (기존)"]
+    G -- 예 --> R1{"_read_declaration: get_metadata, get_parameter_schema, _parameter_defaults, _money_management_options가 성공하는가"}
+    G -- "카탈로그 경로의 다른 예외, 또는 코드 경로의 모든 예외 (KeyError 포함)" --> F
+    N0 --> C
+    R1 -- 예 --> C
+    R1 -- "아니오 (선언 읽기의 실패)" --> R1L{"기존 처리기의 log 호출 (exc_info 있음)이 돌아오는가"}
+    R1L -- 예 --> R1X["read_failed True (기존). 이후 행은 main과 같음: 코드 경로 allowlist_only, 카탈로그 경로 identity_mismatch 또는 declaration_read_failed (작업 세션의 해석, 2026-12-22 관리자 확인, 2.1절)"]
+    R1L -- "아니오 (예: __notes__ 순회의 SystemExit)" --> F
+    R1X --> C
+    R1 -- "_read_declaration의 처리기 밖에서 예외" --> F
+    C{"reconcile_strategy_entry가 돌아오는가"} -- 예 --> D{"_database_row 또는 _code_row가 StrategyOption을 만드는가"}
+    C -- "아니오 (Exception, SystemExit)" --> F
+    D -- 예 --> P{"_plain_option: model_dump_json의 문자열을 model_validate_json이 다시 읽는가"}
+    D -- "아니오 (검증 오류, VERSION이나 profile 읽기 예외, [3], 1.5 등)" --> F
+    P -- 예 --> OK["그 행, 사유는 대조가 정한 것 (None, catalog_only, declaration_mismatch, allowlist_only, declaration_read_failed 등)"]
+    P -- "아니오 (surrogate, object(), 너무 깊은 중첩, 카탈로그 경로의 실행할 수 있는 행에서 inf인 envelope_tolerance 등)" --> F
+    F["경계의 처리기: ERROR log에 id와 _error_class_name(error)만(둘 다 기본 str), exc_info 없음, 실패한 객체와 그 클래스 이름의 method를 부르지 않음"] --> U["_unlisted_option: 최소 행, runnable False, declaration_read_failed"]
+    OK --> Z["다음 행"]
+    U --> Z
+    X["KeyboardInterrupt, 요청 취소와 process 제어 신호, 돌아오지 않는 코드, process 상태를 망가뜨리는 코드, metaclass로 __name__ 읽기 자체를 바꾼 예외 클래스, __class__로 isinstance를 속이는 id"] -.-> XX["범위 밖, 경계가 가두지 않음"]
+```
+
 ---
 
 ## 7. 시험 계획
@@ -2354,9 +2850,9 @@ flowchart TD
   `services/backtest-service/tests/` 아래
 - `test_signal_generation.py`: `services/signal-service/tests/test_signal_generation.py`
 - `test_core_lib_capabilities.py`, `test_series_resolution.py`, `test_series_history.py`(신규), `test_strategy_base.py`,
-  `test_strategy_manager.py`, `test_no_reduplication.py`: `services/core-lib/tests/` 아래
-- `test_scaffold.py`, `test_author_check_stages.py`, `test_trading_plugins_capabilities.py`, `test_strategy_contract_suite.py`:
-  `services/trading-plugins/tests/` 아래
+  `test_strategy_manager.py`, `test_no_reduplication.py`, `test_money_management.py`: `services/core-lib/tests/` 아래
+- `test_scaffold.py`, `test_author_check_stages.py`, `test_trading_plugins_capabilities.py`, `test_strategy_contract_suite.py`,
+  `test_discovery.py`: `services/trading-plugins/tests/` 아래
 - `test_strategy_runnability.py`: `services/web-api/tests/test_strategy_runnability.py`
 
 **시험 전용 전략의 공통 조건.** Engine과 signal-service의 시험 전용 전략은 실제 `AdapterManager`의 `create`와
@@ -2462,6 +2958,7 @@ R − 3 = 11봉으로 시드하고 세 봉을 `update`한다. backtest의 시작
 | 5.3절, 창 어긋남과 같은 봉 | 신규 `test_engine_and_harness.py::test_the_engine_stops_when_a_history_window_is_out_of_step` | `_update_indicators`를 감싸 (1) 더 늦은 마감 시각과 함께 다른 객체를 창에 넣으면 `strategy_indicators`가 전략 호출 전에 "out of step", (2) 같은 원천 봉을 한 번 더 넣으면 `append`가 "does not follow". 두 경우 모두 전략이 불리지 않는다 |
 | 6.6절, 현재 값 없음 | 신규 `test_engine_and_harness.py::test_a_series_without_a_finalized_value_stops_the_decision` | 현재 값이나 source candle이 없는 key가 있으면 "series ... has no finalized value"(기존 문구) |
 | 2.6절, 실행 기록 | 신규 `test_engine_and_harness.py::test_a_declared_history_depth_is_recorded_in_resolved_indicators` | `resolved_indicators_json`의 창 항목에만 `history_depth`가 있다. preload의 `is_warmup` 1 행 수가 D − 1(실행 timeframe) 또는 D(다른 timeframe)이고 시각이 원천 봉의 시각이다. `INDICATOR_DEFINITION.min_history`는 W, `warmup_candles`는 R |
+| 2.6절, turtle의 일간 N(문서에만 기록, 새 시험 없음) | 기존 `test_money_management.py::test_turtle_n_uses_only_finalized_candle_values_and_wilder_update`, `test_strategy_contract_engine_layer.py::test_turtle_sized_from_the_last_daily_bar_closed_by_the_decision`, `test_engine_and_harness.py::test_vessel_turtle_uses_only_prior_finalized_daily_n_and_records_plan`, 그리고 이 branch의 `test_engine_and_harness.py::test_history_depth_extends_the_warmup_of_its_stream`(위 6.4절 행)과 `test_series_resolution.py::test_required_bars_and_preload_updates_follow_the_declared_depth`(위 1절의 공식 행) | 고치지 않고 통과한다. 앞의 셋이 N의 식(처음 `n_period`개 true range의 평균에서 시작하는 Wilder 평활)과 판단 봉 마감까지 마감된 일봉의 N만 쓰는 규칙을, 뒤의 둘이 depth가 그 흐름의 필요한 봉 수와 warm-up을 늘리는 것을 고정한다. turtle에는 이 이슈에서 새 type, 호출 흐름, 결정이 없으므로 다이어그램의 경로나 가지가 없고, 읽힌 일봉의 수에 따라 N이 달라질 수 있다는 것은 식에서 바로 나오므로 새 시험을 두지 않는다(2.6절, 11.2.3절) |
 | 5.7절, 2.6절의 되만들기, 해독, 불변식 | 신규 `test_engine_and_harness.py::test_history_windows_are_reconstructible_from_indicator_snapshots` | 위 실행들(실행 timeframe, 다른 timeframe, 공백, 여러 창)에서 판단마다 5.7절 규칙으로 만든 창이 전략이 받은 창과 같다. 같은 시각 같은 값 불변식이 성립한다. `_indicator_failures`가 빈 목록이고 감사가 통과한다. `is_warmup` 1 행 하나를 지우면 그 행이 필요한 판단에서 되만들기가 실패하고, 같은 시각에 다른 값의 행을 넣으면 불변식 검사가 실패한다 |
 | 6.8절과 2.8절, 정의되지 않은 출력(Engine과 Evidence) | 신규 `test_engine_and_harness.py::test_a_flat_band_is_accepted_in_a_window_and_decoded_from_evidence` | Bollinger D 3, 종가가 20봉 동안 같다가 움직이는 경로. 이전 원소의 `percent_b`가 NaN이고 판단 봉 원소는 유한하다. 실행이 통과하고 Evidence의 그 출력이 `null`, 해독이 NaN, 비교가 같다. 정의되지 않은 출력이 아닌 key에 NaN을 내는 probe는 preload에서 "non-finite"로 멈춘다 |
 | 엔진 층 규범 검사 | `test_strategy_contract_engine_layer.py`의 `check_series_timestamps` 조회에 `WHERE is_warmup = 0` 추가 | 배포된 여덟 전략의 결과가 같다(그 행은 모두 0). 깊이를 선언한 전략이 뒤에 표에 들어와도 그룹 계산이 맞다 |
@@ -2481,15 +2978,30 @@ R − 3 = 11봉으로 시드하고 세 봉을 `update`한다. backtest의 시작
 | 5.6절과 6.10절, 유효 D 비교 | 신규 `test_strategy_manager.py::test_catalog_comparison_uses_the_effective_history_depth` | `catalog_declaration_mismatch`: 행에 D가 없고 코드가 4면 "do not match" 문구. 둘 다 4면 None. 행이 1을 적고 코드가 적지 않으면 None. 코드가 같은 series를 3과 5로, 행이 5로 적으면 None. 행 3과 코드 4는 "do not match". 형식이 맞는 불일치 두 경우(행 없음과 4, 3과 4)는 `AdapterManager.create`가 "catalog required_indicators do not match the Adaptee" `ValueError`를 내고 `AdapterManager.reconcile_catalog`가 그 전략에 `DECLARATION_MISMATCH`를 준다. 일치하는 세 경우는 `create`가 성공하고 finding이 없다 |
 | 5.6절과 6.10절, params 값을 hash하지 않음 | 신규 `test_strategy_manager.py::test_catalog_comparison_does_not_hash_parameter_values` | 행과 코드가 모두 `{"name": "EMA", "params": {"period": [9]}}`(D 없음)이면 `catalog_declaration_mismatch`가 None, `create`가 성공, `reconcile_catalog`에 finding이 없고, `resolve_series_specs("all", ...)`이 지금처럼 등록된 지표 전부를 돌려준다(변경 전 코드에서도 같은 결과인 것을 시험 작성 때 확인한다). 양쪽이 같은 list params에 `history_depth` 3을 적어도 비교는 None이다. 행 `[9]`와 코드 `[10]`은 "malformed"가 아니라 "do not match" |
 | 5.6절과 6.10절, 형식이 틀린 선언 | 신규 `test_strategy_manager.py::test_a_malformed_declared_depth_is_a_declaration_mismatch` | 행의 `history_depth`가 `true`, `"2"`, 0, 101이면 `manager.create`가 "catalog required_indicators are malformed" `ValueError`이고 `reconcile_catalog`는 예외 없이 `DECLARATION_MISMATCH`. 코드 선언이 틀리면 "Adaptee required_indicators are malformed" |
+| 2.1절과 6.10절, `_error_text`와 `_malformed`의 log | 신규 `test_strategy_manager.py::test_a_declaration_error_whose_text_raises_system_exit_is_a_mismatch` | 시험 전용 `BrokenErrorText(SystemExit)`는 `__str__`, `__repr__`, `__format__`이 불릴 때마다 클래스 수준의 수를 method별로 하나씩 늘리고 `BrokenErrorText()`를 낸다. `RaisingDepth(int)`는 `__ge__`가 그것을 낸다. 코드가 EMA 9를 `history_depth` `RaisingDepth(4)`로, 행이 4로 적은 `_depth_manager`에서: `catalog_declaration_mismatch`가 "Adaptee required_indicators are malformed: BrokenErrorText"를 돌려주고, `create`가 그 문구의 `ValueError`를 내며(`BrokenErrorText`가 밖으로 나가지 않는다), `reconcile_catalog`가 `DECLARATION_MISMATCH`를 준다. `caplog`가 WARNING 기록을 받아 형식화하도록 둔 상태에서 `catalog_declaration_mismatch` 한 번 동안 `__str__`이 정확히 한 번(`_error_text`의 `str(error)`), `__repr__`과 `__format__`이 0번 불리고, 그 기록은 `exc_info`가 `None`이며 메시지가 그 전략 id와 `BrokenErrorText`를 담는다. 6.10절의 "문구를 만드는 중" 가지: 코드가 EMA의 `period`를 `repr`가 `BrokenErrorText`를 내는 `int` 하위 클래스 10으로, 행이 9로 적으면 비교는 불일치이고 문구를 만드는 `repr`가 예외를 내므로 `catalog_declaration_mismatch`가 "catalog and Adaptee declarations cannot be compared: BrokenErrorText"를 돌려주고 `create`가 그 문구의 `ValueError`를 내며, 같은 수 단언이 성립한다. 기본 `str`로 바꾸는 가지: `__str__`이 `__format__`에서 `SystemExit`을 내는 `str` 하위 클래스를 돌려주는 예외를 depth의 `__ge__`가 내면 `catalog_declaration_mismatch`가 그 글자를 담은 문구를 돌려주고 그 type이 정확히 `str`이며 예외가 밖으로 나가지 않는다. 클래스 이름이 `str` 하위 클래스인 가지(6.10절 TN과 LG): 시험 전용 `BrokenName(str)`은 `__str__`, `__repr__`, `__format__`이 불릴 때마다 수를 늘리고 `SystemExit` 하위 클래스를 낸다. 예외 클래스를 `type(BrokenName("BrokenNameError"), (SystemExit,), {"__str__": 늘 SystemExit을 내는 함수})`로 만들고(그 `__name__`과 `__qualname__`의 type이 `BrokenName`임을 먼저 단언한다), depth의 `__ge__`가 그 예외를 낸다. `catalog_declaration_mismatch`가 "Adaptee required_indicators are malformed: BrokenNameError"를 돌려주고 그 type이 정확히 `str`이며, `create`가 그 문구의 `ValueError`를 내고 예외가 밖으로 나가지 않는다. `caplog`가 WARNING 기록을 형식화한 뒤에도 `BrokenName`의 세 method가 0번 불렸고, 그 기록의 `args`가 모두 type이 정확히 `str`이다. 고치기 전 판(`type(error).__name__`을 그대로 쓰는 판)에서는 logging의 `%s`가 이름의 `__str__`을 불러 이 시험이 실패한다(이 저장소에서 재현했다) |
 | 5.6절, web-api 목록의 격리와 응답 | 신규 `test_strategy_runnability.py::test_a_malformed_registered_depth_leaves_the_listing_and_other_rows_intact` | 형식이 틀린 depth 행을 가진 목록이 예외 없이 돌아오고 그 전략만 `DECLARATION_MISMATCH`, `runnable` False. 다른 행은 그대로. depth 4를 선언하고 등록 행이 맞는 전략은 runnable이고 `required_indicators`에 `history_depth: 4`가 실린다 |
 | 5.6절, web-api 목록의 형식이 맞는 depth 불일치 | 신규 `test_strategy_runnability.py::test_a_registered_depth_that_differs_from_the_code_is_unrunnable_and_refused_by_the_manager` | 코드가 D 4를 선언한 fixture 전략에 대해, 등록 행이 D를 적지 않은 경우와 D 3을 적은 경우는 목록에서 그 전략만 `DECLARATION_MISMATCH`, `runnable` False이고 다른 행은 그대로다. 같은 행으로 만든 `AdapterManager.create`가 `ValueError`를 낸다(기존 `test_list_runnability_matches_adapter_manager_creation`과 같은 방식). 코드가 같은 series를 3과 5로, 행이 5로 적은 경우는 runnable이고 `create`가 성공한다 |
+| 5.8절과 6.15절의 공통 단언(아래 목록 시험 모두) | `test_strategy_runnability.py`의 `_http_strategy_listing`(이 PR, 변경)과 신규 보조 함수 | "HTTP 200"은 `TestClient(app)`를 `with` 없이 만들어 `GET /api/v1/strategies`를 부른 응답이다. Starlette의 `TestClient`는 `with`로 들어갈 때만 app의 lifespan을 돌리므로, `web_api/main.py`의 `lifespan`(`build_strategy_registry()`, `registered_money_management()`, `start_executor()`)이 돌지 않고 배포된 전략의 선언이 읽히지 않는다. 의존성은 지금처럼 `app.dependency_overrides[strategy_repository] = lambda: repository`로 바꾸며, 이 함수는 인자가 없으므로 `signal_connection`과 `money_management_context`도 풀리지 않는다. `_http_strategy_listing`의 `with TestClient(app) as client`를 이렇게 바꾸고, 같은 블록을 따로 쓰던 `test_a_catalog_only_row_with_a_deeply_nested_parameter_stays_in_the_http_listing`도 이 보조 함수를 쓴다. "건강한 행이 그대로"는 같은 저장소에서 결함 전략만 뺀 목록의 건강한 행과 JSON이 같다는 뜻이다. "최소 행"은 2.1절의 값 그대로다(카탈로그 경로는 행의 `display_name`, `strategy_version`, `is_active`, `is_deprecated`, 코드 경로는 id에서 만든 `display_name`, `strategy_version` `""`, `True`, `False`). "경계의 기록"은 "could not be listed", 그 id, 예외 클래스 이름을 담고 `exc_info`가 `None`이며 `args`가 모두 type이 정확히 `str`인 ERROR 기록 하나다. 시험 전용 결함 클래스는 `_FixtureStrategy`의 하위 클래스이고, 카탈로그 경로는 그 클래스의 등록 행과 함께, 코드 경로는 `table_exists=False`로 돈다. 시험 파일을 import하면 `web_api.repository`가 모듈 수준에서 배포된 자금관리 정책을 읽는 것은 main과 같고 전략 선언이 아니다 |
+| 5.8절, HTTP 시험이 lifespan에 들어가지 않음 | 신규 `test_strategy_runnability.py::test_the_http_listing_helper_does_not_build_the_deployed_registry` | `monkeypatch`로 `web_api.main.build_strategy_registry`를 부르면 기록하고 `RuntimeError`를 내는 함수로 바꾼 뒤, 건강한 시험 전용 전략 하나의 저장소로 `_http_strategy_listing`을 부르면 HTTP 200이고 그 행이 오며 기록이 비어 있다. 같은 바꿈에서 `with TestClient(app)`는 그 `RuntimeError`로 실패한다(대조, 이 메커니즘이 실제로 lifespan을 건너뛴다는 확인). 이 결과는 이 저장소에서 읽기 전용 probe로 확인했다 |
+| 2.1절, 리뷰 재현 넷의 두 경로 | 신규 `test_strategy_runnability.py::test_each_reviewed_declaration_fault_keeps_the_http_listing` (결함 넷 × 경로 둘로 parametrize) | (1) 필드를 셋째 읽기부터 예외를 내는 dataclass를 `history_depth`로 선언(행은 4): 카탈로그 경로는 `declaration_mismatch`, 코드 경로는 `allowlist_only`이고 둘 다 `required_indicators`가 그 필드를 담은 JSON 한 항목이다(필드는 경계 안의 변환에서 한 번만 읽히고 응답이 다시 읽지 않는다). 같은 값이 첫 읽기부터 예외를 내면 두 경로 모두 최소 행(`declaration_read_failed`). (2) `RaisingDepth(4)`와 `BrokenErrorText`: 카탈로그 경로는 `declaration_mismatch`, 코드 경로는 `allowlist_only`이고, 같은 행으로 만든 `AdapterManager.create`가 `ValueError`("Adaptee required_indicators are malformed: BrokenErrorText"). (3) `supported_timeframes=[3]`과 (4) `min_history=1.5`(`StrategyMetadata`가 받는다): 두 경로 모두 최소 행(`declaration_read_failed`)이고 경계의 기록이 하나 남는다. 넷 모두 HTTP 200, 그 행 `runnable` False, 건강한 행이 그대로다 |
+| 5.8절과 6.15절, 조회와 네 단계에 넣은 실패 | 신규 `test_strategy_runnability.py::test_a_failure_at_each_listing_step_is_contained_to_its_row` (자리 다섯 × 예외 × 경로 둘로 parametrize) | `monkeypatch`로 결함 전략의 id에서만 예외를 내고 다른 id에서는 원래 함수를 부르도록 바꾼다. 자리는 registry 조회(그 시험의 `InProcessStrategyRegistry` 인스턴스의 `get`), `StrategyRepository._read_declaration`(선언 읽기), `repository_module.reconcile_strategy_entry`(대조), `StrategyRepository._database_row` 또는 `_code_row`(응답 행 만들기), `repository_module._plain_option`(순수 값으로 바꾸기)이다. 예외는 `RuntimeError`, `BrokenErrorText`, 그리고 클래스 이름이 `str` 하위 클래스인 예외(위 `_error_text` 시험의 `BrokenName`으로 만든 `SystemExit` 하위 클래스)이고, 조회 자리에서는 `KeyError`도 넣는다. 기대: 조회 자리의 카탈로그 경로 `KeyError`는 지금처럼 `catalog_only`(그 행의 선언), 그 밖의 모든 조합(조회 자리의 카탈로그 경로 `RuntimeError`, `BrokenErrorText`, 이름이 `str` 하위 클래스인 예외, 조회 자리의 코드 경로 `KeyError`와 같은 세 예외, 네 단계의 세 예외와 두 경로)은 최소 행(`declaration_read_failed`)과 경계의 기록 하나다. 모든 경우 HTTP 200이고 건강한 행이 그대로다. `BrokenErrorText`의 경우마다 넣은 예외의 `__str__`, `__repr__`, `__format__`이 0번 불렸음을 단언한다(경계의 처리기가 실패한 객체를 다시 평가하지 않는다). 이름이 `str` 하위 클래스인 예외의 경우마다 `BrokenName`의 세 method가 0번 불렸고 경계의 기록 `args`가 모두 type이 정확히 `str`임을 단언한다(처리기가 `_error_class_name`을 쓴다. `type(error).__name__`을 그대로 넘기는 판에서는 logging이 이름의 `__str__`을 불러 그 `SystemExit`이 처리기 밖으로 나가므로 이 경우가 실패한다). 조회 자리의 시험은 `get`을 경계 밖으로 옮긴 구현에서 실패한다 |
+| 2.1절, 선언 읽기의 실패와 그 log가 빠져나온 경우 | 신규 `test_strategy_runnability.py::test_a_declaration_read_failure_keeps_its_main_row_in_the_http_listing` (실패 셋 × 경로 둘로 parametrize) | 실제 `get_metadata()`가 예외를 내는 `_FixtureStrategy`의 하위 클래스로, 주입이 아니라 1의 main 처리기를 거친다. `caplog`는 `web_api.repository`의 ERROR를 받아 형식화한다. (1) `RuntimeError`와 (2) `BrokenErrorText`(`get_parameter_schema()`가 내는 경우도 하나 둔다): 코드 경로는 `allowlist_only`, `strategy_version`이 그 클래스의 `VERSION`, 선언 칸이 빈 값, `display_name`이 id로 만든 이름이다. 카탈로그 경로는 identity가 같은 행이면 `declaration_read_failed`이고 값이 카탈로그 행의 값과 `VERSION`, `class_name`이 다른 행이면 `identity_mismatch`다. 둘 다 최소 행이 아니고, "declaration could not be read" 기록이 `exc_info`를 가진다(main의 시험과 같은 행과 같은 기록). (3) 예외의 `__notes__`가 순회할 때 `SystemExit`을 내는 `list` 하위 클래스인 경우: 1의 처리기의 log 호출이 그 `SystemExit`을 내므로 두 경로 모두 최소 행(`declaration_read_failed`)이고 경계의 기록이 남는다. 세 경우 모두 HTTP 200이고 건강한 행이 그대로다. (1)과 (2)의 기대값은 2026-12-22에 관리자가 확인한 읽기(2.1절의 "작업 세션의 해석, 2026-12-22 관리자 확인")를 따른다. 그 읽기에 따라 아래 main의 목록 시험도 고치지 않는다 |
+| 2.1절, `str` 하위 클래스인 전략 id | 신규 `test_discovery.py::test_a_strategy_id_that_is_a_str_subclass_is_registered_as_a_plain_str`, 신규 `test_strategy_runnability.py::test_a_discovered_strategy_id_that_is_a_str_subclass_keeps_the_http_listing` (둘 다 id 클래스 둘로 parametrize) | `plugin_dir`의 일회용 package에 `_STRATEGY_BODY`와 같은 전략을 두되 `STRATEGY_ID`를 `"faulty-id"` 글자의 시험 전용 `str` 하위 클래스로 둔다. 두 변형은 다음과 같다. `FaultyId`는 비교 method 여섯, `__hash__`, `__str__`, `__repr__`, `__format__`, `__len__`, `__bool__`, `replace`, `title`이 불릴 때마다 모듈 수준의 수를 늘리고 `SystemExit` 하위 클래스를 낸다. `OrderingId`는 정렬 비교 넷(`__lt__`, `__le__`, `__gt__`, `__ge__`)만 그렇게 한다. discovery 시험: `discover_strategies(package)`의 결과에 결함이 없고 key가 `"faulty-id"`이며 `type(key) is str`이다. 그 결과로 `InProcessStrategyRegistry`를 만들고 `list()`를 부른 뒤에도 수가 0이다. web-api 시험: 같은 방식의 일회용 package(건강한 전략 `"aaa-healthy"`와 결함 id 전략)를 `discover_strategies`로 읽어 registry를 만들고 코드 경로(`table_exists=False`)로 HTTP 목록을 부른다. HTTP 200, 두 행이 정렬된 순서로 오고, 결함 id의 행은 `strategy_id` `"faulty-id"`, `display_name` `"Faulty Id"`이며 수가 0이다. 고치기 전 코드에서 두 변형은 서로 다른 곳에서 실패한다(이 저장소에서 둘 다 재현했다). `FaultyId`는 discovery의 `not strategy_id`(`discovery.py` 97행)가 `__bool__`을 불러, hash나 정렬보다 먼저 그 `SystemExit` 하위 클래스가 `discover_strategies` 밖으로 나간다. `OrderingId`는 discovery와 등록을 지나고 `list()`의 정렬이 비교 method를 불러 목록 전체가 실패한다 |
+| 2.1절과 5.8절, discovery의 hash 실패 경로(진리값 검사는 통과하고 `__hash__`가 예외를 냄) | 신규 `test_discovery.py::test_a_strategy_id_whose_hash_raises_is_registered_as_a_plain_str` | 위 행과 같은 `plugin_dir`의 일회용 package에 `_STRATEGY_BODY`와 같은 전략을 두되 `STRATEGY_ID`를 `"hashing-id"` 글자의 시험 전용 `str` 하위 클래스 `HashingId`로 둔다. `HashingId`는 `__hash__`만 재정의하며, 불릴 때마다 모듈 수준의 수를 늘리고 `SystemExit` 하위 클래스를 낸다(`__bool__`, `__len__`, 비교 method는 재정의하지 않는다). 시험은 먼저 그 id 값에 대해 `not` 결과가 거짓이고 `core_lib.identifiers.is_plugin_identifier`가 참이며 수가 0임을 단언한다(진리값 검사와 kebab-case 검사는 `__hash__`를 부르지 않는다). 그 뒤 `discover_strategies(package)`의 결과에 결함이 없고 key가 `"hashing-id"`이며 `type(key) is str`이고, 그 결과로 만든 `InProcessStrategyRegistry`에서 `list()`와 `get("hashing-id")`를 부른 뒤에도 수가 0이다. 고치기 전 코드에서는 `not strategy_id`(`discovery.py` 97행)와 kebab-case 검사를 지나 중복 검사 `found.get(strategy_id)`(116행)가 `__hash__`를 불러 그 `SystemExit` 하위 클래스가 `discover_strategies` 밖으로 나가므로 이 시험이 실패한다(이 저장소에서 메모리 probe로 확인했다: `not`과 `is_plugin_identifier`는 수를 늘리지 않고 `dict.get`이 늘리며, `str.__str__`로 바꾼 값은 늘리지 않는다). `FaultyId`는 `__bool__`에서, `OrderingId`는 정렬에서 실패하므로 이 경로를 따로 덮지 않는다 |
+| 5.8절, 경계 밖에서 다시 읽지 않음 | 신규 `test_strategy_runnability.py::test_the_http_response_reads_no_strategy_value_after_the_listing` | 필드 읽기를 세는 dataclass를 `history_depth`로 선언한 전략을 두 경로에서 HTTP로 나열한다. `StrategyRepository.list`를 감싸 돌아온 순간의 읽기 수를 기록하고, 응답이 끝난 뒤의 읽기 수가 그것과 같다. 응답의 그 행은 `list()`가 돌려준 행의 `model_dump(mode="json")`과 같고, 그 행의 값은 모두 Python 기본 값(`type`이 정확히 `str`, `int`, `float`, `bool`, `NoneType`, `list`, `dict`)이거나 다시 만든 모델과 enum member다. `StrategyListResponse(data=행들)`이 다시 돌리는 after-validator `validate_response_invariants`는 기본 값 필드만 읽으므로 이 단언에 영향이 없다 |
+| 2.1절, 응답으로 다시 읽을 수 없는 profile | 신규 `test_strategy_runnability.py::test_a_profile_that_cannot_be_read_back_is_contained_to_its_row` (경로 둘로 parametrize) | 시험 전용 전략은 `_FixtureStrategy`의 하위 클래스이고 `envelope_tolerance`가 `float("inf")`인 profile을 가진다(`StrategyProfile`과 `StrategyProfileResponse`가 받는다). 카탈로그 경로에서 등록 행이 선언과 맞아 대조 사유가 없는 실행할 수 있는 행이면, `_plain_option`의 `model_dump_json`이 그 값을 `null`로 쓰고 `model_validate_json`이 `("profile", "envelope_tolerance")`에서 `ValidationError`를 내므로, 그 행은 최소 행(`declaration_read_failed`)이고 경계의 기록 하나(예외 클래스 이름 `ValidationError`)가 남는다. 코드 경로에서는 행이 언제나 `allowlist_only`이고 profile이 실리지 않으므로(`profile` `null`) 왕복이 성공해 그 행이 `allowlist_only`로 온다. 두 경우 모두 HTTP 200이고 건강한 행이 그대로다. 왕복이 없는 판에서는 카탈로그 경로의 응답이 그 값을 `null`로 실어 `runnable` 참인 행이 다시 읽을 수 없는 JSON으로 나간다(이 저장소에서 재현했다) |
+| 2.1절, 이 PR의 앞선 목록 시험의 기대값 | `test_strategy_runnability.py`의 `test_a_row_without_a_readable_declaration_and_malformed_entries_stays_in_the_listing`, `test_a_catalog_only_row_with_a_deeply_nested_parameter_stays_in_the_http_listing`, `test_a_discovered_strategy_whose_depth_cannot_be_serialized_stays_in_the_http_listing`, `test_a_code_registry_strategy_whose_depth_cannot_be_serialized_stays_in_the_http_listing`, `test_a_catalog_only_row_whose_depth_is_a_lone_surrogate_stays_in_the_http_listing` | 응답 모델로 바꿀 수 없는 값(`[42, ...]`, 깊이 1000의 중첩, `object()`, 짝이 없는 surrogate)을 가진 행은 사유가 `catalog_only`, `declaration_mismatch`, `allowlist_only`가 아니라 `declaration_read_failed`이고 `required_indicators`가 `[]`다. 선언 읽기가 실패한 행(`_RuntimeReadFailure`)은 지금처럼 `declaration_read_failed`, 형식이 맞는 행(`catalog-only-deep`, `catalog-only-shallow`)은 지금처럼 `catalog_only`와 그 선언이다. 이 기대값의 변경은 이 PR 안의 시험에만 있고 main의 시험은 고치지 않는다 |
+| 2.1절, 대조 중에 예외를 내는 선언 | 기존(이 PR) `test_strategy_runnability.py::test_a_declaration_that_raises_during_reconciliation_stays_in_the_http_listing` | 기대값을 고치지 않고 통과한다: 카탈로그 경로에서 `declaration_mismatch`, WARNING log, `create`의 `ValueError` |
+| 2.1절, main의 목록 시험 | 기존 `test_strategy_runnability.py`의 main 시험 전부(`test_code_registry_isolates_and_logs_each_declaration_failure`, `test_declaration_errors_and_system_exit_are_isolated_from_other_rows`, `test_each_declaration_is_read_once_and_one_snapshot_fills_existing_fields`, `test_code_registry_profile_uses_the_same_present_and_null_conditions` 등) | 고치지 않고 통과한다. 선언 읽기의 처리기와 log 문구, `reconcile_strategy_entry`의 모듈 전역 이름, 선언을 한 번씩 읽는 것이 그대로이기 때문이다 |
 | 5.6절, 실행 설정 거부 | 신규 `test_run_config.py::test_explicit_indicators_refuse_a_history_depth` | `history_depth` 1과 3 모두 `ValidationError`, 문구에 `history_depth`. 기존의 `RunConfig` 필드 이름 단언은 그대로 |
 | 5.6절과 6.11절, 단계 2 | 신규 `test_author_check_stages.py::test_stage_two_reports_each_history_depth_refusal_by_rule` | 실행 timeframe의 Bollinger D 6은 단계 2 통과. depth의 형식 오류, 범위 밖, 15분 D 2, paired D 2, 모르는 이름 D 3은 각각 `series-unregistered`이고 문구가 원인을 담는다. `4h`, `1d`, `60m`의 D 2는 `series-history-unsupported`. 선언 하나에 finding 하나 |
 | 단계 2의 규칙 이름 | 기존 `test_author_check_stages.py::test_the_rule_vocabulary_is_fixed` | `series-history-unsupported` 하나를 더한 집합과 같다 |
 | 2.9절, 단계 6의 실제 dry run | 신규 `test_synthetic_dry_run.py::test_a_strategy_declaring_a_history_depth_dry_runs_with_matching_hashes` | `_discovered`를 바꿔 넣은 시험 전용 전략(공통 조건의 기본: 자금관리 없음, 결정 형식 `TradingSignal`, 언제나 `None`)이 EMA 200 D 100과 Bollinger D 6을 선언하고 `dry_run(id, "manual")`로 돈다(지원 목록이 비어 정책은 붙지 않는다). `dry_run`의 `warmup_candles`가 299, 감사 통과, 두 해시가 같다 |
 | 5.6절과 6.11절, scaffold | 신규 `test_scaffold.py::test_a_series_declared_with_history_depth_is_scaffolded_with_a_window` | Bollinger D 4 입력으로 만든 모듈이 `series_history`로 읽고, 생성된 시험의 `_market_data`가 캔들 4개와 길이 4 tuple을 주며, 생성된 시험이 통과하고 ruff를 통과한다. 모르는 key는 "series must be a list". `4h` D 3과 15분 D 2는 파일을 쓰기 전에 `ValueError`이고 파일이 없다. `history_depth: 1`을 적은 입력으로 만든 모듈은 `series`로 읽고 생성된 시험의 자리값이 값 하나(`1.0`)이며, 생성된 시험이 통과한다. depth가 없는 입력의 생성 결과는 기존 시험대로다 |
-| 2.9절과 6.14절, 공통 검사의 유효 깊이와 값 모양(행의 확인) | `test_strategy_contract_suite.py`의 `_assert_series_shapes`와 그것을 부르는 `check_declared_series_are_registered`, 신규 `test_strategy_contract_suite.py::test_each_declared_series_has_the_shape_of_its_effective_depth_in_every_case` | 배포된 여덟의 경우는 결과가 같다(모든 key의 유효 깊이가 1이고 값 44개 가운데 tuple이 없다, 0.2절). 시험 전용 클래스는 `_FaultBase`에서 선언만 바꾸고(`_fault_metadata()`의 `DECISION_INTENT`, manual 지원과 참으로 둔 두 external 자리와 `supports_signal_exit`, `"1h"` 하나, `min_history` 1을 그대로 쓰며, 결정은 `_fault_decision`으로 만든다) 경우는 `_FAULT_CASE`처럼 `timeframes=("1h",)`와 봉 둘을 둔다. 시험 전용 클래스(D 3 선언)와 길이 2 tuple의 경우는 `AssertionError`, 길이 3이면 통과, 값 하나(`float`)면 `AssertionError`. EMA 9를 `history_depth: 1`로 명시한 시험 전용 클래스는 key의 유효 깊이가 1이라서 값 하나(`float`)면 통과하고, 길이 1 tuple이나 길이 3 tuple이면 `AssertionError`다. 같은 series를 D 3과 D 5로 두 번 선언한 시험 전용 클래스는 key 하나의 유효 깊이가 5이고, 길이 5 tuple이면 통과, 길이 3 tuple이면 `AssertionError`다. 같은 EMA 9를 `{"timeframe": "strategy", "history_depth": 3}`과 `timeframe` 없이 `history_depth` 5로 선언한 시험 전용 클래스는 `_declared_keys(cls, "1h")`가 `{"ema:period=9@1h"}` 하나이고 `ValueError`가 나지 않으며, 그 key의 유효 깊이가 5라서 길이 5 tuple이면 통과, 길이 3 tuple이면 `AssertionError`다. 선언 key가 빠진 행은 값 모양 확인이 아니라 기존 "the scenario must carry exactly the declared series" 문구로 실패한다. 기존 `test_a_series_declared_on_its_own_timeframe_keeps_that_key`는 고치지 않고 통과한다 |
+| 2.9절과 6.14절, 공통 검사의 유효 깊이와 값 모양(행의 확인) | `test_strategy_contract_suite.py`의 `_assert_series_shapes`와 그것을 부르는 `check_declared_series_are_registered`, 신규 `test_strategy_contract_suite.py::test_each_declared_series_has_the_shape_of_its_effective_depth_in_every_case` | 배포된 여덟의 경우는 결과가 같다(모든 key의 유효 깊이가 1이고 값 44개 가운데 tuple이 없다, 0.2절. 이 수는 지금 행을 설명할 뿐이며, 시험은 값의 개수나 key마다 값 하나라는 것을 고정하지 않고 각 행을 그 전략이 지금 선언한 유효 깊이와만 비교한다). 시험 전용 클래스는 `_FaultBase`에서 선언만 바꾸고(`_fault_metadata()`의 `DECISION_INTENT`, manual 지원과 참으로 둔 두 external 자리와 `supports_signal_exit`, `"1h"` 하나, `min_history` 1을 그대로 쓰며, 결정은 `_fault_decision`으로 만든다) 경우는 `_FAULT_CASE`처럼 `timeframes=("1h",)`와 봉 둘을 둔다. 시험 전용 클래스(D 3 선언)와 길이 2 tuple의 경우는 `AssertionError`, 길이 3이면 통과, 값 하나(`float`)면 `AssertionError`. EMA 9를 `history_depth: 1`로 명시한 시험 전용 클래스는 key의 유효 깊이가 1이라서 값 하나(`float`)면 통과하고, 길이 1 tuple이나 길이 3 tuple이면 `AssertionError`다. 같은 series를 D 3과 D 5로 두 번 선언한 시험 전용 클래스는 key 하나의 유효 깊이가 5이고, 길이 5 tuple이면 통과, 길이 3 tuple이면 `AssertionError`다. 같은 EMA 9를 `{"timeframe": "strategy", "history_depth": 3}`과 `timeframe` 없이 `history_depth` 5로 선언한 시험 전용 클래스는 `_declared_keys(cls, "1h")`가 `{"ema:period=9@1h"}` 하나이고 `ValueError`가 나지 않으며, 그 key의 유효 깊이가 5라서 길이 5 tuple이면 통과, 길이 3 tuple이면 `AssertionError`다. 선언 key가 빠진 행은 값 모양 확인이 아니라 기존 "the scenario must carry exactly the declared series" 문구로 실패한다. 기존 `test_a_series_declared_on_its_own_timeframe_keeps_that_key`는 고치지 않고 통과한다 |
 | 2.9절과 6.14절, 전략과 정책이 함께 선언한 key(합친 뒤의 확인과 전략의 값이 이기는 규칙) | `test_strategy_contract_suite.py`의 `_strategy_series`와 그것을 쓰는 `_market`, `check_declared_versus_accessed`, 신규 `test_strategy_contract_suite.py::test_a_series_the_strategy_and_its_policy_both_declare_keeps_the_strategy_shape` | 시험 전용 클래스는 `_FaultBase`에서 선언만 바꿔 EMA 9와 `{"name": "ATR", "params": {"period": 14}, "history_depth": 3}`을 선언하고(`DECISION_INTENT`, manual 지원은 그대로), `analyze`는 ATR key의 값이 길이 3 tuple이 아니면 예외를 낸다. 경우의 행은 ATR key에 길이 3 tuple을 준다. (1) `_policy_keys(cls, "manual", "1h")`가 `atr:period=14@1h`를 담는데도 `_strategy_series`가 돌려준 dict와 `_market(..., extra_series=...)`의 `indicators`의 ATR 값이 행의 tuple(같은 길이와 값)이다. (2) 그 클래스로 `check_declared_series_are_registered`, `check_policy_independence`, `check_declared_versus_accessed`가 통과한다. (3) 같은 선언에서 `history_depth`만 뺀 시험 전용 클래스와 ATR 값 하나(`float` 7.0)의 행은 manual mode의 입력에서도 7.0을 받는다(2.0이 아니다). (4) 정책 key를 선언하지 않은 `_FaultBase`는 manual mode의 입력에 `atr:period=14@1h` = 2.0을 받고, 기존 `_HiddenReadFault`와 `_EnumeratingReadFault`의 단언이 고치지 않고 통과한다. (5) 합치기 단계 `_with_policy_placeholders`만 정책 자리값이 덮는 지금의 합치기(`{**series, **extra}`)로 바꿔 넣은 경우(시험 안에서 monkeypatch, `_assert_series_shapes`는 그대로) 같은 행이 `check_declared_series_are_registered`는 통과하고 `check_policy_independence`는 `_strategy_series` 안의 값 모양 확인에서 ATR key, 유효 깊이 3, 받은 `float`를 담은 `AssertionError`로 실패한다(`analyze`에 이르기 전) |
+| 2.9절과 6.14절, 새 행의 창 | 신규 `test_strategy_contract_suite.py::test_a_new_row_with_a_window_passes_the_effective_depth_check` | `_assert_rows_follow_effective_depth`가 표를 인자로 받게 바꾼다(`rows: Mapping[str, tuple[AdapterClass, Case]]`). 배포된 전략의 시험 `test_each_declared_series_has_the_shape_of_its_effective_depth_in_every_case`는 `_DISCOVERED`와 `_CASES`로 만든 표를 넘기고 단언은 그대로다. 이 시험은 자기 표만 쓴다. 시험 전용 `_declaring_fault([EMA 9, history_depth 3])`과 길이 3 tuple의 `_shape_case`로 만든 표 `{"fault-fixture": (그 클래스, 그 경우)}`는 통과하고, 길이 2 tuple의 경우로 만든 표는 "effective history_depth 3 but the input carries" `AssertionError`다. `_DISCOVERED`, `_CASES`, `_DISCOVERY_FAULTS`를 바꾸지 않고, 배포된 전략의 시험 함수를 부르지 않는다 |
+| 2.9절과 6.14절, 이미 있는 전략이 처음으로 창을 쓰는 경우(2026-12-22 사람의 결정 3) | 신규 `test_strategy_contract_suite.py::test_an_existing_strategy_that_adopts_a_window_passes_every_value_check`(배포된 전략에 기대지 않도록 다시 만든다) | 배포된 전략의 선언과 행을 쓰지 않고, `_DISCOVERED`, `_CASES`, `_DISCOVERY_FAULTS`를 바꾸거나 읽지 않는다. 이 파일이 `_HigherTimeframeStrategy`에 하듯 `check_*` 함수를 시험 전용 클래스와 경우로 바로 부른다. "이미 있는 전략"은 시험 전용 `_FaultBase`와 `_FAULT_CASE`이고, 그 다음 판은 시험 전용 `_WindowedFault(_FaultBase)`다. `_WindowedFault`는 EMA 9를 `history_depth` 2로 선언하고, `analyze`가 그 key의 값이 길이 2 tuple이 아니면 예외를 내며, 마지막 원소를 그 key의 값으로 둔 입력으로 `_FaultBase.analyze`를 부른다. 창 경우는 `_FAULT_CASE`의 각 단계 EMA 값을 (이전 값, 그 값) tuple로 바꾼 것이다. (1) `_replay(_FaultBase, _FAULT_CASE, "1h")`의 결정을 기록한다. (2) `_assert_rows_follow_effective_depth({"fault-fixture": (_WindowedFault, 창 경우)})`가 통과하고, `check_signatures`, `check_declared_series_are_registered`, `check_policy_declaration`과, 창 경우의 timeframe마다 `check_determinism`, `check_config_immutability`, `check_policy_independence`, `check_time_integrity_defensive`, `check_declared_versus_accessed`, `check_entry_and_exit_correspondence`, `check_runtime_dependencies`가 `_WindowedFault`와 창 경우로 통과한다. 부르지 않는 것은 둘이다. 발견 목록과 경우 표가 같은 이름을 가진다는 시험은 `_DISCOVERY_FAULTS`와 배포된 목록을 읽고, `check_static_dependencies`는 모듈 source를 읽으므로 시험 전용 클래스에서는 시험 파일 자신의 import를 보게 된다. `check_policy_declaration`이 읽는 것은 배포된 자금관리 정책(manual)이며 전략 선언이 아니다. (3) `_replay(_WindowedFault, 창 경우, "1h")`의 결정이 (1)의 결정과 같다. (4) `_assert_rows_follow_effective_depth({"fault-fixture": (_WindowedFault, _FAULT_CASE)})`가 "effective history_depth 2 but the input carries" `AssertionError`다. 이 단언들이 성립하는 것은 이 저장소에서 읽기 전용 probe로 확인했다. 이 PR의 앞선 판이 쓰던 `BollingerBandBounce` import와 `_BOUNCE_ID`, `_BOUNCE_BANDS`, `_BOUNCE_BARE_KEY`, `_EARLIER_BANDS`, `_WindowedBounce`, `_with_window`, `_windowed_bounce_row`는 없앤다. 배포된 전략이 뒤에 창을 선언해도 이 시험은 바뀌지 않는다 |
 | 2.10절, 능력 항목의 형식 | 기존 `test_core_lib_capabilities.py::test_every_capability_names_a_test_that_exists`, `test_trading_plugins_capabilities.py::test_no_capability_value_records_inventory` | 새 `verified_by`가 모두 있고 값 100이 재고가 아니다 |
 | 배포된 전략의 회귀 | 기존 `test_strategy_contract_suite.py`, `test_strategy_contract_engine_layer.py`, 여덟 전략의 `author_check` 단계 9까지 | 고치지 않고 통과(위의 `check_series_timestamps` 조회 조건, `_declared_specs`의 timeframe 정규화, 정책 자리값의 합치기(`_strategy_series`), 값 모양 단언 추가 제외. 배포된 여덟은 겹치는 key가 없어 합치기를 바꿔도 입력이 같다) |
 
@@ -2511,6 +3023,17 @@ R − 3 = 11봉으로 시드하고 세 봉을 `update`한다. backtest의 시작
   `retry_after_nan` 경우가, TFX와 그 뒤의 다음 poll(새 봉 하나와 새 봉 둘)은 실패한 poll의 표시 시험이 창을 가진
   세션에서 덮는다. 창이 없는 세션의 TFX는 코드가 바뀌지 않는 자리이며 새 시험을 두지 않는다.
 - web 화면: 코드가 바뀌지 않는다(2.12절).
+- 6.15절의 범위 밖 가지(`KeyboardInterrupt`, 요청 취소, 돌아오지 않는 코드, process 상태를 망가뜨리는 코드,
+  metaclass로 `__name__` 읽기 자체를 바꾼 예외 클래스, `__class__`로 `isinstance`를 속이는 id): 해당 없음. 경계가
+  가두지 않기로 정한 경우다(2.1절의 범위). 보통의 `type` metaclass로 만들어 이름이 `str` 하위 클래스인 예외 클래스는
+  범위 안이며 위 `_error_text` 시험과 주입 시험이 덮는다.
+- 6.15절의 나머지 가지는 모두 시험이 있다. 조회의 세 가지(카탈로그 경로의 `KeyError`, 카탈로그 경로의 다른 예외, 코드
+  경로의 모든 예외)와 네 단계의 실패는 주입 시험이, 선언 읽기의 실패(그 log가 돌아오는 가지와 빠져나오는 가지)는
+  선언 읽기 시험과 main의 기존 시험(`_RuntimeReadFailure` 행을 담은 시험들)이, 경계 밖의 id는 `str` 하위 클래스 id
+  시험(두 변형)과 discovery의 hash 실패 시험이 덮는다. P의 "아니오" 가운데 inf인 `envelope_tolerance`는 주입이 아닌 실제 값으로 profile 시험이
+  덮는다.
+- turtle의 일간 N: 해당 없음. 이 이슈는 turtle에 새 type, 호출 흐름, 결정을 더하지 않으므로 다이어그램의 경로나 가지가
+  없고 새 시험도 없다. 지킬 성질은 위 "2.6절, turtle의 일간 N" 행의 기존 시험이 고정한다(2.6절, 11.2.3절).
 
 ---
 
@@ -2522,35 +3045,41 @@ R − 3 = 11봉으로 시드하고 세 봉을 `update`한다. backtest의 시작
 | `services/core-lib/core_lib/series/history.py` (신규) | `seed_and_buffer`, `check_series_value`, `SeriesHistoryWindows` |
 | `services/core-lib/core_lib/series_resolution.py` | `ResolvedSeriesSpec.history_depth`, `__post_init__`, `required_bars`, `preload_updates`, `series_specs_from_descriptors`의 거부와 합치기, `resolve_series_specs`의 explicit 거부와 선택 확인 |
 | `services/core-lib/core_lib/strategy/base.py` | `series`의 tuple 풀기, `series_history` |
-| `services/core-lib/core_lib/strategy/reconciliation.py` | `catalog_declaration_mismatch`의 형식 오류 처리, `_indicator_identities`의 유효 D |
+| `services/core-lib/core_lib/strategy/reconciliation.py` | `catalog_declaration_mismatch`의 형식 오류 처리(비교 전체를 감싸는 `(Exception, SystemExit)`, `_declaration_mismatch`, `_malformed`, `_LOGGER`), `_malformed`의 log가 `exc_info` 없이 id, 문구, 예외 클래스 이름만 적음, `_error_text`가 `(Exception, SystemExit)`를 잡고 결과를 `str.__str__`로 기본 `str`로 바꿈, 신규 `_error_class_name`(`str.__str__(type(error).__name__)`)을 `_malformed`의 log와 `_error_text`의 대체 문구가 씀, `_indicator_identities`의 유효 D |
 | `services/core-lib/core_lib/capabilities.py` | `series.history_depth`의 문장, 값, `verified_by`. `series.warmup_is_the_longest_requirement`의 문장 |
 | `services/core-lib/tests/` 아래 `test_core_lib_capabilities.py`, `test_series_resolution.py`, `test_series_history.py`(신규), `test_strategy_base.py`, `test_strategy_manager.py`, `test_no_reduplication.py` | 7절의 core-lib 시험 |
 | `services/backtest-service/backtest_service/engine/engine.py` | `run`(`resolved_indicators_json`), `_warmups_by_stream`, `preload`, `_update_indicators`, `step_close`, `_record_indicator_snapshot`(신규), `_assert_finite_indicator`의 위임, `__init__`의 `_history_windows` |
 | `services/backtest-service/backtest_service/config/run_config.py` | `_validate_explicit_indicators`의 거부 |
-| `services/backtest-service/tests/test_engine_and_harness.py` | 3498행 한 줄과 docstring, 신규 시험, probe와 depth용 fixture |
+| `services/backtest-service/tests/test_engine_and_harness.py` | 3498행 한 줄과 docstring, 신규 시험, probe와 depth용 fixture. Engine warm-up 시험(`test_warmup_counts_are_kept_per_timeframe_and_policy_minimum_wins`, `test_a_history_depth_widens_the_bounded_read_and_its_retry`)이 있는 파일이다. turtle의 시험은 더하지도 고치지도 않는다(2.6절) |
 | `services/backtest-service/tests/test_run_config.py`, `test_synthetic_dry_run.py` | 신규 시험 |
 | `services/backtest-service/tests/test_strategy_contract_engine_layer.py` | `check_series_timestamps`의 조회 조건 |
 | `services/signal-service/signal_service/application/service.py` | `__init__`(`_history_windows`, `_window_recovery`), `start`, `rewarm`(복구 설정과 표시), `poll`(맨 앞의 표시 검사), `_process`(표시를 두고 지움, 창 추가와 조립) |
 | `services/signal-service/tests/test_signal_generation.py` | 신규 시험과 probe fixture |
 | `services/trading-plugins/trading_plugins/author_check.py` | `RULES`에 `series-history-unsupported`, `history_window_refusal`, `stage_declaration` |
 | `services/trading-plugins/trading_plugins/scaffold.py` | `from_json`의 series 검사, `validate_against_the_platform`, `render_strategy_module`, `render_test_module` |
+| `services/trading-plugins/trading_plugins/discovery.py` | `discover_strategies`가 `str`인 `STRATEGY_ID`를 `str.__str__`로 기본 `str`로 바꾼 뒤 지금의 검사를 함(2.1절의 id). `discover_money_management`와 `build_strategy_registry`는 그대로 |
+| `services/trading-plugins/tests/test_discovery.py` | `str` 하위 클래스 id 시험(`FaultyId`와 `OrderingId` 두 변형)과 discovery의 hash 실패 시험(`HashingId`), 7절 |
 | `services/trading-plugins/tests/test_scaffold.py`, `test_author_check_stages.py`, `test_strategy_contract_suite.py` | 신규 시험, 규칙 이름 한 줄, `_declared_specs`의 timeframe 정규화(`_declared_timeframe`), 정책 자리값의 합치기(`_with_policy_placeholders`, `_strategy_series`, 그것을 쓰는 `_market`과 `check_declared_versus_accessed`), key별 유효 깊이에 따른 값 모양 단언(`_assert_series_shapes`, 행과 합친 뒤의 입력) |
-| `services/web-api/tests/test_strategy_runnability.py` | 신규 시험 |
-| `docs/strategy-authoring-contract.md` | 2.11절의 4.1, 4.4.1, 4.5, 6.6 문장 |
+| `services/web-api/web_api/repository.py` | 목록의 행 경계(2.1절, 5.8절, 6.15절): `_database_option`과 신규 `_code_option`의 경계, `_code_registry`가 행마다 `_code_option`을 부름, 신규 `_DeclarationRead`, `_read_declaration`, `_database_row`, `_code_row`, `_plain_option`, `_unlisted_option`, 경계의 log가 쓰는 모듈 수준 `_error_class_name`(reconciliation.py와 같은 한 줄). 선언 읽기의 실제 실패는 main의 처리기와 행 그대로(작업 세션의 해석, 2026-12-22 관리자 확인, 2.1절). 없애는 것: `_REGISTERED_DECLARATIONS`, `_encode_as_the_response`, `_registered_declarations`, `_declared_declarations`, `_response_declarations`, 사유를 `DECLARATION_MISMATCH`로 올리던 분기, 쓰지 않게 되는 `TypeAdapter`와 `JSONResponse` import |
+| `services/web-api/tests/test_strategy_runnability.py` | 신규 시험(리뷰 재현 넷, 조회와 네 단계의 실패(이름이 `str` 하위 클래스인 예외 포함), 선언 읽기의 실패, `str` 하위 클래스 id(두 변형), lifespan에 들어가지 않음, 다시 읽지 않음, 다시 읽을 수 없는 profile), `_http_strategy_listing`이 `with` 없는 `TestClient(app)`를 씀, 깊은 중첩 시험이 그 보조 함수를 씀, 이 PR의 앞선 목록 시험 다섯의 기대값(7절) |
+| `services/trading-plugins/tests/test_strategy_contract_suite.py`(다시) | `_assert_rows_follow_effective_depth`가 표를 인자로 받음, `test_a_new_row_with_a_window_passes_the_effective_depth_check`가 자기 표만 씀(`monkeypatch.setitem`으로 `_DISCOVERED`와 `_CASES`를 바꾸지 않음), `test_an_existing_strategy_that_adopts_a_window_passes_every_value_check`를 시험 전용 `_FaultBase`와 `_WindowedFault`의 자기 표와 `check_*` 직접 호출로 다시 만들고 `BollingerBandBounce`에 기대던 이름을 없앤다(7절) |
+| `docs/strategy-authoring-contract.md` | 2.11절의 4.1(turtle 일간 N의 한 문장 포함), 4.4.1, 4.5, 6.6 문장 |
 | `docs/fullspec/backtest_v2_detailed_design_database.md` | `INDICATOR_SNAPSHOT.is_warmup` 설명 한 행 |
-| `.claude/skills/author-strategy/SKILL.md`, `.claude/skills/verify-strategy/SKILL.md` | 2.11절의 문장 |
+| `.claude/skills/author-strategy/SKILL.md`, `.claude/skills/verify-strategy/SKILL.md` | 2.11절의 문장(skill마다 turtle 일간 N의 한 문장 포함) |
 
 바뀌지 않는 것: `evidence_schema.py`, `evidence_sink.py`, `catalog_store.py`, `synthetic_dry_run.py`, `runner.py`,
-web-api의 production 코드, `apps/web`, 모든 `pyproject.toml`의 판, 배포된 전략 여덟과 그 문서와 등록 SQL,
-`docs/samples_for_strategy_agent` 아래의 문서.
+`engine.py`의 warm-up 하한과 turtle N 코드(`_warmup_span`, `_load_histories`, `_prepare_money_management_sources`,
+`_turtle_n_from_daily`, `_WARMUP_SPAN_FACTOR`), `core_lib/money_management/policies.py`와 turtle의 시험, `core_lib/strategy/base.py`의
+`StrategyMetadata`, `core_lib/strategy/registry.py`, web-api의 `repository.py` 밖의 production 코드(`main.py`, `models.py`), trading-plugins의 `discover_money_management`, `apps/web`, 모든
+`pyproject.toml`의 판, 배포된 전략 여덟과 그 문서와 등록 SQL, `docs/samples_for_strategy_agent` 아래의 문서.
 
 **구현 순서.**
 
 1. 호출 순서 시험 둘(`test_an_undeclared_run_keeps_the_baseline_series_call_trace`,
    `test_an_undeclared_session_keeps_the_baseline_series_call_trace`)을 먼저 쓰고, production 파일을 하나도 고치지
    않은 상태에서 돌려 통과시킨다. 그 출력을 QA 기록에 남긴다.
-2. core-lib(선언, 해석, 창, 받아들임, 읽기, 등록 비교, 능력), backtest-service, signal-service, trading-plugins,
-   web-api 시험, 문서와 skill 순으로 바꾼다.
+2. core-lib(선언, 해석, 창, 받아들임, 읽기, 등록 비교, 능력), backtest-service, signal-service, trading-plugins(작성
+   도구와 `discovery.py`의 id), web-api(`repository.py`의 행 경계와 그 시험), 문서와 skill 순으로 바꾼다.
 3. 1의 두 시험은 고치지 않는다. 고쳐야 한다면 선언하지 않은 동작이 바뀐 것이므로 멈추고 보고한다.
 
 ---
@@ -2590,7 +3119,23 @@ web-api의 production 코드, `apps/web`, 모든 `pyproject.toml`의 판, 배포
 9. 정의되지 않은 출력의 무한대는 Evidence에서 NaN과 구별되지 않는다. 오늘 등록된 그런 출력(Bollinger
    `percent_b`)은 NaN만 낸다. 무한대를 낼 수 있는 출력이 등록되면 되만들기 규칙이 그 차이를 잃는다.
 10. 형식이 틀린 등록 행의 처리(예외 대신 불일치)는 depth 밖의 형식 오류에도 적용된다. 지금 그런 행이 있으면 목록이
-    실패하므로 배포된 상태에서는 그런 행이 없다고 보지만, 운영 `signal_db`의 행을 조회하지는 않았다.
+    실패하므로 배포된 상태에서는 그런 행이 없다고 보지만, 운영 `signal_db`의 행을 조회하지는 않았다. 목록의 행
+    경계(2.1절)는 값마다 미리 검사하는 대신 전략 하나의 registry 조회와 네 단계를 한 번에 가둔다. 가두는 범위는 저장소
+    코드의 실수이며 `KeyboardInterrupt`, 요청 취소와 그 밖의 process 제어 신호, 돌아오지 않는 코드, process 상태를
+    망가뜨리는 코드는 범위 밖이다. 응답 모델로 바꿀 수 없는 값을 가진 카탈로그 전용 행은 이제 `catalog_only`가 아니라
+    `declaration_read_failed`로 보인다. 경계가 가둔 행은 사유 하나로 모이고, 서버 log도 id와 예외 클래스 이름만
+    담는다(traceback을 쓰면 실패한 예외를 다시 평가하기 때문이다). 예외 클래스 이름도 `str.__str__`로 기본 `str`로
+    바꿔 적으므로 이름이 `str` 하위 클래스여도 그 method는 불리지 않는다. metaclass가 `__name__` 읽기 자체를 바꾼
+    클래스는 범위 밖이다. 그래서 경계가 가둔 실패의 원인은 화면과 log만으로는
+    좁혀지지 않으며, 원인을 찾으려면 그 전략을 따로 불러 보아야 한다. 선언 읽기의 실패는 main처럼 traceback을 남긴다.
+    선언 읽기의 실패를 main과 같은 행(`allowlist_only`, `identity_mismatch`, `declaration_read_failed`)으로 두는 것은
+    결정 2를 "모든 단계의 실패가 그 행을 목록에 남기고 HTTP 200을 지킨다"는 격리로 읽은 작업 세션의 해석이며, 관리자가
+    2026-12-22에 이 읽기를 확인했다(2.1절과 11.2.2절의 "작업 세션의 해석, 2026-12-22 관리자 확인"). 그래서 main의 목록
+    시험은 고치지 않는다. 자금관리 정책의 mode
+    (`discover_money_management`)도 `str` 하위 클래스를 그대로 key로 쓰는 같은 모양이지만, 전략 목록의 행이 아니고
+    결정 2의 범위 밖이므로 이 이슈에서 바꾸지 않는다. `discover_strategies`가 fault 문구를 만들 때 import에 실패한
+    모듈의 예외를 `str`로 바꾸고(`discovery.py` 92행) 클래스 이름을 f-string에 넣는 것도 main 그대로다. 이것은 web-api가
+    시작할 때의 일이고 목록의 행이 아니므로 이 이슈에서 바꾸지 않는다.
 11. backtest와 signal 생성의 창이 같다고 말하는 것은 2.7절 3의 정의 P(P1–P5)가 모두 성립할 때뿐이다. P가 깨진
     실행(P2: `explicit`로 실행 timeframe에 series를 더하거나 `all`로 실행 timeframe의 선택을 바꾼 실행. 정책 요구가
     signal 생성과 같아도 깨진다, P3: signal 생성의 정책(자금관리를 지원하는
@@ -2608,8 +3153,16 @@ web-api의 production 코드, `apps/web`, 모든 `pyproject.toml`의 판, 배포
     이상을 만나면 기존 복구 예외로 다시 `rewarm`을 부른다. 실패한 판단 봉의 신호는 다시 만들어지지 않는다. 모든 세션에 같은 복구를 두는 것은 선언하지 않은 signal 세션의 오류 경로를 바꾸는 일이라 이 이슈에서 하지 않는다(11절
     "사람의 결정"의 1). 창을 가진 세션의 다시 데우기가 계속 실패하면 poll마다 다시 시도하고 오류를 기록한다.
 13. D 2 이상을 선언한 전략은 그 흐름의 warm-up이 늘어 같은 흐름의 다른 한 종목 series(정책이 읽는 ATR 포함)의 값이
-    D가 없을 때와 다를 수 있다(2.6절). paired series는 시드가 맞물린 쌍의 마지막 W개로 정해져 있어 바뀌지 않는다. 이것은 그 전략의 결과를 바꾸는 성질이므로 전략 작성자가 알아야 하며, 규범 문서와
-    skill에 적는다. 선언하지 않은 전략에는 해당하지 않는다.
+    D가 없을 때와 다를 수 있다(2.6절). paired series는 시드가 맞물린 쌍의 마지막 W개로 정해져 있어 바뀌지 않는다.
+    depth의 영향은 같은 흐름의 series에 그치지 않을 수 있다. turtle 자금관리의 일간 N은 실행이 시작되기 전에 Engine이
+    읽어 둔 일봉 목록의 처음부터 계산되고, 선언한 `history_depth`는 그 목록에 실행 시작 전의 일봉이 몇 개 들어가는지를
+    바꿀 수 있다. 그러므로 선언이 다른 실행 사이에서는 N이 다를 수 있으며, 같은 N을 가정해서는 안 된다. N의 식과,
+    판단에 판단 봉 마감 시각까지 마감된 일봉의 N만 쓰는 규칙은 바뀌지 않는다. N이 다르면 그것을 따르는 손절 거리와
+    수량도 달라질 수 있고, 손절에서의 계획 손실은 위험 예산 그대로다. 이 의존은 main에도 있으며 depth는 읽히는 일봉의 수를
+    바꿀 수 있는 길을 하나 더한다. depth를 선언하지 않은 전략의 N은 이 이슈로 바뀌지 않는다. 사람은 코드를 그대로 두고
+    이것을 문서에만 적기로 정했다(2.6절, 11.2.3절). turtle에는 새 type, 호출 흐름, 결정이 없으므로 새 다이어그램과 새
+    시험이 없고, 지킬 성질은 이미 있는 시험이 고정한다(2.6절의 목록, 7절). 이것은 그 전략의 결과를 바꾸는 성질이므로
+    전략 작성자와 검증자가 알아야 하며, 규범 문서와 두 skill에 같은 뜻의 한 문장으로 적는다(2.11절).
 14. 규범 문서 4.3절은 정책이 요구하는 capability를 전략이 제공하지 않으면 Adapter Manager가 생성 단계에서 실패해야
     한다고 적지만, `create_runtime`은 `requires_signal_exit`와 `supports_signal_exit`의 짝만 확인하고
     `supports_external_stop`과 `supports_external_take_profit`은 읽지 않는다(0.2절). 그래서 manual을 붙이는 시험
@@ -2627,7 +3180,7 @@ web-api의 production 코드, `apps/web`, 모든 `pyproject.toml`의 판, 배포
 |---|---|---|---|
 | 1 | 설계 전체 | 11 | 아래 표의 항목 전부를 저장소 코드와 대조해 받아들였다 |
 | 2 | 1회차 Blocking의 확인 | 6 | 해결되지 않은 셋(병렬 일치 문구, 등록 행 시험, 시험 주입 위치)과 새 셋(등록 비교의 해시 불가 값, 공통 시험의 중복 선언 길이, 실패한 rewarm 뒤 세션)을 고쳤다 |
-| 3 | 2회차의 확인 | 4 | 일치 조건을 정의 P 하나로 모으고, 계약 검사의 timeframe 정규화, paired 시드 문구, rewarm 순서도를 고쳤다 |
+| 3 | 2회차의 확인 | 4 | 일치 조건을 정의 P 하나로 모으고, 공통 규범 검사(`test_strategy_contract_suite.py`)의 timeframe 정규화, paired 시드 문구, rewarm 순서도를 고쳤다 |
 | 4 | 3회차의 확인 | 3 | manual 정책을 기준으로 정의 P의 P2와 P3를 고치고, 깊이 1의 값 모양과 실패한 rewarm 뒤 poll을 고쳤다 |
 | 5 | 4회차의 확인 | 3 | 시험용 전략의 decision contract, 선택(indicator_mode) 조건, 공통 시험의 정책 병합을 고쳤다 |
 | 6 | 5회차의 확인 | 3 | P2 근거 문구, 일봉 정책 행 제외, 시험용 manual 전략의 외부 stop 지원 표시를 고쳤다 |
@@ -2648,21 +3201,34 @@ web-api의 production 코드, `apps/web`, 모든 `pyproject.toml`의 판, 배포
 
 코드 리뷰(Codex, `gpt-6.2-sol`, xhigh)는 첫 회차에서 Blocking 3, 확인 회차에서 Blocking 2, 마지막 확인 회차에서 Blocking 0이었다.
 코드 리뷰의 지적을 고치면서 설계 본문(2절과 4절의 다이어그램)과 달라진 곳은 다음 셋이며, 구현을 읽는 사람은 본문 대신 이
-절을 따른다.
+절을 따른다. 다만 2는 2026-12-22에 2.1절의 목록 행 경계로 바뀌었으므로 따르지 않는다(11.2.2절).
+
+그 뒤 PR #113의 최종 코드 리뷰(Codex, `gpt-6.2-sol`, xhigh, 2026-12-21)는 Blocking 3(turtle의 일간 N, 공통 검사의
+회귀 시험, 목록의 HTTP 500)이었고, 이어진 확인 회차 셋은 Blocking 2, 1, 4였다. 마지막 확인 회차는 공통 검사의 회귀
+시험(배포된 전략이 창을 선언하면 깨지는 단언)과 목록의 HTTP 500(나중 읽기에서 예외를 내는 depth)을 해결되지 않은
+것으로 남기고, 새 Blocking 둘(`__str__`이 실패하는 `SystemExit` 하위 클래스, `StrategyMetadata`가 받는 `[3]`과
+`1.5`)을 더했다. turtle의 일간 N을 포함한 남은 지적 다섯은 사람이 2026-12-22에 결정했다(11.2.2절).
 
 1. **창의 값은 붙잡을 때 복사한다.** `core_lib.series.history`에 `capture_series_value(value)`(dict면 복사하고 숫자면 그대로)가 있고,
    `seed_and_buffer(state, candles, updates, check, *, windowed)`가 `windowed`가 참일 때만 그것을 쓴다. Engine의 `_update_indicators`와
    signal 생성의 `_process`도 창이 있는 key에만 같은 복사를 하고, 복사한 같은 객체를 현재 값, 창, 미뤄 둔 Evidence 행이 함께
    쓴다. 이유는 상태가 돌려준 dict를 다음 `update`에서 다시 쓰는 구현이 앞 봉 값을 덮어쓸 수 있기 때문이다. 깊이를 선언하지 않았거나
    1인 series는 지금처럼 상태가 돌려준 객체를 그대로 받는다(`OrderedDict`의 형식도 바뀌지 않는다).
-2. **등록 행이 전략 클래스 없이 잘못된 선언을 가진 경우.** `StrategyRepository._database_option`이 선언을 읽지 못한 행과 카탈로그에만 있는
-   행의 `required_indicators`를 응답 모델과 같은 검사(`TypeAdapter`로 검사하고 직렬화)에 통과시키고, 통과하지 못하면 경고를
-   남기고 빈 목록으로 보여 준다. 그 행은 기존 사유(`catalog_only` 또는 `declaration_read_failed`)를 그대로 갖고 다른 행에는
-   영향이 없다. 2.1절의 행 격리 규칙이 이 경우에도 성립하도록 한 결정이다.
+2. **(2026-12-22에 대체됨) 등록 행이 전략 클래스 없이 잘못된 선언을 가진 경우.** 한때 `StrategyRepository._database_option`이
+   선언을 읽지 못한 행과 카탈로그에만 있는 행의 `required_indicators`를 응답 모델과 같은 검사(`TypeAdapter`로 검사하고
+   직렬화)에 값마다 미리 통과시키고, 통과하지 못하면 경고를 남기고 빈 목록으로 보이며 기존 사유를 그대로 두었다. 이 값마다의
+   검사는 목록을 지키지 못했다(나중 읽기에서 예외를 내는 값, `__str__`이 실패하는 `SystemExit`, `StrategyMetadata`가 받는
+   `[3]`과 `1.5`가 응답 단계에서 HTTP 500을 냈다). 그래서 사람의 결정 2(11.2.2절)에 따라 없애고, 2.1절의 목록 행 경계가
+   대신한다. 그 경계에서 이런 행의 사유는 `declaration_read_failed`다.
 3. **author_check 단계 2.** 지원하는 timeframe이 모두 잘못된 경우 `timeframe-format` 발견만 돌려주고, 창 거부 검사는 해석에 성공한 선언에만
    한다(5.6절의 "해석 성공" 가지와 같다).
 
-### 11.2 사람의 결정(2026-12-21)
+### 11.2 사람의 결정
+
+이 문서의 다른 절이 '11절 "사람의 결정"'의 A, B, C 또는 1부터 4까지를 가리키면 11.2.1절의 항목이다. 11.2.2절의 항목은
+"결정 1"처럼 적는다. 11.2.3절은 같은 날 결정 1을 바꾼 나중 결정이다.
+
+#### 11.2.1 사람의 결정(2026-12-21)
 
 작업 세션이 위 검토 결과와 남긴 지적을 관리자에게 보냈고, 관리자가 사용자의 결정을 그대로 전달했다.
 
@@ -2685,3 +3251,189 @@ web-api의 production 코드, `apps/web`, 모든 `pyproject.toml`의 판, 배포
 3. manager가 `supports_external_stop`과 `supports_external_take_profit`을 확인하지 않는 것(10절 14)은 1과 같은 이유로 고치지
    않는다.
 4. 배포된 전략 여덟의 docstring이 `series.history_depth`를 인용하는 것은 승인된 범위에 따라 고치지 않는다.
+
+#### 11.2.2 사람의 결정(2026-12-22)
+
+작업 세션이 PR #113의 최종 코드 리뷰에서 남은 지적(11.1절 끝)을 관리자에게 보냈고, 관리자가 사용자의 결정을 그대로
+전달했다. 자동 응답이 아니라 사용자의 결정이다.
+
+**결정 1 (turtle의 일간 N, 최종 리뷰의 1).** 코드는 그대로 둔다. 처음 전달된 결정은 영향을 기록하고 고정 시험 둘로
+고정하며, N이 바뀌는 정확한 조건과 관리자가 계산한 한계를 적으라는 것이었다. 같은 날의 나중 결정이 시험 둘과 정확한
+조건을 적으라는 지시를 철회했다(11.2.3절). 남은 내용은 다음과 같다.
+
+- 기록할 사실: 2.6절의 문단. turtle의 일간 N은 실행이 시작되기 전에 읽어 둔 일봉 목록의 처음부터 계산되고, depth는
+  그 목록에 실행 시작 전의 일봉이 몇 개 들어가는지를 바꿀 수 있으므로, 선언이 다른 실행 사이에서 같은 N을 가정하지
+  않는다. N의 식과 판단 봉 마감까지 마감된 일봉의 N만 쓰는 규칙은 그대로다. 손절 거리와 수량은 N을 따르고 손절에서의
+  계획 손실은 위험 예산 그대로다. 이 설계는 이 사실을 코드와 대조해 2.6절에 적었다.
+- 이 의존은 main에 이미 있다(main에서도 선언한 series에 따라 읽히는 일봉의 수가 달라질 수 있다). depth는 그 수를 바꿀
+  수 있는 길을 하나 더한다.
+- 적는 곳: 이 문서의 2.6절과 10절 13, 이 절, `docs/strategy-authoring-contract.md`, `.claude/skills/author-strategy/SKILL.md`,
+  `.claude/skills/verify-strategy/SKILL.md`(문장은 2.11절).
+
+**결정 2 (전략 목록, 최종 리뷰의 3과 넷째 확인 회차의 새 Blocking 둘).** 값마다의 검사 대신 행 하나의 경계를 둔다.
+
+- `StrategyRepository.list`의 두 경로(`_database_option`, `_code_registry`)에서 전략 행 하나마다 경계 하나가 전략 코드에서 온
+  것을 평가하는 모든 단계(선언 읽기, 대조, 응답 행 만들기, 순수 JSON 값으로 바꾸기)를 덮는다. 잡는 것은 main이 같은
+  목적으로 이미 쓰는 `(Exception, SystemExit)`이다(`discovery.py`, `repository.py`, `reconciliation.py`).
+- 안에서 무엇이든 예외를 내면 그 전략은 순수 값만으로 만든 최소 행(`runnable` False, 기존 사유 `declaration_read_failed`)이
+  되고 실패는 서버 log에 남는다. 처리기는 실패한 객체를 다시 평가하지 않는다(감싸지 않은 `str(error)` 등). 다른 행은
+  그대로 돌아온다. 새 사유 값과 `apps/web`의 변경은 없다.
+- 경계 밖에서는 이미 바꾼 순수 값만 쓰므로 응답을 검증하고 쓸 때 전략 코드의 것이 다시 평가되지 않는다. 만드는 방법은
+  설계가 정한다(2.1절: `model_validate_json(model_dump_json())`).
+- 경계가 대신하는 값마다의 검사(`_encode_as_the_response`와 그 보조 함수)를 없앤다. 등록 값의 형식이 틀리면 불일치
+  문구를 낸다는 2.1절의 대조 규칙은 둔다. `reconciliation.py`의 `_error_text`는 리뷰가 재현한 `SystemExit` 경우에도
+  안전하게 한다.
+- `StrategyMetadata`의 검사는 이 이슈에서 강화하지 않는다. `supported_timeframes=[3]`과 `min_history=1.5`는 HTTP 200과
+  실행할 수 없는 행이 되고 건강한 행은 그대로여야 한다. 경계가 `StrategyMetadata`를 바꾸지 않고 이것을 덮지 못하면 멈추고
+  보고한다. 이 설계는 덮을 수 있음을 읽기 전용 모의 구현으로 확인했다(2.1절).
+- 경계의 범위를 2.1절에 적는다: 전략 모듈은 저장소 코드이며 경계는 그 코드의 실수를 가두고 적대적인 코드를 가두지
+  않는다. 가두지 않는 것은 `KeyboardInterrupt`, 요청 취소와 그 밖의 process 제어 신호, 돌아오지 않는 코드, process 상태를
+  망가뜨리는 코드다. 이 범위를 Codex 요청문에 넣어, 범위 밖의 지적은 Blocking이 아니라 범위 밖으로 보고되게 한다.
+- 시험(두 목록 경로 모두): 리뷰의 재현 넷(나중 읽기에서 필드가 예외를 내는 depth, `__str__`이 예외를 내는 `SystemExit`
+  하위 클래스, `supported_timeframes=[3]`, `min_history=1.5`)이 각각 HTTP 200, 그 행은 실행할 수 없음, 건강한 행은
+  그대로이고, 네 단계 각각에 넣은 실패도 같은 방식으로 갇힌다(7절).
+- 설계가 이 결정을 읽은 방식(설계 확인에서 드러나 정한 것):
+  - "안에서 무엇이든 예외를 내면"을 선언 읽기의 실제 실패에 어떻게 적용하는지는 사용자의 결정이 정하지 않았다. 이
+    설계의 읽기는 작업 세션의 해석이며, 아래 "작업 세션의 해석, 2026-12-22 관리자 확인" 문단에 적는다. 관리자는
+    2026-12-22에 이 읽기를 확인했다(11.2.3절).
+  - "처리기는 실패한 객체를 다시 평가하지 않는다"는 경계의 처리기와 `_malformed`에 적용하며, 두 log 모두 `exc_info`
+    없이 id와 예외 클래스 이름만 적는다. traceback을 쓰는 log는 실패한 예외의 `__str__`을 부르고 `__notes__`의 순회에서
+    난 `SystemExit`을 밖으로 내기 때문이다. 예외 클래스 이름은 `_error_class_name`(`str.__str__(type(error).__name__)`)으로
+    기본 `str`로 바꿔 적는다. 이름 자체가 `str` 하위 클래스일 수 있고, 그 이름을 그대로 `%s`에 넘기면 logging이 그
+    이름의 `__str__`을 부르기 때문이다(2.1절). 선언 읽기의 main 처리기는 main의 시험이 `exc_info`를 단언하므로 그대로
+    둔다.
+  - "다른 행은 그대로 돌아온다"를 지키려고 registry 조회를 경계 안에 넣고, 경계 밖의 id 정렬이 전략 코드를 부르지
+    않도록 `discover_strategies`가 `str`인 id를 기본 `str`로 바꾼다(2.1절의 id). 결정의 범위가 가두지 않는 것에 `str`
+    하위 클래스인 id가 들지 않기 때문이다.
+
+> **작업 세션의 해석, 2026-12-22 관리자 확인(결정 2의 "안에서 무엇이든 예외를 내면").** 이 문단은 사용자의 결정이
+> 아니라 작업 세션(worker)의 해석이며, 관리자가 2026-12-22에 확인했다.
+>
+> - **요구를 읽은 방식.** 결정 2의 요구를 가두기로 읽는다. registry 조회와 네 단계의 어느 실패든 그 전략의 행은 목록에
+>   남고(`runnable` False), 응답은 HTTP 200이며, 다른 행은 그대로다.
+> - **실제 선언 읽기의 실패는 지금의 갇힌 행을 지킨다.** `get_metadata()`나 `get_parameter_schema()`의 실제 실패는 선언
+>   읽기 안의 main 처리기가 이미 가두고 있으므로 그 행은 지금 그대로다. 코드 경로는 `allowlist_only`(`strategy_version`은
+>   클래스의 `VERSION`), 카탈로그 경로는 `identity_mismatch` 또는 카탈로그 행의 값으로 채운 `declaration_read_failed`이며,
+>   log도 main의 문구와 `exc_info`다.
+> - **최소 행이 되는 것.** 그 처리기가 잡지 않는 실패만 최소 행이 된다. 조회(카탈로그 경로의 `KeyError`는 빼고), 처리기
+>   자신의 log 호출이 낸 예외, 대조, 응답 행 만들기, 순수 값으로 바꾸기에서 빠져나온 예외다.
+> - **이렇게 읽은 이유.** main의 `test_code_registry_isolates_and_logs_each_declaration_failure`와
+>   `test_declaration_errors_and_system_exit_are_isolated_from_other_rows`가 이 행(`allowlist_only`, `identity_mismatch`,
+>   채워진 `declaration_read_failed`), log 문구와 `exc_info`, 사유의 순서, `VERSION` "9.9.9"를 고정하고, 0.5절은 main의
+>   시험을 고치지 않기로 했다. 두 행 모두 실행할 수 없고 HTTP 200이며 건강한 행은 그대로이므로 결정의 시험 요구는
+>   성립한다.
+> - **관리자의 확인(2026-12-22).** 관리자는 이 읽기를 확인했다. main의 처리기가 이미 가두는 실제 선언 읽기의 실패는
+>   main의 행, log, 사유 순서를 지키고, 그것을 고정하는 main의 시험은 바뀌지 않는다. 최소 행은 행 경계까지 빠져나온
+>   실패에만 쓴다. 결정 2의 뜻은 한 전략의 어떤 실패도 목록 전체를 실패시키지 않고, 그 전략은 실행할 수 없는 행으로
+>   보이며, 다른 행은 그대로라는 것이다. 그래서 실제 선언 읽기의 실패까지 최소 행으로 바꾸는 대안은 택하지 않는다.
+
+**결정 3 (공통 검사의 회귀 시험, 최종 리뷰의 2).** 그 회귀 시험은 배포된 전략의 선언에 기대면 안 된다(넷째 확인
+회차의 2: `bollinger-band-bounce`가 창을 선언하면 단언이 깨진다). 이 파일이 다른 곳에서 하듯 시험 전용 전략으로
+만든다(7절).
+
+**절차.**
+
+- 설계를 먼저 고친다(2.1, 10, 11.2절과 시험 계획 표). Codex가 바뀐 절을 확인한 뒤 구현하고 QA 전체를 돌린다. Codex가
+  4251d0b 이후의 고친 diff 전체를 리뷰하고 남은 지적 다섯(최종 리뷰의 1, 2, 3과 새 둘: `SystemExit`의 `__str__`,
+  `StrategyMetadata`의 경우)을 확인한다. 그 뒤 새 시험이 일부러 깨뜨린 것을 잡는지 확인하고(더한 시험의 인수 시험,
+  단계 7) `docs/acceptance-issue-66.md`를 고친다.
+- 아직 맞는 커밋하지 않은 수정은 둔다(Codex가 해결로 표시한 Non-blocking 둘: 규범 문서와 author-strategy skill의 finding
+  이름 문구, depth 1 signal 시험의 ATR fixture). 알려진 문서 오류는 Non-blocking이어도 push 전에 고친다.
+- 수렴 규칙: 이어진 두 Codex 확인이 모두 Blocking 0이 아니면 셋째 수정 회차를 시작하지 않고 멈추고 묻는다.
+
+**이 결정으로 고친 이 문서의 곳.** 0.3절과 0.4절, 2.1절(규칙 표의 두 행, 등록 행 비교의 code block, `_error_text`와
+`_malformed`의 log, 목록의 행 경계와 행을 정하는 규칙, 순수 값의 왕복, 경계의 처리기, discovery의 id), 2.6절(turtle의
+일간 N 문단, 11.2.3절의 변경을 따름), 2.11절(규범 문서와 두 skill의 turtle 문장 하나씩, 그리고 커밋하지 않은 수정과 맞춘
+4.4.1절과 author-strategy 3절의 finding 이름 문구), 2.12절, 4절(`StrategyRepository`, `_DeclarationRead`, `web_api_repository`, `StrategyOption`,
+reconciliation의 새 함수, `trading_plugins_discovery`, `InProcessStrategyRegistry`), 5.6절의 참가자 이름, 5.8절(신규),
+6.10절, 6.15절(신규), 7절(새 행과 바뀐 기대값), 8절, 10절의 10과 13, 11.1절(2를 대체됨으로 표시하고 최종 리뷰의
+경과를 더함), 이 절, 11.2.3절, 11.3절부터 11.5절. 11.2.1절의 2026-12-21 항목 가운데 이 결정과 어긋나는 것은 없다(그 3은 manager의 external
+stop 확인에 관한 것이다).
+
+#### 11.2.3 결정 1의 변경(2026-12-22, 나중)
+
+관리자가 같은 날 사용자의 나중 결정을 그대로 전달했다. 자동 응답이 아니라 사용자의 결정이다. 결정 1은 "문서와 시험"에서
+"문서만"으로 바뀌었다.
+
+- **철회한 것.** 결정 1의 고정 시험 둘과, N이 바뀌는 정확한 조건을 적으라는 지시다.
+- **이유(사용자).** 실행 시작 전에 읽은 일봉의 수가 다르면 N이 달라질 수 있다는 것은 식에서 바로 나오는 사실이라 시험이 필요
+  없다. 지켜야 할 것은 이 branch에 이미 시험이 있다. N의 식은
+  `test_turtle_n_uses_only_finalized_candle_values_and_wilder_update`, 미래 참조 없음은
+  `test_turtle_sized_from_the_last_daily_bar_closed_by_the_decision`과
+  `test_vessel_turtle_uses_only_prior_finalized_daily_n_and_records_plan`, depth가 그 흐름의 warm-up을 늘리는 것은
+  `test_history_depth_extends_the_warmup_of_its_stream`과 `test_required_bars_and_preload_updates_follow_the_declared_depth`가
+  고정한다. 다섯 이름은 `services/` 아래에서 모두 찾아 확인했다(파일은 2.6절).
+- **설계에 적는 것.** depth의 영향을 그 흐름에 한정하던 문장을 고치고, 경우의 목록이 아닌 메커니즘의 문단 하나로
+  바꾼다(2.6절, 10절 13). 어떤 조건에서만 N이 바뀐다는 주장과 원인의 전체 목록은 적지 않는다.
+- **설계에서 없앤 것.** 앞선 수정 회차가 철회된 지시를 따르려고 더한 turtle 일간 입력의 경우 표, 하한을 풀고 일봉을 새로
+  읽는 경우의 규칙, turtle 흐름도, 여러 경우로 나눈 시험과 그 시험의 피드 fixture, 그 시험 계획 행과 구현 파일 목록의
+  항목이다. turtle에는 이 이슈에서 새 type, 호출 흐름, 결정이 없으므로 새 다이어그램과 새 시험이 없다(2.6절).
+- **규범 문서와 두 skill.** 같은 뜻의 한 문장씩이다. 2.11절이 앞서 정했던 turtle의 긴 문장들은 이 한 문장으로 바뀐다.
+  문서와 skill은 구현 단계에서 고친다.
+- **셋째 설계 확인의 지적.** Blocking(맞물린 쌍의 부족도 하한을 풀게 하는데 열거한 규칙에 없음)과 turtle 흐름도에 관한
+  Non-blocking은 열거한 규칙을 없애면서 끝난다. discovery의 hash 실패 경로에 전용 시험이 없다는 Non-blocking은
+  고친다(11.5절).
+- **그대로인 것.** 결정 2와 3, 목록 경계의 범위와 한계는 그대로다. turtle의 코드와 시험은 바꾸지도 더하지도 않는다.
+- **관리자의 확인.** 같은 전달에서 관리자는 결정 2에 대한 작업 세션의 해석(2.1절)을 확인했다. main의 처리기가 이미 가두는
+  실제 선언 읽기의 실패는 main의 행, log, 사유 순서를 지키고 그것을 고정하는 main의 시험은 바뀌지 않는다. 최소 행은 행
+  경계까지 빠져나온 실패에만 쓴다. 결정 2의 뜻은 한 전략의 어떤 실패도 목록 전체를 실패시키지 않고, 그 전략은 실행할 수
+  없는 행으로 보이며, 다른 행은 그대로라는 것이다.
+
+### 11.3 2026-12-22 설계 수정의 확인(Codex)
+
+Codex(`gpt-6.2-sol`, xhigh)가 11.2.2절의 결정으로 바뀐 절을 확인했고, Blocking 7과 Non-blocking 1을 냈다. 설계 agent가 각
+지적을 이 저장소의 코드와 읽기 전용 메모리 probe로 다시 확인했다. 여덟 모두 사실이었고 모두 이 설계의 잘못이었다.
+기각한 지적은 없다.
+
+| 지적 | 판단 | 설계의 잘못과 고친 곳 |
+|---|---|---|
+| 1. turtle 일간 입력의 규칙(Blocking) | 받아들임, 뒤에 대체됨 | 설계가 turtle의 일간 입력이 늘어나는 경우를 틀리게 적었다(옮겨 간 구간의 원천이 비면 일봉이 같고, 이른 하한이 기준 실행에서 하한을 풀지 않게 하면 일봉이 준다). 그때 경우의 규칙, 흐름도, 시험을 더했으나, 11.2.3절의 변경으로 그것을 모두 없애고 경우를 열거하지 않는 메커니즘의 문단(2.6절)으로 바꾸었다 |
+| 2. 비교의 기준(Blocking) | 받아들임, 뒤에 대체됨 | 2.11절과 10절 13이 하한이 옮겨 가는 조건의 비교 기준을 "다른 모든 흐름"으로 잘못 적었다(같은 흐름의 전략 `min_history`도 기준에 든다). 그 조건의 서술은 11.2.3절의 변경으로 없앴다 |
+| 3. `str` 하위 클래스인 전략 id(Blocking) | 받아들임 | 2.1절이 registry의 key를 기본 `str`로 보았다. discovery는 하위 클래스를 그대로 key로 두고 `list()`가 경계 밖에서 정렬한다. 범위 밖으로 둘 근거가 없으므로 `discover_strategies`가 id를 `str.__str__`로 바꾸게 했다(2.1절, 4절, 5.8절, 6.15절, 7절, 8절) |
+| 4. 실패의 log가 예외를 다시 평가함(Blocking) | 받아들임 | 2.1절이 `_LOGGER.exception`과 `exc_info`가 안전하다고 적었다. traceback은 `__str__`을 부르고, `__notes__`의 순회에서 난 `SystemExit`은 log 밖으로 나간다(Python 3.12.16에서 확인). 경계의 처리기와 `_malformed`의 log를 id와 예외 클래스 이름만 적게 고치고, 7절에 `__str__`, `__repr__`, `__format__`을 세는 단언을 두었다 |
+| 5. 실제 선언 읽기의 실패와 주입한 실패의 행(Blocking) | 받아들임 | 설계가 두 경우의 행을 하나의 규칙으로 적지 않았다. "예외를 잡은 곳이 행을 정한다"를 2.1절의 표로 적고, 실제 실패의 시험을 7절에 더했다. 실제 실패의 행은 main과 같다(11.2.2절의 읽기. 다음 확인에서 이 읽기는 작업 세션의 해석으로 다시 적었고, 관리자가 2026-12-22에 확인했다, 11.4절과 11.2.3절) |
+| 6. registry 조회의 실패가 시험되지 않음(Blocking) | 받아들임 | 7절의 주입 시험이 선언 읽기부터 시작했다. 조회 자리(카탈로그 경로의 `KeyError`와 다른 예외, 코드 경로의 모든 예외)를 더했다 |
+| 7. 회귀 시험이 배포된 선언에 닿음(Blocking) | 받아들임 | 공통 검사의 시험이 `_DISCOVERED`와 `_CASES`에 넣어 배포된 전략 전체의 검사를 돌렸고, HTTP 시험이 `with TestClient(app)`로 lifespan에 들어가 배포된 registry를 만들었다. 공통 검사는 자기 표와 `check_*` 직접 호출로, HTTP 시험은 `with` 없는 `TestClient(app)`로 바꾸었다(둘 다 probe로 확인) |
+| 8. JSON 왕복의 서술(Non-blocking) | 받아들임 | `model_dump_json()`은 `str`을 돌려주는데 2.1절과 5.8절이 bytes라고 적었고, 응답이 바꾸지 않을 때와 같다고 적었다. `inf`인 `envelope_tolerance`는 왕복에서 실패해 최소 행이 된다. 2.1절과 5.8절을 고쳤다 |
+
+지적 밖에서 설계 agent가 더한 것 하나: `_error_text`가 `str(error)`의 결과를 `str.__str__`로 바꾼다. `__str__`이 `str`
+하위 클래스를 돌려주고 그 `__format__`이 `SystemExit`을 내면 `_malformed`의 f-string에서 예외가 밖으로 나가는 것을
+재현했기 때문이다(2.1절).
+
+### 11.4 2026-12-22 설계 수정의 둘째 확인(Codex)
+
+Codex(`gpt-6.2-sol`, xhigh)가 11.3절의 수정을 다시 확인했고, 11.3절의 2, 3, 4, 6, 7, 8을 해결로 표시했다. 남은 것은
+Blocking 3(1, 5, 9)과 Non-blocking 6(10–15)이다. 설계 agent가 각 지적을 이 저장소의 코드와 읽기 전용 메모리 probe로
+다시 확인했다. 아홉 모두 사실이었고 기각한 지적은 없다. 5를 뺀 여덟은 이 설계의 잘못이다. 5는 사실 서술은 맞았지만,
+설계가 자기의 읽기를 사용자의 결정 아래 확정된 것처럼 적은 것이 잘못이었다.
+
+| 지적 | 판단 | 설계의 잘못과 고친 곳 |
+|---|---|---|
+| 1. 한쪽만 하한을 푸는 turtle 규칙(Blocking) | 받아들임, 뒤에 대체됨 | 설계의 여러 곳이 한 실행만 하한을 풀 때 일봉이 "는다", "준다"로 단정했으나 같을 수도 있었다. 그때 서술을 "늘 수도, 줄 수도, 같을 수도 있다"로 맞추었으나, 11.2.3절의 변경으로 그 규칙의 서술을 모두 없앴다 |
+| 5. 실제 선언 읽기의 실패(Blocking) | 사실은 확인함. 행동은 바꾸지 않음(작업 세션의 결정, 2026-12-22 관리자 확인) | Codex의 사실(실제 `get_metadata()` 실패가 HTTP에서 코드 경로 `allowlist_only`, 카탈로그 경로 `identity_mismatch`나 채워진 `declaration_read_failed`가 됨)은 맞다. 작업 세션은 이 행동을 바꾸지 않기로 했다. main의 시험이 그 행과 log를 고정하기 때문이다. 설계는 이것을 "결정 2를 읽은 방식"으로 확정해 적었으므로, 2.1절과 11.2.2절에 "작업 세션의 해석" 문단을 두고 관리자의 확인을 구했다. 0.3절, 2.1절의 표, 2.12절, 4절의 note, 5.8절, 6.15절, 7절, 8절, 10절 10에 같은 표시를 두었다. 관리자는 2026-12-22에 이 읽기를 확인했고(11.2.3절), 그 표시는 모두 "2026-12-22 관리자 확인"이 되었다 |
+| 9. 예외 클래스 이름이 대체 문구에서 빠져나감(Blocking) | 받아들임 | 2.1절은 예외 클래스 이름을 Python이 둔 이름이라 안전하다고 보고 metaclass만 범위 밖으로 두었다. 보통의 `type`으로도 이름이 `str` 하위 클래스일 수 있고, `%s`의 log가 그 `__str__`에서 `SystemExit`을 내 처리기가 `_unlisted_option`에 이르지 못하며, `_error_text`는 하위 클래스를 돌려주었다(probe에서 재현했다). 두 서비스에 `_error_class_name`(`str.__str__(type(error).__name__)`)을 두어 `_malformed`, `_error_text`의 대체 문구, 경계의 처리기가 쓰게 하고, 7절의 `_error_text` 시험과 주입 시험에 그 경우를, 공통 단언에 기록 `args`의 type을 더했다(2.1절, 4절, 5.8절, 6.10절, 6.15절, 7절, 8절, 10절 10) |
+| 10. turtle 흐름도의 두 가지에 시험이 없음(Non-blocking) | 받아들임, 뒤에 대체됨 | 그때 turtle 시험의 경우를 늘렸으나, 11.2.3절의 변경으로 turtle 흐름도와 그 시험을 없앴다 |
+| 11. 일봉이 늘어도 N이 같을 수 있음(Non-blocking) | 받아들임, 뒤에 대체됨 | 설계가 일봉이 늘면 손절 거리와 수량이 바뀐다고 바로 이었다. true range가 모두 같으면 N이 같다. 2.6절의 문단은 "N이 다를 수 있다"고만 적고 같은 N을 가정하지 말라고 하므로 이 경우를 포함한다. 그때 더한 경우와 흐름도의 판단은 11.2.3절의 변경으로 없앴다 |
+| 12. 하한 규칙의 피드 조건(Non-blocking) | 받아들임, 뒤에 대체됨 | Engine은 `limit_history`를 가진 피드(`_BoundedHistory`)에만 하한을 건다. 그때 그 조건을 서술과 시험에 더했으나, 11.2.3절의 변경으로 하한 규칙의 서술과 시험을 없앴다. 2.6절의 문단은 depth가 일봉의 수를 "바꿀 수 있다"고만 적으므로 이 조건과 어긋나지 않는다 |
+| 13. 응답 행의 after-validator(Non-blocking) | 받아들임 | 2.1절이 `StrategyListResponse(data=행들)`이 행을 다시 검증하지 않는다고 적었다. 필드는 다시 검증하지 않지만 after-validator `validate_response_invariants`는 다시 돈다. 그 validator는 기본 값 필드만 읽으므로 전략 객체를 다시 평가하지 않는다. 2.1절, 5.8절, 7절의 다시 읽지 않음 시험을 고쳤다 |
+| 14. id fixture가 실패하는 곳(Non-blocking) | 받아들임 | 7절이 고치기 전 코드에서 `FaultyId`가 `list()`의 정렬에서 실패한다고 적었다. 실제로는 discovery의 `not strategy_id`가 `__bool__`을 불러 정렬보다 먼저 실패한다. 정규화는 그대로 두고, 시험을 `FaultyId`와 정렬 비교만 예외를 내는 `OrderingId`의 두 변형으로 나누어 두 실패 지점을 따로 적었다(2.1절, 5.8절, 7절, 8절) |
+| 15. JSON 다시 읽기 거부의 HTTP 경우(Non-blocking) | 받아들임 | 다이어그램의 inf `envelope_tolerance`는 `model_validate_json()`에서만 실패하는데 그 경우의 시험이 없었다. 7절에 `test_a_profile_that_cannot_be_read_back_is_contained_to_its_row`를 더하고, profile은 대조 사유가 없을 때만 실리므로 이 실패가 카탈로그 경로의 실행할 수 있는 행에서만 생긴다는 것을 2.1절, 5.8절, 6.15절에 적었다 |
+
+이 확인은 11.2.2절의 수렴 규칙("이어진 두 Codex 확인이 모두 Blocking 0이 아니면 셋째 수정 회차를 시작하지 않고 멈추고
+묻는다")의 둘째 확인이다. 11.3절의 확인은 Blocking 7, 이 확인은 Blocking 3이었다. 이 셋째 수정 회차는 작업 세션이
+시작했다.
+
+### 11.5 2026-12-22 설계 수정의 셋째 확인(Codex)
+
+Codex(`gpt-6.2-sol`, xhigh)가 11.4절의 수정을 다시 확인했고, 11.4절의 1, 5, 9, 10, 11, 12, 13, 14, 15를 해결로 표시했다
+(5는 작업 세션의 해석이 일관되고 관리자의 확인을 기다린다고 적힌 상태로). 새 지적은 Blocking 1과 Non-blocking 2였다. 그 뒤
+관리자가 결정 1의 변경(11.2.3절)을 전달했고, 이 회차는 그 변경과 아래 처리를 함께 반영했다.
+
+| 지적 | 판단 | 처리 |
+|---|---|---|
+| 맞물린 쌍의 부족도 turtle의 일봉을 다시 읽게 함(Blocking) | 사실, 이 설계의 잘못. 열거한 규칙과 함께 끝남 | `_short_warmups`(`engine.py` 2017–2041행)는 흐름의 봉 수와 함께 paired series의 맞물린 쌍 수도 보고, 모자라면 `_load_histories`가 하한을 풀고 다시 읽는다. 설계가 열거한 규칙은 흐름의 봉 수만 원인으로 적어 이 경우를 빠뜨렸다. 11.2.3절의 변경으로 열거한 규칙, 경우 표, 흐름도, 시험을 없앴고, 2.6절의 문단은 원인을 열거하지 않으므로 이 경우도 그 문단 안에 든다 |
+| 다른 N이 첫 판단 전에 같아질 수 있음(Non-blocking) | 사실(Codex의 재현), 흐름도와 함께 끝남 | 시드가 다른 두 N은 float 계산에서 첫 판단 전에 같은 값이 될 수 있다. 이 경로를 빠뜨린 것은 없앤 turtle 흐름도이며, 2.6절의 문단은 N이 "다를 수 있다"고만 적어 이 경우와 어긋나지 않는다 |
+| discovery의 hash 실패 경로에 전용 시험이 없음(Non-blocking) | 받아들임, 이 설계의 잘못 | `FaultyId`는 `__bool__`에서, `OrderingId`는 정렬에서 실패하므로, 진리값 검사가 통과하고 `found.get(strategy_id)`(`discovery.py` 116행)의 `__hash__`가 예외를 내는 5.8절의 경로를 따로 덮는 시험이 없었다. 메모리 probe로 그 경로를 확인했다(`not`과 `is_plugin_identifier`는 `__hash__`를 부르지 않고 `dict.get`이 부르며, `str.__str__`로 바꾼 값은 부르지 않는다). 7절에 `test_discovery.py::test_a_strategy_id_whose_hash_raises_is_registered_as_a_plain_str` 행을 더하고, 7절의 "시험이 없는 가지"와 8절의 `test_discovery.py` 항목을 맞추었다 |
+
+같은 회차에서 관리자의 확인을 기다린다는 표시를 모두 "2026-12-22 관리자 확인"으로 바꾸었다(0.3절, 2.1절, 2.12절,
+4절의 note, 5.8절, 6.15절, 7절, 8절, 10절 10, 11.2.2절).
