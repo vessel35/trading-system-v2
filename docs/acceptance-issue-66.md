@@ -242,3 +242,198 @@ Blocking 1, 둘째 회차는 정책이 받는 입력을 검사하지 않는다�
 추가 시험 뒤의 QA(stage 5, Haiku 5.5): 저장소 루트 `pytest services -q` 3023 통과, `pytest scripts/research/tests -q` 77 통과,
 `ruff check`와 `ruff format --check`와 바뀐 다섯 서비스의 mypy가 모두 0으로 끝났다. 그 뒤 16c 시험을 다시 쓴 뒤에는 signal-service의
 시험, 저장소 전체의 ruff, signal-service의 mypy를 다시 돌려 통과했다.
+
+## 10. 2026-12-22 수정 회차
+
+- 시험 대상: 커밋 `4251d0b`부터 `6b9cc2a`(HEAD, 로컬, push 전)까지의 diff(`git diff 4251d0b..HEAD`). 바뀐 production 파일은
+  `services/web-api/web_api/repository.py`, `services/core-lib/core_lib/strategy/reconciliation.py`,
+  `services/trading-plugins/trading_plugins/discovery.py` 셋이고, 시험 파일과 문서가 함께 바뀌었다.
+- 기준 문서: 설계 문서 2.1절(등록 행 비교, 목록의 행 경계, discovery의 id), 7절의 목록 경계 행과 공통 검사 회귀 행,
+  11.2절(2026-12-21과 2026-12-22 사람의 결정, 결정 1의 변경).
+- 수행: stage 7 인수 시험 agent(Opus 5.5, effort high), 2026-12-22.
+- 기준선: 시작할 때 `git status --porcelain --untracked-files=all`의 출력은 `?? .env.bak-m4pro` 한 줄이었고,
+  `git diff --stat`의 출력은 비어 있었다.
+
+### 10.1 방법
+
+1절과 같다. 변이는 Edit 도구로 하나씩 넣고 같은 도구로 원래 문자열로 되돌렸으며, 되돌릴 때마다 `git diff --stat`의 출력이
+비어 있는 것을 확인했다(표의 "되돌림" 열의 "확인"). 변이마다 다른 `PYTHONPYCACHEPREFIX`를 썼고, 명령의 형식은 1절과 같다
+(`-q -p no:cacheprovider --tb=line -rf`, `-x` 없음). 시험은 더하지 않았다. 줄 번호는 커밋 `6b9cc2a`의 줄이다.
+
+이 회차에서 처음 쓰는 파일 이름은 다음과 같다. `repository.py`, `reconciliation.py`, `test_strategy_runnability.py`,
+`test_strategy_manager.py`, `test_strategy_contract_suite.py`의 경로는 1절의 표와 같다.
+
+| 파일 이름 | 경로 |
+|---|---|
+| `test_discovery.py` | `services/trading-plugins/tests/test_discovery.py` |
+| `discovery.py` | `services/trading-plugins/trading_plugins/discovery.py` |
+
+변이를 넣은 방식은 다음과 같다.
+
+- 지시 하나가 두 경로(카탈로그 경로 `_database_option`, 코드 경로 `_code_option`)에 걸치면 경로마다 따로 넣었다.
+- "바깥 처리기를 없앤다"는 처리기가 아무것도 잡지 않도록 `except ()`로 바꾸어 넣었다. 처리기를 지운 것과 동작이 같고,
+  들여쓰기가 바뀌지 않아 되돌림을 확인하기 쉽다.
+- 지시받은 변이에 더해, 같은 자리를 약하게 바꾼 변이(`SystemExit`을 빼고 `Exception`만 잡기, 클래스 이름의 기본 `str`
+  변환 빼기 등)를 몇 개 더했다. 번호 끝에 `b`나 `c`를 붙였다.
+- 공통 검사 회귀(d)의 변이는 시험 파일 자신을 바꾼다. 그래서 잡히지 않은 경우에는, 배포된 전략이 창을 쓰기 시작한 상황을
+  scratch script로 흉내 내어 변이가 결과를 바꾸는지(변이가 유효한지)를 따로 확인했다(10.4절).
+
+### 10.2 결과 요약
+
+변이는 모두 27개다. production 코드의 변이 23개 가운데 22개를 시험이 잡았다. 잡히지 않은 하나(a11, 카탈로그 경로의 id를
+`str`로 바꾸는 식을 뺌)는 저장소가 만들 수 있는 모든 입력에서 동작이 같은 무효 변이다. 시험 파일의 변이 4개 가운데 2개(d1,
+d3)는 시험이 잡았다. 나머지 2개(d2, d4)는 유효한 변이이지만 시험 파일 자신의 결함이라서 시험 실행으로는 잡히지 않는다
+(10.4절). (e)의 turtle 문장은 변이 없이 확인했고, 규범 문서와 두 skill의 문장이 같은 뜻이다(10.5절). 배포된 여덟 전략의
+`author_check`는 단계 9를 포함해 모두 통과했다(10.6절). 모든 변이를 되돌렸다(10.7절).
+
+### 10.3 변이 표
+
+**(a) `repository.py`, 목록의 행 경계.** 시험 명령의 경로는 모두 `services/web-api/tests/test_strategy_runnability.py`다.
+`test_a_failure_at_each_listing_step_is_contained_to_its_row`의 경우 이름은 `<경로>-<자리>-<예외>`이고, 자리는 `lookup`,
+`read`, `reconcile`, `row`, `plain` 다섯, 예외는 `RuntimeError`, `BrokenErrorText`, `BrokenNameError` 셋이다(코드 경로에는
+`lookup-KeyError`가 하나 더 있다).
+
+| 번호 | 파일과 줄, 넣은 결함 | 실패한 시험 | 판정 | 되돌림 |
+|---|---|---|---|---|
+| a1 | `repository.py` 782행 `_database_option`. 행 경계의 처리기 `except (Exception, SystemExit)`를 `except ()`로 바꾼다(카탈로그 경로의 경계 제거) | 28 실패, 72 통과. `test_a_row_without_a_readable_declaration_and_malformed_entries_stays_in_the_listing`, `test_a_catalog_only_row_with_a_deeply_nested_parameter_stays_in_the_http_listing`, `test_a_discovered_strategy_whose_depth_cannot_be_serialized_stays_in_the_http_listing`의 네 경우(`object-`와 `lone-surrogate-`의 `row-declares-indicators`, `row-without-indicators`), `test_a_catalog_only_row_whose_depth_is_a_lone_surrogate_stays_in_the_http_listing`, `test_each_reviewed_declaration_fault_keeps_the_http_listing[strategy_registry-depth-raises-from-the-first-read]`, `[strategy_registry-supported-timeframes-3]`, `[strategy_registry-min-history-1.5]`, `test_a_failure_at_each_listing_step_is_contained_to_its_row`의 `strategy_registry` 15경우 전부, `test_a_declaration_read_failure_keeps_its_main_row_in_the_http_listing[catalog-same-identity-notes-exit-get_metadata]`, `[catalog-other-class-notes-exit-get_metadata]`, `test_a_profile_that_cannot_be_read_back_is_contained_to_its_row[strategy_registry]` | 잡힘 | 확인 |
+| a2 | `repository.py` 808행 `_code_option`. 같은 처리기를 `except ()`로 바꾼다(코드 경로의 경계 제거) | 22 실패, 78 통과. `test_a_code_registry_strategy_whose_depth_cannot_be_serialized_stays_in_the_http_listing[object]`, `[lone-surrogate]`, `test_each_reviewed_declaration_fault_keeps_the_http_listing[code_registry-depth-raises-from-the-first-read]`, `[code_registry-supported-timeframes-3]`, `[code_registry-min-history-1.5]`, `test_a_failure_at_each_listing_step_is_contained_to_its_row`의 `code_registry` 16경우 전부, `test_a_declaration_read_failure_keeps_its_main_row_in_the_http_listing[code-notes-exit-get_metadata]` | 잡힘 | 확인 |
+| a1b | `repository.py` 782행. 처리기를 `except Exception`으로 좁힌다(`SystemExit`이 경계를 지남) | 12 실패, 88 통과. `test_a_failure_at_each_listing_step_is_contained_to_its_row`의 `strategy_registry` 경우 가운데 `BrokenErrorText`와 `BrokenNameError`(둘 다 `SystemExit` 하위 클래스) 10경우, `test_a_declaration_read_failure_keeps_its_main_row_in_the_http_listing[catalog-same-identity-notes-exit-get_metadata]`, `[catalog-other-class-notes-exit-get_metadata]` | 잡힘 | 확인 |
+| a2b | `repository.py` 808행. 같은 변이를 코드 경로에 | 11 실패, 89 통과. `test_a_failure_at_each_listing_step_is_contained_to_its_row`의 `code_registry` 경우 가운데 `BrokenErrorText`와 `BrokenNameError` 10경우, `test_a_declaration_read_failure_keeps_its_main_row_in_the_http_listing[code-notes-exit-get_metadata]` | 잡힘 | 확인 |
+| a3 | `repository.py` 786행. 경계 처리기의 log 인자를 `_error_class_name(error)` 대신 `str(error)`로 바꾼다 | 18 실패, 82 통과. `test_a_failure_at_each_listing_step_is_contained_to_its_row`의 `strategy_registry` 15경우 전부(실패 원인은 경우마다 보조 함수 `_assert_one_boundary_record`의 예외 클래스 이름 단언이거나 `str(error)`가 처리기 안에서 낸 예외다. `RuntimeError` 경우는 log에 "(injected)"가 적혀 클래스 이름 단언이 실패했다), `test_a_declaration_read_failure_keeps_its_main_row_in_the_http_listing`의 `catalog-` 두 경우, `test_a_profile_that_cannot_be_read_back_is_contained_to_its_row[strategy_registry]` | 잡힘 | 확인 |
+| a4 | `repository.py` 812행. 같은 변이를 코드 경로에 | 17 실패, 83 통과. `test_a_failure_at_each_listing_step_is_contained_to_its_row`의 `code_registry` 16경우 전부, `test_a_declaration_read_failure_keeps_its_main_row_in_the_http_listing[code-notes-exit-get_metadata]` | 잡힘 | 확인 |
+| a5 | `repository.py` 783–787행. 경계 처리기의 log에 `exc_info=error`를 더한다 | 26 실패, 74 통과. a1의 실패 가운데 `test_a_row_without_a_readable_declaration_and_malformed_entries_stays_in_the_listing`과 `test_a_catalog_only_row_with_a_deeply_nested_parameter_stays_in_the_http_listing`을 뺀 26개. 경계의 기록을 보는 보조 함수 `_assert_one_boundary_record`(`test_strategy_runnability.py` 1220행)의 `record.exc_info is None` 단언이 이 시험들에 공통으로 있다 | 잡힘 | 확인 |
+| a6 | `repository.py` 809–813행. 같은 변이를 코드 경로에 | 22 실패, 78 통과. a2와 같은 22개 | 잡힘 | 확인 |
+| a7 | `repository.py` 781행. `_plain_option(...)`을 빼고 `_database_row(...)`가 전략 객체로 만든 모델을 그대로 돌려준다 | 12 실패, 88 통과. `test_a_catalog_only_row_with_a_deeply_nested_parameter_stays_in_the_http_listing`, `test_a_discovered_strategy_whose_depth_cannot_be_serialized_stays_in_the_http_listing`의 네 경우, `test_a_catalog_only_row_whose_depth_is_a_lone_surrogate_stays_in_the_http_listing`, `test_each_reviewed_declaration_fault_keeps_the_http_listing[strategy_registry-depth-raises-from-the-first-read]`, `test_a_failure_at_each_listing_step_is_contained_to_its_row`의 `strategy_registry-plain-` 세 경우, `test_the_http_response_reads_no_strategy_value_after_the_listing[strategy_registry]`, `test_a_profile_that_cannot_be_read_back_is_contained_to_its_row[strategy_registry]` | 잡힘 | 확인 |
+| a8 | `repository.py` 807행. 같은 변이를 코드 경로에(`_code_row(...)`를 그대로 돌려줌) | 7 실패, 93 통과. `test_a_code_registry_strategy_whose_depth_cannot_be_serialized_stays_in_the_http_listing[object]`, `[lone-surrogate]`, `test_each_reviewed_declaration_fault_keeps_the_http_listing[code_registry-depth-raises-from-the-first-read]`, `test_a_failure_at_each_listing_step_is_contained_to_its_row`의 `code_registry-plain-` 세 경우, `test_the_http_response_reads_no_strategy_value_after_the_listing[code_registry]` | 잡힘 | 확인 |
+| a9 | `repository.py` 768–772행. registry 조회(`KeyError`면 `None`)를 경계의 `try` 앞으로 옮긴다 | 3 실패, 97 통과. `test_a_failure_at_each_listing_step_is_contained_to_its_row[strategy_registry-lookup-RuntimeError]`, `[strategy_registry-lookup-BrokenErrorText]`, `[strategy_registry-lookup-BrokenNameError]` | 잡힘 | 확인 |
+| a10 | `repository.py` 798행. 코드 경로의 registry 조회를 경계의 `try` 앞으로 옮긴다 | 4 실패, 96 통과. `test_a_failure_at_each_listing_step_is_contained_to_its_row[code_registry-lookup-RuntimeError]`, `[code_registry-lookup-BrokenErrorText]`, `[code_registry-lookup-BrokenNameError]`, `[code_registry-lookup-KeyError]` | 잡힘 | 확인 |
+| a11 | `repository.py` 766행. 카탈로그 경로의 id 정규화 `str(row["strategy_id"])`를 `cast(str, row["strategy_id"])`로 바꾼다 | 없음. 100 통과 | **잡히지 않음. 변이가 무효다**(10.4절) | 확인 |
+| a12 | `repository.py` 327행 `_error_class_name`. `str.__str__(type(error).__name__)` 대신 `type(error).__name__`을 돌려준다(최소 행으로 가는 처리기의 log 인자가 `str` 하위 클래스인 이름을 그대로 넘김, 두 경로 모두) | 10 실패, 90 통과. `test_a_failure_at_each_listing_step_is_contained_to_its_row`의 `BrokenNameError` 경우 10개(두 경로 × 자리 다섯) | 잡힘 | 확인 |
+
+**(b) `reconciliation.py`, 등록 행 비교의 오류 문구와 log.** 시험 명령의 경로는
+`services/core-lib/tests/test_strategy_manager.py services/web-api/tests/test_strategy_runnability.py`다.
+
+| 번호 | 파일과 줄, 넣은 결함 | 실패한 시험 | 판정 | 되돌림 |
+|---|---|---|---|---|
+| b1 | `reconciliation.py` 233–236행 `_error_text`. `try`와 처리기를 빼고 `str.__str__(str(error))`를 그대로 돌려준다 | 3 실패, 129 통과. `test_strategy_manager.py::test_a_declaration_error_whose_text_raises_system_exit_is_a_mismatch`, `test_strategy_runnability.py::test_each_reviewed_declaration_fault_keeps_the_http_listing[strategy_registry-int-depth-raises-broken-error-text]`, `[code_registry-int-depth-raises-broken-error-text]` | 잡힘 | 확인 |
+| b2 | `reconciliation.py` 234행. `str.__str__(str(error))` 대신 `str(error)`를 돌려준다(`__str__`이 돌려준 `str` 하위 클래스가 그대로 나감) | 1 실패, 131 통과. `test_a_declaration_error_whose_text_raises_system_exit_is_a_mismatch` | 잡힘 | 확인 |
+| b3 | `reconciliation.py` 235행. `_error_text`의 처리기를 `except Exception`으로 좁힌다 | 3 실패, 129 통과. b1과 같은 셋 | 잡힘 | 확인 |
+| b3b | `reconciliation.py` 160행 `catalog_declaration_mismatch`. 비교 전체를 감싼 처리기를 `except Exception`으로 좁힌다 | 1 실패, 131 통과. `test_a_declaration_error_whose_text_raises_system_exit_is_a_mismatch` | 잡힘 | 확인 |
+| b3c | `reconciliation.py` 196행 `_declaration_mismatch`. Adaptee 쪽 처리기를 `except Exception`으로 좁힌다(`SystemExit`이 바깥 처리기로 가서 문구가 "catalog and Adaptee declarations cannot be compared"로 바뀜) | 3 실패, 129 통과. b1과 같은 셋 | 잡힘 | 확인 |
+| b4 | `reconciliation.py` 218–223행 `_malformed`. log에 `exc_info=error`를 다시 넣는다 | 1 실패, 131 통과. `test_a_declaration_error_whose_text_raises_system_exit_is_a_mismatch` | 잡힘 | 확인 |
+| b5 | `reconciliation.py` 241행 `_error_class_name`. `type(error).__name__`을 그대로 돌려준다 | 1 실패, 131 통과. `test_a_declaration_error_whose_text_raises_system_exit_is_a_mismatch` | 잡힘 | 확인 |
+
+**(c) `discovery.py`, id의 기본 `str` 변환.** 시험 명령의 경로는
+`services/trading-plugins/tests/test_discovery.py services/web-api/tests/test_strategy_runnability.py`다.
+
+| 번호 | 파일과 줄, 넣은 결함 | 실패한 시험 | 판정 | 되돌림 |
+|---|---|---|---|---|
+| c1 | `discovery.py` 97–100행 `discover_strategies`. `str` 하위 클래스인 `STRATEGY_ID`를 기본 `str`로 바꾸는 네 줄을 뺀다 | 5 실패, 117 통과. `test_discovery.py::test_a_strategy_id_that_is_a_str_subclass_is_registered_as_a_plain_str[FaultyId]`, `[OrderingId]`, `test_discovery.py::test_a_strategy_id_whose_hash_raises_is_registered_as_a_plain_str`, `test_strategy_runnability.py::test_a_discovered_strategy_id_that_is_a_str_subclass_keeps_the_http_listing[FaultyId]`, `[OrderingId]` | 잡힘 | 확인 |
+| c2 | `discovery.py` 100행. `str.__str__(strategy_id)` 대신 `str(strategy_id)`로 바꾼다(재정의된 `__str__`이 불림) | 2 실패, 120 통과. `test_a_strategy_id_that_is_a_str_subclass_is_registered_as_a_plain_str[FaultyId]`, `test_a_discovered_strategy_id_that_is_a_str_subclass_keeps_the_http_listing[FaultyId]`. `OrderingId`와 `HashingId`는 `__str__`을 재정의하지 않으므로 통과하는 것이 맞다 | 잡힘 | 확인 |
+
+**(d) `test_strategy_contract_suite.py`, 공통 검사의 회귀.** 시험 명령의 경로는
+`services/trading-plugins/tests/test_strategy_contract_suite.py`다.
+
+| 번호 | 파일과 줄, 넣은 결함 | 실패한 시험 | 판정 | 되돌림 |
+|---|---|---|---|---|
+| d1 | `test_strategy_contract_suite.py` 1967–1977행 `_assert_rows_follow_effective_depth`. key마다 유효 깊이와 비교하던 단언을 옛 고정 검사("어느 값도 tuple이 아니다")로 되돌린다 | 2 실패, 142 통과. `test_a_new_row_with_a_window_passes_the_effective_depth_check`, `test_an_existing_strategy_that_adopts_a_window_passes_every_value_check` | 잡힘 | 확인 |
+| d2 | `test_strategy_contract_suite.py` 1987–1989행 `test_each_declared_series_has_the_shape_of_its_effective_depth_in_every_case`. 첫 단언을 커밋 `4251d0b`의 옛 모양(배포된 경우 표의 값이 정확히 44개이고 tuple이 없다, 그리고 `_CASE_IDS`마다 `check_declared_series_are_registered`)으로 되돌린다 | 없음. 144 통과 | **잡히지 않음. 변이는 유효하고, 시험 파일 자신의 결함이라 시험 실행으로는 잡을 수 없다**(10.4절) | 확인 |
+| d3 | `test_strategy_contract_suite.py` 675–679행 `_assert_series_shapes`. 값 모양 판정을 유효 깊이와 상관없이 "tuple이 아니다"로 고정한다 | 4 실패, 140 통과. `test_each_declared_series_has_the_shape_of_its_effective_depth_in_every_case`, `test_a_new_row_with_a_window_passes_the_effective_depth_check`, `test_an_existing_strategy_that_adopts_a_window_passes_every_value_check`, `test_a_series_the_strategy_and_its_policy_both_declare_keeps_the_strategy_shape` | 잡힘 | 확인 |
+| d4 | `test_strategy_contract_suite.py` 2059–2062행 `_WindowedFault.get_metadata`. 시험 전용 fixture의 depth를 배포된 전략(`sorted(_CASES)`의 첫째, `bollinger-band-bounce`) 선언의 최대 depth + 1로 정한다(오늘은 2로 같다) | 없음. 144 통과 | **잡히지 않음. 변이는 유효하고, 시험 파일 자신의 결함이라 시험 실행으로는 잡을 수 없다**(10.4절) | 확인 |
+
+### 10.4 잡히지 않은 변이의 판정
+
+**a11(`repository.py` 766행): 무효 변이.** `strategy_registry.strategy_id`는 `VARCHAR(80) PRIMARY KEY`이다
+(`init-scripts/signal-service/20260724/01-redefine-strategy-registry.sql` 143행). psycopg는 이 열을 언제나 기본 `str`로 읽고,
+기본 `str`에 `str(...)`을 부르면 같은 객체가 돌아온다. 그래서 저장소가 만들 수 있는 모든 카탈로그 행에서 이 변이는 동작을
+바꾸지 않는다. 시험의 카탈로그 행도 모두 기본 `str` id를 쓴다. 설계 2.1절도 카탈로그 경로의 id를 "DB의 text 열을 `str`로
+읽은 값"으로 적고 `str` 하위 클래스 id의 방어는 코드 경로(discovery, 변이 c1과 c2)에만 둔다. 시험이 빠진 것이 아니다.
+
+**d2와 d4(공통 검사의 회귀 시험): 유효한 변이, 시험 실행으로는 잡을 수 없는 자리.**
+
+- 무엇이 바뀌는가: d2는 배포된 전략의 시험을 오늘의 배포 상태(값 44개, tuple 없음)에 다시 고정한다. d4는 "이미 있는 전략이
+  창을 쓰기 시작한다" 시험의 fixture가 배포된 전략의 선언에 기대게 한다. 둘 다 2026-12-22 사람의 결정 3(설계 11.2.2절)과
+  7절의 행("배포된 전략에 기대지 않도록", "`_DISCOVERED`, `_CASES`, `_DISCOVERY_FAULTS`를 바꾸거나 읽지 않는다")이 금지한
+  모양이다.
+- 변이가 유효하다는 확인: scratch script(`/private/tmp/claude-501/s/857413370181/scratchpad/sim_d2.py`,
+  `sim_d4.py`, 저장소 밖)로 배포된 전략 하나가 창을 선언한 상황을 흉내 냈다. d2 아래에서 `_CASES`와 `_cls`를
+  `_WINDOWED_FAULT_CASE`와 `_WindowedFault`로 바꾸어 시험 함수를 직접 부르면 `AssertionError`이고, 변이를 되돌린 파일에서는
+  같은 흉내가 통과한다. d4 아래에서 `_DISCOVERED["bollinger-band-bounce"]`의 첫 선언에 `history_depth` 3을 붙이면
+  `test_an_existing_strategy_that_adopts_a_window_passes_every_value_check`가 "series ema:period=9@1h has effective
+  history_depth 4 but the input carries a tuple of 2" `AssertionError`이고, 되돌린 파일에서는 같은 흉내가 통과한다. 따라서 두
+  변이는 배포된 전략이 창을 쓰기 시작하는 순간 회귀 시험을 실패시키는 실제 결함이다.
+- 잡히지 않는 이유: 두 변이는 시험 파일 자신을 바꾸고, 오늘 배포된 여덟 전략은 모두 유효 깊이 1이므로 그 파일을 돌리면
+  결과가 같다. 이것을 시험으로 잡으려면 배포된 전략의 시험 함수를 흉내 낸 배포 상태로 다시 부르는 시험이 필요한데, 설계 7절의
+  "새 행의 창" 행은 "배포된 전략의 시험 함수를 부르지 않는다"고 정했다. 그래서 이 자리는 시험이 빠진 것이 아니라 설계가 리뷰에
+  맡긴 자리다. 작업 세션에 넘길 일: 시험을 더할 필요는 없다고 판단한다. 다만 이 파일의 다음 변경을 리뷰할 때 "회귀 시험이
+  배포된 선언이나 배포된 경우 표의 값 개수를 읽는가"를 확인 항목으로 둔다.
+
+### 10.5 (e) turtle 문장의 확인 (변이 없음)
+
+- 위치: `docs/strategy-authoring-contract.md` 287–290행(4.1절 "전략은 판단 전용이어야 한다"),
+  `.claude/skills/author-strategy/SKILL.md` 111–116행("3. Classify what blocks it"),
+  `.claude/skills/verify-strategy/SKILL.md` 87–92행("3. Evidence arithmetic"의 끝, 다음 절 "4. Timing integrity"는 94행).
+  설계 2.11절이 정한 세 자리와 같다.
+- 글자: 공백을 하나로 모아 비교하면 두 skill의 문장은 서로 같고 설계 2.11절의 영어 문장과 같다. 규범 문서의 문장은 설계 2.11절의
+  한국어 문장과 같다.
+- 뜻: 두 문장은 같은 네 부분으로 되어 있다. (1) 일간 N은 실행이 시작되기 전에 backtest가 읽어 둔 일봉 목록의 처음부터
+  계산된다("computed from the start of the daily candle list a backtest loads before the run starts"). (2) `history_depth`
+  선언이 그 목록에 실행 시작 전의 일봉이 몇 개 들어가는지를 바꿀 수 있다("can change how many daily candles before the start
+  that list holds"). (3) 선언이 다른 실행 사이에서 N과 그것을 따르는 손절 거리와 수량이 같다고 가정하지 않는다("do not assume
+  the same N, or the same stop distance and quantity that follow it, across runs whose declarations differ"). (4) N의 식과,
+  판단 봉 마감 시각까지 마감된 일봉의 N만 쓰는 규칙은 그대로다("the N formula and the rule that a decision uses only the N of
+  daily candles closed by that decision are unchanged"). 설계 2.6절의 문단과도 뜻이 같다. 2.6절은 "Engine이 읽어 둔"이라고
+  적고 세 문서는 "backtest가 읽어 둔"이라고 적는데, 같은 대상이다. 어느 문장도 N이 바뀌는 경우를 열거하거나 한정하지 않아
+  11.2.3절과 맞는다.
+- 근거 시험(고치지 않고 통과): 11.2.3절이 든 다섯 시험을 돌려 7 통과(매개변수 경우 포함)였다.
+  `test_money_management.py::test_turtle_n_uses_only_finalized_candle_values_and_wilder_update`,
+  `test_series_resolution.py::test_required_bars_and_preload_updates_follow_the_declared_depth`,
+  `test_strategy_contract_engine_layer.py::test_turtle_sized_from_the_last_daily_bar_closed_by_the_decision`,
+  `test_engine_and_harness.py::test_vessel_turtle_uses_only_prior_finalized_daily_n_and_records_plan`,
+  `test_engine_and_harness.py::test_history_depth_extends_the_warmup_of_its_stream`
+  (`test_money_management.py`는 `services/core-lib/tests/test_money_management.py`).
+
+### 10.6 배포된 여덟 전략의 `author_check` (변이 없음)
+
+변이를 모두 되돌린 뒤, `services/backtest-service`에서 `../../.venv/bin/python -m backtest_service.author_check <id>`를 한
+전략씩 돌렸다. id는 `services/trading-plugins/trading_plugins/strategies/`의 `STRATEGY_ID`이고 모두 `-v1`이 붙지 않는다.
+단계 9의 통합 시험은 일회용 schema를 만들고 지운다.
+
+| 전략 | 판정 | 단계 1–9 | 건너뛴 단계 | 단계 8 통과 수 | 단계 9 통과 수 |
+|---|---|---|---|---|---|
+| `vessel-reference` | passed | 모두 passed | 없음 | 36 | 1 |
+| `three-bar-reversion` | passed | 모두 passed | 없음 | 24 | 1 |
+| `bollinger-band-bounce` | passed | 모두 passed | 없음 | 25 | 1 |
+| `supertrend-ema200-flip` | passed | 모두 passed | 없음 | 36 | 1 |
+| `macd-ema200-zero-line` | passed | 모두 passed | 없음 | 36 | 1 |
+| `bollinger-band-breakout` | passed | 모두 passed | 없음 | 25 | 1 |
+| `bollinger-rsi-reversion` | passed | 모두 passed | 없음 | 36 | 1 |
+| `donchian-breakout-atr` | passed | 모두 passed | 없음 | 14 | 1 |
+
+여덟 모두 종료 코드 0이었다. `author_check`를 돌린 뒤의 `git status --porcelain --untracked-files=all`은 기준선과 같은
+`?? .env.bak-m4pro` 한 줄이었다.
+
+### 10.7 되돌림의 확인
+
+- 매 변이 뒤 `git diff --stat`의 출력이 비어 있었다(`wc -l` 0).
+- 모든 변이를 마치고 이 절을 쓰기 전에 `git diff --stat`의 출력이 비어 있었고, `git status --porcelain --untracked-files=all`의
+  출력은 기준선과 같은 `?? .env.bak-m4pro` 한 줄이었다.
+- 이 절을 쓴 뒤의 확인은 작업 세션에 보낸 보고에 적는다(기대값: `?? .env.bak-m4pro`와 ` M docs/acceptance-issue-66.md` 두 줄,
+  `git diff --stat`에는 `docs/acceptance-issue-66.md` 한 파일).
+
+### 10.8 관찰 (잡혔지만 기록해 둘 것)
+
+1. **카탈로그 경로의 조회 실패에 `KeyError` 경우가 없는 것은 맞다.** a9가 잡힌 경우는 `RuntimeError`, `BrokenErrorText`,
+   `BrokenNameError` 셋이고, 코드 경로(a10)에는 `KeyError`가 하나 더 있다. 카탈로그 경로의 `KeyError`는 설계 2.1절대로 경계가
+   아니라 클래스 없음(`CATALOG_ONLY`)으로 읽으므로 그 경우를 두지 않는 것이 설계와 맞다.
+2. **b2, b3b, b4, b5는 core-lib의 시험 하나만 잡는다.** 잡는 시험은 `test_a_declaration_error_whose_text_raises_system_exit_is_a_mismatch`
+   이고, web-api 목록 시험은 이 네 변이에 통과했다. 그 시험이 `_error_text`, 바깥 처리기, `_malformed`의 log 기록, 클래스
+   이름의 변환을 직접 단언하므로 결함은 잡힌다. 목록 경계가 같은 예외를 다시 가두므로 web-api 쪽이 통과하는 것은 예상과 같다.
+3. **c2는 `FaultyId` 경우만 잡는다.** `str(strategy_id)`가 문제가 되는 것은 `__str__`을 재정의한 id뿐이고, 시험의 세 id
+   클래스 가운데 `FaultyId`만 그렇다. 예상과 같다.
+4. **a5와 a6에서 잡힌 수가 a1, a2와 거의 같다.** 경계가 가둔 행을 보는 시험은 모두 `_assert_one_boundary_record`로 기록이
+   하나이고 `exc_info`가 없으며 인자가 모두 기본 `str`임을 단언하므로, 경계의 log를 바꾸는 변이는 경계를 지나는 거의 모든
+   경우에서 잡힌다. a1에서만 실패한 두 시험(`test_a_row_without_a_readable_declaration_and_malformed_entries_stays_in_the_listing`,
+   `test_a_catalog_only_row_with_a_deeply_nested_parameter_stays_in_the_http_listing`)은 기록을 이 보조 함수로 보지 않는다.
+5. **이 회차에서 시험이 빠진 자리는 없다.** 작업 세션에 시험 추가를 요청할 항목은 없다. d2와 d4는 10.4절대로 리뷰의 확인
+   항목으로 넘긴다.
